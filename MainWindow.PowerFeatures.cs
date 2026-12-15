@@ -49,7 +49,7 @@ public partial class MainWindow
             var m = mode;
             var mi = new MenuItem
             {
-                Header = $"{m.Icon} {m.Name}",
+                Header = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)}",
                 IsCheckable = true,
                 IsChecked = m.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase)
             };
@@ -70,7 +70,7 @@ public partial class MainWindow
         var target = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(modeId, StringComparison.OrdinalIgnoreCase));
         if (target == null) return;
 
-        bool leavingNormal = d.ActiveBrowserModeId.Equals("normal", StringComparison.OrdinalIgnoreCase)
+        bool leavingNormal = (d.ActiveBrowserModeId.Equals("normal", StringComparison.OrdinalIgnoreCase) || d.SavedNormalMode == null)
                              && !target.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
         if (leavingNormal)
         {
@@ -107,7 +107,9 @@ public partial class MainWindow
         }
         else
         {
-            if (!string.IsNullOrWhiteSpace(target.Theme) && SettingsService.Themes.ContainsKey(target.Theme))
+            bool themeExists = !string.IsNullOrWhiteSpace(target.Theme) &&
+                (SettingsService.Themes.ContainsKey(target.Theme) || d.CustomThemes.Any(ct => ct.Name.Equals(target.Theme, StringComparison.OrdinalIgnoreCase)));
+            if (themeExists)
                 d.Theme = target.Theme;
             d.ShowBookmarksBar = target.ShowBookmarksBar;
             d.CompactMode = target.CompactMode;
@@ -123,20 +125,23 @@ public partial class MainWindow
 
         App.Settings.Save();
         App.ApplyTheme(d.Theme);
+        App.Settings.WriteSpeedDialHtml();
 
         foreach (var w in App.OpenWindows)
         {
             w._compactModeActive = d.CompactMode;
             w.BookmarksBarBorder.Visibility = (!d.CompactMode && d.ShowBookmarksBar) ? Visibility.Visible : Visibility.Collapsed;
-            w.SidebarRail.Visibility = d.CompactMode ? Visibility.Collapsed : Visibility.Visible;
+            w.SidebarRail.Visibility = (!d.CompactMode && d.ShowSidebarRail) ? Visibility.Visible : Visibility.Collapsed;
             w.RootGrid.RowDefinitions[1].Height = new GridLength(d.CompactMode ? 36 : 44);
-            foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(d.EcoMode);
+            foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(d.EcoMode || (t != w.ActiveTab && !t.IsAudible));
+            w.ApplyEffectiveThemeForActiveTab();
             w.UpdateModeButton();
+            w.RebuildTabStrips();
             w.RefreshOpenNewTabs();
             w.CheckFocusBlockerForTab(w.ActiveTab);
         }
 
-        ShowQuickToast($"{target.Icon} {target.Name} modu etkinleştirildi.");
+        ShowQuickToast($"{target.Icon} {LocalizationService.TranslateBuiltInName(target.Name)}");
         App.ActivityLog.Log("MODE", "INFO", $"Tarayıcı modu değiştirildi: {target.Name}");
     }
 
@@ -943,9 +948,11 @@ public partial class MainWindow
             };
             themeCombo.Items.Add("Mevcut Temayı Koru");
             foreach (var tk in SettingsService.Themes.Keys) themeCombo.Items.Add(tk);
-            themeCombo.SelectedItem = string.IsNullOrWhiteSpace(m.Theme) || !SettingsService.Themes.ContainsKey(m.Theme)
-                ? "Mevcut Temayı Koru"
-                : m.Theme;
+            foreach (var ct in App.Settings.Data.CustomThemes)
+                if (!SettingsService.Themes.ContainsKey(ct.Name)) themeCombo.Items.Add(ct.Name);
+            bool hasMatch = !string.IsNullOrWhiteSpace(m.Theme) &&
+                (SettingsService.Themes.ContainsKey(m.Theme) || App.Settings.Data.CustomThemes.Any(ct => ct.Name.Equals(m.Theme, StringComparison.OrdinalIgnoreCase)));
+            themeCombo.SelectedItem = hasMatch ? m.Theme : "Mevcut Temayı Koru";
             editorPanel.Children.Add(themeCombo);
 
             // Target Workspace
@@ -1067,7 +1074,7 @@ public partial class MainWindow
                 Id = "mode_" + Guid.NewGuid().ToString("N")[..6],
                 Name = "Yeni Mod",
                 Icon = "🌙",
-                Theme = "Nordic Matte",
+                Theme = "",
                 IsBuiltIn = false
             };
             App.Settings.Data.BrowserModes.Add(created);

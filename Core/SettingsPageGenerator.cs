@@ -2006,6 +2006,22 @@ public static class SettingsPageGenerator
   }
   renderWebPanelsManager();
 
+  // Apply full-page i18n BEFORE building jump pills so jump pills inherit the active language!
+  (function applySettingsI18n() {
+    const MAP = {{SettingsTranslations.GetClientMapJson(LocalizationService.CurrentCode)}};
+    if (!MAP || Object.keys(MAP).length === 0) return;
+    const tr = (s) => {
+      const k = (s || '').replace(/\s+/g, ' ').trim();
+      return MAP[k] || null;
+    };
+    document.querySelectorAll('.nav-group-lbl, .sec-title, .sec-sub, h3, .row-info b, .row-info span, button, .search-empty div').forEach(el => {
+      if (el.children.length === 0) {
+        const hit = tr(el.textContent);
+        if (hit) el.textContent = hit;
+      }
+    });
+  })();
+
   // Auto-generate clickable Sub-Category Jump Pills inside each Settings section
   (function buildSubCategoryBars() {
     document.querySelectorAll('main > section.section').forEach(sec => {
@@ -2140,20 +2156,6 @@ public static class SettingsPageGenerator
     if (inp) inp.value = STATE.gitHubUpdateRepo || '';
     const langSel = document.getElementById('uiLangSelect');
     if (langSel) langSel.value = STATE.uiLanguage || 'auto';
-  })();
-  (function applySettingsI18n() {
-    const MAP = {{SettingsTranslations.GetClientMapJson(LocalizationService.CurrentCode)}};
-    if (!MAP || Object.keys(MAP).length === 0) return;
-    const tr = (s) => {
-      const k = (s || '').replace(/\s+/g, ' ').trim();
-      return MAP[k] || null;
-    };
-    document.querySelectorAll('.nav-group-lbl, .sec-title, .sec-sub, h3, .row-info b, .row-info span, button, .search-empty div').forEach(el => {
-      if (el.children.length === 0) {
-        const hit = tr(el.textContent);
-        if (hit) el.textContent = hit;
-      }
-    });
   })();
   window.saveAndCheckGitHubUpdate = function() {
     const inp = document.getElementById('githubRepoInput');
