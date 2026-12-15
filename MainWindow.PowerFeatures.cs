@@ -30,7 +30,7 @@ public partial class MainWindow
     private void UpdateModeButton()
     {
         var m = App.Settings.GetActiveBrowserMode();
-        ModeBtn.Content = $"{m.Icon} {m.Name} ▾";
+        ModeBtn.Content = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)} ▾";
         bool isSpecial = !m.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
         ModeBtn.BorderBrush = isSpecial
             ? (Brush)Application.Current.Resources["AccentBrightBrush"]
@@ -1088,7 +1088,7 @@ public partial class MainWindow
         var ws = App.Settings.Data.Workspaces.FirstOrDefault(w => w.Id == _activeWorkspaceId)
                  ?? App.Settings.Data.Workspaces.FirstOrDefault()
                  ?? new WorkspaceDef();
-        WorkspaceBtn.Content = $"{ws.Icon} {ws.Name} ▾";
+        WorkspaceBtn.Content = $"{ws.Icon} {LocalizationService.TranslateBuiltInName(ws.Name)} ▾";
     }
 
     private void WorkspaceBtn_Click(object sender, RoutedEventArgs e)
@@ -1098,7 +1098,7 @@ public partial class MainWindow
         {
             var w = ws;
             int cnt = _tabs.Count(t => t.WorkspaceId == w.Id);
-            var mi = new MenuItem { Header = $"{w.Icon} {w.Name} ({cnt} sekme)", IsCheckable = true, IsChecked = w.Id == _activeWorkspaceId };
+            var mi = new MenuItem { Header = $"{w.Icon} {LocalizationService.TranslateBuiltInName(w.Name)} ({cnt})", IsCheckable = true, IsChecked = w.Id == _activeWorkspaceId };
             mi.Click += (_, _) => SwitchWorkspace(w.Id);
             menu.Items.Add(mi);
         }

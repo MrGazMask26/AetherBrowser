@@ -1154,6 +1154,16 @@ public partial class MainWindow : Window
             InstallStoreExtBtn.Content = LocalizationService.T("btn.install_ext");
             SplitTabTitleLbl.Text = LocalizationService.T("lbl.splitview");
             if (IsPrivate) Title = LocalizationService.T("lbl.private");
+
+            LocalizationService.LocalizeWpfTree(RootGrid);
+            LocalizationService.LocalizeWpfTree(ShieldsPopup.Child);
+            LocalizationService.LocalizeWpfTree(TranslatePopup.Child);
+            LocalizationService.LocalizeWpfTree(FocusBlockPopup.Child);
+
+            UpdateWorkspaceButton();
+            UpdateModeButton();
+            RefreshCapturedMediaList();
+            RebuildTabStrips();
         }
         catch { }
     }
@@ -2384,7 +2394,7 @@ public partial class MainWindow : Window
             m.Items.Add(new Separator());
         }
 
-        var mPin = new MenuItem { Header = tab.IsPinned ? "Sabitlemeyi Kaldır" : "Sekmeyi Sabitle" };
+        var mPin = new MenuItem { Header = tab.IsPinned ? LocalizationService.T("menu.unpin_tab") : LocalizationService.T("menu.pin_tab") };
         mPin.Click += (_, _) =>
         {
             var prevAct = ActiveTab;
@@ -2403,25 +2413,25 @@ public partial class MainWindow : Window
         };
         m.Items.Add(mPin);
 
-        var mDup = new MenuItem { Header = "Sekmeyi Çoğalt" };
+        var mDup = new MenuItem { Header = LocalizationService.T("menu.duplicate_tab") };
         mDup.Click += (_, _) => DuplicateTab(tab);
         m.Items.Add(mDup);
 
-        var mMute = new MenuItem { Header = tab.IsMuted ? "Sekmenin Sesini Aç" : "Sekmeyi Sessize Al" };
+        var mMute = new MenuItem { Header = tab.IsMuted ? LocalizationService.T("menu.unmute_tab") : LocalizationService.T("menu.mute_tab") };
         mMute.Click += (_, _) => { tab.SetVolume(tab.VolumePercent, !tab.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); };
         m.Items.Add(mMute);
 
-        var mSplit = new MenuItem { Header = "Bölünmüş Ekranda Aç" };
+        var mSplit = new MenuItem { Header = LocalizationService.T("menu.split_view") };
         mSplit.Click += (_, _) => OpenInSplitView(tab.CurrentUrl);
         m.Items.Add(mSplit);
 
-        var mNewWin = new MenuItem { Header = "Yeni Pencereye Taşı", IsEnabled = _tabs.Count > 1 };
+        var mNewWin = new MenuItem { Header = LocalizationService.T("menu.new_window"), IsEnabled = _tabs.Count > 1 };
         mNewWin.Click += (_, _) => DetachTabToNewWindow(idx);
         m.Items.Add(mNewWin);
 
         m.Items.Add(new Separator());
 
-        var mGrp = new MenuItem { Header = "Sekme Grubu" };
+        var mGrp = new MenuItem { Header = LocalizationService.T("menu.tab_group") };
         // List existing custom groups in current workspace first so user can quickly join them
         var existingGroups = _tabs
             .Where(x => x.WorkspaceId == _activeWorkspaceId && !string.IsNullOrWhiteSpace(x.GroupName))
@@ -2505,7 +2515,7 @@ public partial class MainWindow : Window
         mMoveContainer.Items.Add(cManage);
         m.Items.Add(mMoveContainer);
 
-        var mReload = new MenuItem { Header = tab.AutoReloadSeconds > 0 ? $"Otomatik Yenile ({tab.AutoReloadRemaining}s)" : "Otomatik Yenile" };
+        var mReload = new MenuItem { Header = tab.AutoReloadSeconds > 0 ? $"{LocalizationService.T("menu.auto_reload")} ({tab.AutoReloadRemaining}s)" : LocalizationService.T("menu.auto_reload") };
         foreach (var (rLbl, rSec) in new[] { ("Kapalı", 0), ("Her 15 saniye", 15), ("Her 30 saniye", 30), ("Her 1 dakika", 60), ("Her 5 dakika", 300), ("Her 10 dakika", 600) })
         {
             var ri = new MenuItem { Header = tab.AutoReloadSeconds == rSec && rSec > 0 ? $"✓ {rLbl}" : rLbl };
@@ -2515,7 +2525,7 @@ public partial class MainWindow : Window
         }
         m.Items.Add(mReload);
 
-        var mSnooze = new MenuItem { Header = "Sekmeyi Ertele" };
+        var mSnooze = new MenuItem { Header = LocalizationService.T("menu.snooze_tab") };
         foreach (var (lbl, mins) in new[] { ("1 Saat Sonra", 60), ("2 Saat Sonra", 120), ("Yarın 09:00", -1) })
         {
             var sm = new MenuItem { Header = lbl };
@@ -2525,7 +2535,7 @@ public partial class MainWindow : Window
         }
         m.Items.Add(mSnooze);
 
-        var mSleep = new MenuItem { Header = tab.IsSleeping ? "Sekmeyi Uyandır" : "Sekmeyi Uyut", IsEnabled = idx != _activeIndex };
+        var mSleep = new MenuItem { Header = tab.IsSleeping ? LocalizationService.T("menu.wake_tab") : LocalizationService.T("menu.sleep_tab"), IsEnabled = idx != _activeIndex };
         mSleep.Click += (_, _) => { if (tab.IsSleeping) tab.WakeTab(); else tab.SleepTab(); RebuildTabStrips(); };
         m.Items.Add(mSleep);
 
@@ -2547,7 +2557,7 @@ public partial class MainWindow : Window
 
         m.Items.Add(new Separator());
 
-        var mTools = new MenuItem { Header = "Site ve Araçlar" };
+        var mTools = new MenuItem { Header = LocalizationService.T("menu.site_tools") };
         var mSiteProf = new MenuItem { Header = "Site Profili (Zoom, Ses, İzinler)" };
         mSiteProf.Click += (_, _) => { SwitchToTab(idx); OpenSiteProfileForActiveTab(); };
         mTools.Items.Add(mSiteProf);
@@ -2596,7 +2606,7 @@ public partial class MainWindow : Window
         bool hasRightInWs = false;
         for (int k = idx + 1; k < _tabs.Count; k++)
             if (_tabs[k].WorkspaceId == tab.WorkspaceId && !_tabs[k].IsPinned) { hasRightInWs = true; break; }
-        var mCloseRight = new MenuItem { Header = "Sağdaki Sekmeleri Kapat", IsEnabled = hasRightInWs };
+        var mCloseRight = new MenuItem { Header = LocalizationService.T("menu.close_right"), IsEnabled = hasRightInWs };
         mCloseRight.Click += (_, _) =>
         {
             var wsId = tab.WorkspaceId;
@@ -2606,7 +2616,7 @@ public partial class MainWindow : Window
         m.Items.Add(mCloseRight);
 
         bool hasOthersInWs = _tabs.Any(x => x != tab && x.WorkspaceId == tab.WorkspaceId && !x.IsPinned);
-        var mCloseOthers = new MenuItem { Header = "Diğer Sekmeleri Kapat", IsEnabled = hasOthersInWs };
+        var mCloseOthers = new MenuItem { Header = LocalizationService.T("menu.close_others"), IsEnabled = hasOthersInWs };
         mCloseOthers.Click += (_, _) =>
         {
             var keep = tab;
@@ -2616,7 +2626,7 @@ public partial class MainWindow : Window
         };
         m.Items.Add(mCloseOthers);
 
-        var mClose = new MenuItem { Header = "Sekmeyi Kapat", IsEnabled = !tab.IsPinned };
+        var mClose = new MenuItem { Header = LocalizationService.T("menu.close_tab"), IsEnabled = !tab.IsPinned };
         mClose.Click += (_, _) => CloseTab(idx);
         m.Items.Add(mClose);
 
@@ -5046,7 +5056,7 @@ public partial class MainWindow : Window
         var audios = tab.CapturedVideos.Where(v => v.StreamType == "AUDIO").ToList();
 
         int totalNonAudio = directVideos.Count + hlsStreams.Count + subs.Count + ebooks.Count;
-        MediaPanelBtn.Content = $"Medya ({tab.CapturedVideos.Count})";
+        MediaPanelBtn.Content = $"{LocalizationService.T("btn.media")} ({tab.CapturedVideos.Count})";
         TabStreamsItem.Header = totalNonAudio > 0 ? $"🎬 Akış ({totalNonAudio})" : "🎬 Akış";
         TabMusicItem.Header = audios.Count > 0 ? $"🎵 Müzik ({audios.Count})" : "🎵 Müzik";
 

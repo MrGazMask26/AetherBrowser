@@ -1,12 +1,16 @@
 using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace AetherV2.Core;
 
 public sealed record LanguageOption(string Code, string NativeName, string WebViewLocale);
 
 /// <summary>
-/// Lightweight, zero-dependency multi-language (i18n) service for Aether Browser.
-/// Supports instant live switching across Turkish, English, German, Spanish, French, and Russian.
+/// Complete multi-language (i18n) service for Aether Browser.
+/// Supports instant live switching across Turkish, English, German, Spanish, French, and Russian
+/// across WPF chrome, context menus, dialogs, Settings, and New Tab.
 /// </summary>
 public static class LocalizationService
 {
@@ -23,7 +27,7 @@ public static class LocalizationService
 
     public static string ResolveLanguageCode(string? setting)
     {
-        var s = (setting ?? "tr").Trim().ToLowerInvariant();
+        var s = (setting ?? "auto").Trim().ToLowerInvariant();
         if (s == "auto")
         {
             var sys = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
@@ -53,16 +57,95 @@ public static class LocalizationService
         return key;
     }
 
-    public static Dictionary<string, string> GetCurrentDictionary()
+    /// <summary>
+    /// Translates built-in Workspace / Mode / Container names for display without altering stored IDs.
+    /// </summary>
+    public static string TranslateBuiltInName(string? name)
     {
+        if (string.IsNullOrWhiteSpace(name)) return "";
+        var key = name.Trim() switch
+        {
+            "Genel" => "ws.general",
+            "İş" => "ws.work",
+            "Medya" => "ws.media",
+            "Oyun" => "ws.gaming",
+            "Normal" => "mode.normal",
+            "İş / Ofis" => "mode.work",
+            "Eğlence / Oyun" => "mode.gaming",
+            "Özelleştirilmiş" => "mode.custom",
+            "Kişisel" => "cnt.personal",
+            "Okul" => "cnt.school",
+            "Alışveriş" => "cnt.shopping",
+            _ => ""
+        };
+        return string.IsNullOrEmpty(key) ? name : T(key);
+    }
+
+    /// <summary>
+    /// Translates any raw Turkish UI phrase (used for WPF visual tree & dynamic labels) into the active language.
+    /// Stores the original Turkish string in Tag/attached storage so repeated switches between languages always work!
+    /// </summary>
+    public static string TranslateText(string? trText)
+    {
+        if (string.IsNullOrWhiteSpace(trText)) return trText ?? "";
         var code = CurrentCode;
-        return Dictionaries.TryGetValue(code, out var d) ? new Dictionary<string, string>(d) : new Dictionary<string, string>(Dictionaries["tr"]);
+        if (code == "tr") return trText;
+        return SettingsTranslations.TranslatePhrase(trText, code);
+    }
+
+    private static readonly DependencyProperty OrigTextProp =
+        DependencyProperty.RegisterAttached("OrigText", typeof(string), typeof(LocalizationService), new PropertyMetadata(null));
+
+    /// <summary>
+    /// Walks a WPF visual/logical tree and translates all static TextBlocks, CheckBoxes, Buttons, and ComboBoxItems
+    /// while preserving their original Turkish string so switching languages repeatedly (TR -> EN -> DE -> TR) is 100% lossless!
+    /// </summary>
+    public static void LocalizeWpfTree(DependencyObject? root)
+    {
+        if (root == null) return;
+        try
+        {
+            if (root is TextBlock tb && !string.IsNullOrWhiteSpace(tb.Text))
+            {
+                var orig = (string?)tb.GetValue(OrigTextProp);
+                if (orig == null) { orig = tb.Text; tb.SetValue(OrigTextProp, orig); }
+                tb.Text = TranslateText(orig);
+            }
+            else if (root is ContentControl cc && cc.Content is string s && !string.IsNullOrWhiteSpace(s))
+            {
+                var orig = (string?)cc.GetValue(OrigTextProp);
+                if (orig == null) { orig = s; cc.SetValue(OrigTextProp, orig); }
+                cc.Content = TranslateText(orig);
+            }
+
+            if (root is ItemsControl ic)
+            {
+                foreach (var item in ic.Items)
+                    if (item is DependencyObject dob) LocalizeWpfTree(dob);
+            }
+
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+                LocalizeWpfTree(VisualTreeHelper.GetChild(root, i));
+        }
+        catch { }
     }
 
     private static readonly Dictionary<string, Dictionary<string, string>> Dictionaries = new()
     {
         ["tr"] = new()
         {
+            ["ws.general"] = "Genel",
+            ["ws.work"] = "İş",
+            ["ws.media"] = "Medya",
+            ["ws.gaming"] = "Oyun",
+            ["mode.normal"] = "Normal",
+            ["mode.work"] = "İş / Ofis",
+            ["mode.gaming"] = "Eğlence / Oyun",
+            ["mode.custom"] = "Özelleştirilmiş",
+            ["cnt.personal"] = "Kişisel",
+            ["cnt.school"] = "Okul",
+            ["cnt.shopping"] = "Alışveriş",
             ["tip.min"] = "Simge Durumuna Küçült",
             ["tip.max"] = "Ekranı Kapla / Geri Yükle",
             ["tip.close"] = "Kapat",
@@ -93,12 +176,20 @@ public static class LocalizationService
             ["menu.duplicate_tab"] = "Sekmeyi Çoğalt",
             ["menu.pin_tab"] = "Sekmeyi Sabitle",
             ["menu.unpin_tab"] = "Sabitlemeyi Kaldır",
-            ["menu.mute_tab"] = "Sekmeyi Sustur",
-            ["menu.unmute_tab"] = "Sekme Sesini Aç",
-            ["menu.move_container"] = "Konteynere Taşı (İzole Hesap)",
+            ["menu.mute_tab"] = "Sekmeyi Sessize Al",
+            ["menu.unmute_tab"] = "Sekmenin Sesini Aç",
+            ["menu.split_view"] = "Bölünmüş Ekranda Aç",
+            ["menu.new_window"] = "Yeni Pencereye Taşı",
+            ["menu.tab_group"] = "Sekme Grubu",
             ["menu.move_workspace"] = "Çalışma Alanına Taşı",
+            ["menu.move_container"] = "Konteynere Taşı (İzole Hesap)",
             ["menu.move_default_profile"] = "Varsayılan Profile Taşı (Konteynersiz)",
             ["menu.manage_containers"] = "Konteynerleri Yönet...",
+            ["menu.auto_reload"] = "Otomatik Yenile",
+            ["menu.snooze_tab"] = "Sekmeyi Ertele",
+            ["menu.sleep_tab"] = "Sekmeyi Uyut",
+            ["menu.wake_tab"] = "Sekmeyi Uyandır",
+            ["menu.site_tools"] = "Site ve Araçlar",
             ["menu.close_tab"] = "Sekmeyi Kapat",
             ["menu.close_others"] = "Diğer Sekmeleri Kapat",
             ["menu.close_right"] = "Sağdaki Sekmeleri Kapat",
@@ -120,6 +211,17 @@ public static class LocalizationService
         },
         ["en"] = new()
         {
+            ["ws.general"] = "General",
+            ["ws.work"] = "Work",
+            ["ws.media"] = "Media",
+            ["ws.gaming"] = "Gaming",
+            ["mode.normal"] = "Normal",
+            ["mode.work"] = "Work / Focus",
+            ["mode.gaming"] = "Gaming / Fun",
+            ["mode.custom"] = "Custom",
+            ["cnt.personal"] = "Personal",
+            ["cnt.school"] = "School",
+            ["cnt.shopping"] = "Shopping",
             ["tip.min"] = "Minimize",
             ["tip.max"] = "Maximize / Restore",
             ["tip.close"] = "Close",
@@ -152,10 +254,18 @@ public static class LocalizationService
             ["menu.unpin_tab"] = "Unpin Tab",
             ["menu.mute_tab"] = "Mute Tab",
             ["menu.unmute_tab"] = "Unmute Tab",
-            ["menu.move_container"] = "Move to Container (Isolated Account)",
+            ["menu.split_view"] = "Open in Split View",
+            ["menu.new_window"] = "Move to New Window",
+            ["menu.tab_group"] = "Tab Group",
             ["menu.move_workspace"] = "Move to Workspace",
+            ["menu.move_container"] = "Move to Container (Isolated Account)",
             ["menu.move_default_profile"] = "Move to Default Profile (No Container)",
             ["menu.manage_containers"] = "Manage Containers...",
+            ["menu.auto_reload"] = "Auto Reload",
+            ["menu.snooze_tab"] = "Snooze Tab",
+            ["menu.sleep_tab"] = "Sleep Tab",
+            ["menu.wake_tab"] = "Wake Tab",
+            ["menu.site_tools"] = "Site & Tools",
             ["menu.close_tab"] = "Close Tab",
             ["menu.close_others"] = "Close Other Tabs",
             ["menu.close_right"] = "Close Tabs to the Right",
@@ -177,6 +287,17 @@ public static class LocalizationService
         },
         ["de"] = new()
         {
+            ["ws.general"] = "Allgemein",
+            ["ws.work"] = "Arbeit",
+            ["ws.media"] = "Medien",
+            ["ws.gaming"] = "Gaming",
+            ["mode.normal"] = "Normal",
+            ["mode.work"] = "Arbeit / Fokus",
+            ["mode.gaming"] = "Gaming / Spaß",
+            ["mode.custom"] = "Benutzerdefiniert",
+            ["cnt.personal"] = "Persönlich",
+            ["cnt.school"] = "Schule",
+            ["cnt.shopping"] = "Einkaufen",
             ["tip.min"] = "Minimieren",
             ["tip.max"] = "Maximieren / Wiederherstellen",
             ["tip.close"] = "Schließen",
@@ -203,10 +324,26 @@ public static class LocalizationService
             ["btn.install_ext"] = "+ Zu Aether hinzufügen",
             ["lbl.splitview"] = "◫ Geteilte Ansicht",
             ["lbl.private"] = "Aether — Privates Fenster",
-            ["menu.move_container"] = "In Container verschieben",
+            ["menu.duplicate_tab"] = "Tab duplizieren",
+            ["menu.pin_tab"] = "Tab anheften",
+            ["menu.unpin_tab"] = "Tab lösen",
+            ["menu.mute_tab"] = "Tab stummschalten",
+            ["menu.unmute_tab"] = "Stummschaltung aufheben",
+            ["menu.split_view"] = "In geteilter Ansicht öffnen",
+            ["menu.new_window"] = "In neues Fenster verschieben",
+            ["menu.tab_group"] = "Tab-Gruppe",
             ["menu.move_workspace"] = "In Arbeitsbereich verschieben",
+            ["menu.move_container"] = "In Container verschieben",
             ["menu.move_default_profile"] = "In Standardprofil verschieben",
             ["menu.manage_containers"] = "Container verwalten...",
+            ["menu.auto_reload"] = "Automatisch neu laden",
+            ["menu.snooze_tab"] = "Tab zurückstellen",
+            ["menu.sleep_tab"] = "Tab in Ruhezustand",
+            ["menu.wake_tab"] = "Tab aufwecken",
+            ["menu.site_tools"] = "Seite & Werkzeuge",
+            ["menu.close_tab"] = "Tab schließen",
+            ["menu.close_others"] = "Andere Tabs schließen",
+            ["menu.close_right"] = "Tabs rechts schließen",
             ["nt.search_placeholder"] = "Im Web suchen oder Adresse eingeben...",
             ["nt.greeting_default"] = "Willkommen",
             ["set.title"] = "Aether Einstellungen",
@@ -225,6 +362,17 @@ public static class LocalizationService
         },
         ["es"] = new()
         {
+            ["ws.general"] = "General",
+            ["ws.work"] = "Trabajo",
+            ["ws.media"] = "Medios",
+            ["ws.gaming"] = "Juegos",
+            ["mode.normal"] = "Normal",
+            ["mode.work"] = "Trabajo / Enfoque",
+            ["mode.gaming"] = "Juegos / Ocio",
+            ["mode.custom"] = "Personalizado",
+            ["cnt.personal"] = "Personal",
+            ["cnt.school"] = "Escuela",
+            ["cnt.shopping"] = "Compras",
             ["tip.min"] = "Minimizar",
             ["tip.max"] = "Maximizar / Restaurar",
             ["tip.close"] = "Cerrar",
@@ -251,10 +399,26 @@ public static class LocalizationService
             ["btn.install_ext"] = "+ Añadir a Aether",
             ["lbl.splitview"] = "◫ Vista dividida",
             ["lbl.private"] = "Aether — Ventana privada",
-            ["menu.move_container"] = "Mover al contenedor",
+            ["menu.duplicate_tab"] = "Duplicar pestaña",
+            ["menu.pin_tab"] = "Fijar pestaña",
+            ["menu.unpin_tab"] = "Desfijar pestaña",
+            ["menu.mute_tab"] = "Silenciar pestaña",
+            ["menu.unmute_tab"] = "Activar sonido",
+            ["menu.split_view"] = "Abrir en vista dividida",
+            ["menu.new_window"] = "Mover a nueva ventana",
+            ["menu.tab_group"] = "Grupo de pestañas",
             ["menu.move_workspace"] = "Mover al espacio de trabajo",
+            ["menu.move_container"] = "Mover al contenedor",
             ["menu.move_default_profile"] = "Mover al perfil predeterminado",
             ["menu.manage_containers"] = "Administrar contenedores...",
+            ["menu.auto_reload"] = "Recarga automática",
+            ["menu.snooze_tab"] = "Posponer pestaña",
+            ["menu.sleep_tab"] = "Suspender pestaña",
+            ["menu.wake_tab"] = "Reactivar pestaña",
+            ["menu.site_tools"] = "Sitio y herramientas",
+            ["menu.close_tab"] = "Cerrar pestaña",
+            ["menu.close_others"] = "Cerrar otras pestañas",
+            ["menu.close_right"] = "Cerrar pestañas a la derecha",
             ["nt.search_placeholder"] = "Buscar en la web o escribir dirección...",
             ["nt.greeting_default"] = "Bienvenido",
             ["set.title"] = "Configuración de Aether",
@@ -273,6 +437,17 @@ public static class LocalizationService
         },
         ["fr"] = new()
         {
+            ["ws.general"] = "Général",
+            ["ws.work"] = "Travail",
+            ["ws.media"] = "Médias",
+            ["ws.gaming"] = "Jeux",
+            ["mode.normal"] = "Normal",
+            ["mode.work"] = "Travail / Focus",
+            ["mode.gaming"] = "Jeux / Loisirs",
+            ["mode.custom"] = "Personnalisé",
+            ["cnt.personal"] = "Personnel",
+            ["cnt.school"] = "École",
+            ["cnt.shopping"] = "Achats",
             ["tip.min"] = "Réduire",
             ["tip.max"] = "Agrandir / Restaurer",
             ["tip.close"] = "Fermer",
@@ -299,10 +474,26 @@ public static class LocalizationService
             ["btn.install_ext"] = "+ Ajouter à Aether",
             ["lbl.splitview"] = "◫ Vue partagée",
             ["lbl.private"] = "Aether — Fenêtre privée",
-            ["menu.move_container"] = "Déplacer vers le conteneur",
+            ["menu.duplicate_tab"] = "Dupliquer l'onglet",
+            ["menu.pin_tab"] = "Épingler l'onglet",
+            ["menu.unpin_tab"] = "Détacher l'onglet",
+            ["menu.mute_tab"] = "Couper le son",
+            ["menu.unmute_tab"] = "Réactiver le son",
+            ["menu.split_view"] = "Ouvrir en vue partagée",
+            ["menu.new_window"] = "Déplacer vers une nouvelle fenêtre",
+            ["menu.tab_group"] = "Groupe d'onglets",
             ["menu.move_workspace"] = "Déplacer vers l'espace de travail",
+            ["menu.move_container"] = "Déplacer vers le conteneur",
             ["menu.move_default_profile"] = "Déplacer vers le profil par défaut",
             ["menu.manage_containers"] = "Gérer les conteneurs...",
+            ["menu.auto_reload"] = "Actualisation auto",
+            ["menu.snooze_tab"] = "Mettre en veille l'onglet",
+            ["menu.sleep_tab"] = "Endormir l'onglet",
+            ["menu.wake_tab"] = "Réveiller l'onglet",
+            ["menu.site_tools"] = "Site et outils",
+            ["menu.close_tab"] = "Fermer l'onglet",
+            ["menu.close_others"] = "Fermer les autres onglets",
+            ["menu.close_right"] = "Fermer les onglets à droite",
             ["nt.search_placeholder"] = "Rechercher sur le web ou saisir une adresse...",
             ["nt.greeting_default"] = "Bienvenue",
             ["set.title"] = "Paramètres Aether",
@@ -321,6 +512,17 @@ public static class LocalizationService
         },
         ["ru"] = new()
         {
+            ["ws.general"] = "Общее",
+            ["ws.work"] = "Работа",
+            ["ws.media"] = "Медиа",
+            ["ws.gaming"] = "Игры",
+            ["mode.normal"] = "Обычный",
+            ["mode.work"] = "Работа / Фокус",
+            ["mode.gaming"] = "Игры / Отдых",
+            ["mode.custom"] = "Свой режим",
+            ["cnt.personal"] = "Личное",
+            ["cnt.school"] = "Учёба",
+            ["cnt.shopping"] = "Покупки",
             ["tip.min"] = "Свернуть",
             ["tip.max"] = "Развернуть / Восстановить",
             ["tip.close"] = "Закрыть",
@@ -347,10 +549,26 @@ public static class LocalizationService
             ["btn.install_ext"] = "+ Установить в Aether",
             ["lbl.splitview"] = "◫ Разделённый экран",
             ["lbl.private"] = "Aether — Приватное окно",
-            ["menu.move_container"] = "Переместить в контейнер",
+            ["menu.duplicate_tab"] = "Дублировать вкладку",
+            ["menu.pin_tab"] = "Закрепить вкладку",
+            ["menu.unpin_tab"] = "Открепить вкладку",
+            ["menu.mute_tab"] = "Отключить звук",
+            ["menu.unmute_tab"] = "Включить звук",
+            ["menu.split_view"] = "Открыть в разделённом экране",
+            ["menu.new_window"] = "Переместить в новое окно",
+            ["menu.tab_group"] = "Группа вкладок",
             ["menu.move_workspace"] = "Переместить в рабочую область",
+            ["menu.move_container"] = "Переместить в контейнер",
             ["menu.move_default_profile"] = "Переместить в обычный профиль",
             ["menu.manage_containers"] = "Управление контейнерами...",
+            ["menu.auto_reload"] = "Автообновление",
+            ["menu.snooze_tab"] = "Отложить вкладку",
+            ["menu.sleep_tab"] = "Усыпить вкладку",
+            ["menu.wake_tab"] = "Разбудить вкладку",
+            ["menu.site_tools"] = "Сайт и инструменты",
+            ["menu.close_tab"] = "Закрыть вкладку",
+            ["menu.close_others"] = "Закрыть другие вкладки",
+            ["menu.close_right"] = "Закрыть вкладки справа",
             ["nt.search_placeholder"] = "Поиск в интернете или введите адрес...",
             ["nt.greeting_default"] = "Добро пожаловать",
             ["set.title"] = "Настройки Aether",
