@@ -1551,12 +1551,14 @@ public partial class MainWindow
             kv.Value.Visibility = ReferenceEquals(kv.Value, tab) ? Visibility.Visible : Visibility.Collapsed;
 
         tab.ResumeTab();
+        tab.ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
         tab.SyncViewportBounds();
 
-        if (prevTab != null && !ReferenceEquals(prevTab, tab) && !prevTab.IsAudible &&
-            (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode))
+        if (prevTab != null && !ReferenceEquals(prevTab, tab) && !prevTab.IsAudible)
         {
-            _ = prevTab.SuspendTabAsync();
+            prevTab.ApplyMemoryTargetLevel(true);
+            if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
+                _ = prevTab.SuspendTabAsync();
         }
 
         WebPanelPane.Visibility = Visibility.Visible;
@@ -1568,10 +1570,14 @@ public partial class MainWindow
     private void CloseWebPanel_Click(object sender, RoutedEventArgs e)
     {
         WebPanelPane.Visibility = Visibility.Collapsed;
-        if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
+        foreach (var t in _webPanelTabs.Values)
         {
-            foreach (var t in _webPanelTabs.Values)
-                if (!t.IsAudible) _ = t.SuspendTabAsync();
+            if (!t.IsAudible)
+            {
+                t.ApplyMemoryTargetLevel(true);
+                if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
+                    _ = t.SuspendTabAsync();
+            }
         }
         ActiveTab?.SyncViewportBounds();
     }

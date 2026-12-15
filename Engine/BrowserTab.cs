@@ -35,7 +35,7 @@ public class BrowserTab : Grid
             "--enable-quic",
             "--enable-smooth-scrolling",
             "--autoplay-policy=document-user-activation-required",
-            "--enable-features=BackForwardCache,ParallelDownloading,HardwareMediaKeyHandling,MediaSessionService",
+            "--enable-features=BackForwardCache,ParallelDownloading,HardwareMediaKeyHandling,MediaSessionService,UseEcoQoSForBackgroundProcess",
             "--disable-features=msWebOOUI,msPdfOOUI"
         };
 
@@ -61,6 +61,11 @@ public class BrowserTab : Grid
         {
             flags.Add("--renderer-process-limit=4");
             flags.Add("--js-flags=--max-old-space-size=512");
+        }
+        else
+        {
+            flags.Add("--renderer-process-limit=8");
+            flags.Add("--js-flags=--max-old-space-size=768");
         }
 
         return string.Join(' ', flags);

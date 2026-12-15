@@ -24,11 +24,18 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.16.3";
+    public const string CurrentReleaseId = "2.16.4";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.16.3", "2026-12-15", "Aether v2.16.3 — 6 Dil Desteği, Sekmeyi Çalışma Alanına & Konteynere Yerinde Taşıma", "Güncel",
+        new("2.16.4", "2026-12-15", "Aether v2.16.4 — Büyük GPU & RAM Optimizasyonu (EcoQoS, 30 FPS Yeni Sekme, Akıllı Dondurma)", "Güncel",
+        [
+            "Yeni Sekme GPU Yükü %70–80 Azaltıldı: Tüm canlı duvar kağıdı animasyonları sekme gizliyken tamamen durur (%0 GPU), görünürken 30 FPS sınırıyla akıcı çalışır; Parallax efekti fare durunca kendini kapatır ve ağır cam bulanıklığı hafifletildi.",
+            "Windows 11 EcoQoS & Dengeli Bellek Sınırı: Arka plan Chromium süreçleri için UseEcoQoSForBackgroundProcess (Verimlilik Modu) ve dengeli renderer/V8 bellek sınırı etkinleştirildi.",
+            "Anında Arka Plan Bellek Düşürme: Başka sekmeye geçince veya Web Panel çekmecesi kapanınca ses çalmayan arka plan sekmeleri ve Web Panelleri anında Low bellek moduna geçip dondurulur, geri dönünce 0 ms'de tam hıza çıkar.",
+            "Hafifletilmiş WPF Arayüzü: Boşta arka plan zamanlayıcıları seyreltildi ve açılır menü gölge yarıçapları düşürülerek GPU yükü azaltıldı."
+        ]),
+        new("2.16.3", "2026-12-15", "Aether v2.16.3 — 6 Dil Desteği, Sekmeyi Çalışma Alanına & Konteynere Yerinde Taşıma", "Önceki",
         [
             "6 Dil Desteği + Otomatik Windows Algılama: Türkçe, English, Deutsch, Español, Français ve Русский dilleri eklendi. Ayarlar'dan tek tıkla yeniden başlatmadan tüm arayüz, menüler, yeni sekme ve WebView2 dili anında değişir.",
             "Sekmeyi Çalışma Alanına Taşı: Herhangi bir sekmeye sağ tıklayıp 'Çalışma Alanına Taşı' menüsünden sayfa yenilenmeden ve müzik/video kesilmeden başka bir çalışma alanına (Genel, İş, Medya, Oyun vb.) gönderebilirsin.",

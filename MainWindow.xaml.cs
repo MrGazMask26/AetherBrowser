@@ -182,11 +182,11 @@ public partial class MainWindow : Window
 
         // User-controlled Live Update Watcher (checks source changes every 2.5s; never force-restarts!)
         _bootCodeSignature = ComputeSourceSignature();
-        _updateWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _updateWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         _updateWatchTimer.Tick += (_, _) => CheckForAvailableUpdate();
         _updateWatchTimer.Start();
 
-        _clipboardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+        _clipboardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
         _clipboardPollTimer.Tick += (_, _) => App.ClipboardHistory.PollClipboard(_isBrowserLocked);
         _clipboardPollTimer.Start();
 
@@ -1086,17 +1086,21 @@ public partial class MainWindow : Window
         }
         if (tab.IsSleeping) tab.WakeTab();
         tab.ResumeTab();
+        tab.ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
         tab.LastActiveUtc = DateTime.UtcNow;
 
-        if (prevTab != null && prevTab != tab && !prevTab.IsSleeping &&
-            (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode))
+        if (prevTab != null && prevTab != tab && !prevTab.IsSleeping)
         {
-            var tabToFreeze = prevTab;
-            _ = Task.Delay(2500).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            if (!prevTab.IsAudible) prevTab.ApplyMemoryTargetLevel(true);
+            if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
             {
-                if (tabToFreeze != ActiveTab && !tabToFreeze.IsSleeping && !tabToFreeze.IsAudible)
-                    _ = tabToFreeze.SuspendTabAsync();
-            }));
+                var tabToFreeze = prevTab;
+                _ = Task.Delay(2500).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+                {
+                    if (tabToFreeze != ActiveTab && !tabToFreeze.IsSleeping && !tabToFreeze.IsAudible)
+                        _ = tabToFreeze.SuspendTabAsync();
+                }));
+            }
         }
 
         UpdateOmniboxForTab(tab);

@@ -1,11 +1,12 @@
-# Aether Browser `v2.16.3`
+# Aether Browser `v2.16.4`
 
-Modern, lightweight, privacy-first **Windows desktop browser** built natively with **.NET 9, WPF, Microsoft Edge WebView2, and SQLite** — designed with a refined dark-fantasy aesthetic, built-in IDM-style multi-connection video downloader, Multi-Account Containers, Workspaces, 6-Language UI, Gamer Mode, and zero bloat.
+Modern, lightweight, privacy-first **Windows desktop browser** built natively with **.NET 9, WPF, Microsoft Edge WebView2, and SQLite** — designed with a refined dark-fantasy aesthetic, built-in IDM-style multi-connection video downloader, Multi-Account Containers, Workspaces, 6-Language UI, Gamer Mode, and low GPU/RAM footprint.
 
 ---
 
 ## Key Features
 
+- **Low GPU & RAM Architecture (v2.16.4):** Windows 11 EcoQoS background efficiency mode, instant background tab & Web Panel low-memory/suspend trimming, 30 FPS capped New Tab animations that drop to 0% GPU when hidden, and balanced Chromium renderer/V8 limits.
 - **Multi-Language UI (6 Languages + Auto Windows Detection):** Instant live switching between Turkish, English, German, Spanish, French, and Russian (no restart needed).
 - **IDM-Style Video & File Downloader:** Dynamic multi-connection segmented downloads, AES-128 HLS + lossless `ffmpeg` audio/video muxing, 403 bypass with automatic `yt-dlp` fallback, live speed limiter (`Unlimited / 2 / 5 / 10 MB/s`), and `.aetherdl` crash/restart resume.
 - **Privacy & Shields:** Lock-free EasyList/EasyPrivacy ad & tracker blocker, automatic GDPR cookie banner dismisser, YouTube SponsorBlock (SHA-256 hash-prefix privacy API), and per-site persistent permissions (Zoom, Volume, Dark Mode, Camera, Mic, Notifications).
@@ -17,7 +18,7 @@ Modern, lightweight, privacy-first **Windows desktop browser** built natively wi
 
 ## Installation
 
-1. Download **`AetherBrowser-v2.16.3-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
+1. Download **`AetherBrowser-v2.16.4-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
 2. Run the installer — installs cleanly into `%LocalAppData%\AetherBrowser` and creates Start Menu & Desktop shortcuts.
 
 > **Requirements:** Windows 10 / 11 (64-bit) and [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0).
