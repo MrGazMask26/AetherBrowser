@@ -1,0 +1,2926 @@
+using System.Collections.Concurrent;
+using System.Drawing;
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
+using AetherV2.Core;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace AetherV2.Engine;
+
+public record NavHistoryItem(string Url, string Title);
+public record CapturedMediaItem(string Url, string StreamType, string Title, string Referer, long SizeBytes);
+
+/// <summary>
+/// Native Microsoft Edge WebView2 Tab encapsulating GPU/QUIC/BFCache/SMTC Chromium flags,
+/// multi-profile Private Mode isolation, zero white flash, dark mode, 0%-300% Volume Maximizer,
+/// Mouse Gestures, Speedreader, Media Sniffer, Pinned/Group/Sleep state, and Back/Forward stack.
+/// </summary>
+public class BrowserTab : Grid
+{
+    private static readonly ConcurrentDictionary<string, Task<CoreWebView2Environment>> EnvTasks = new();
+
+    private static string BuildChromiumEngineFlags()
+    {
+        var d = App.Settings?.Data;
+        var gpuPref = d?.GpuPreference ?? "low_power";
+        bool eco = d?.EcoMode == true;
+
+        var flags = new List<string>
+        {
+            "--enable-quic",
+            "--enable-smooth-scrolling",
+            "--autoplay-policy=document-user-activation-required",
+            "--enable-features=BackForwardCache,ParallelDownloading,HardwareMediaKeyHandling,MediaSessionService",
+            "--disable-features=msWebOOUI,msPdfOOUI"
+        };
+
+        if (gpuPref == "no_gpu")
+        {
+            flags.Add("--disable-gpu");
+            flags.Add("--disable-gpu-compositing");
+            flags.Add("--disable-gpu-rasterization");
+        }
+        else if (gpuPref == "low_power" || eco)
+        {
+            // Prefer integrated power-saving GPU (e.g. Intel Iris Xe) and avoid heavy VRAM rasterization
+            flags.Add("--force_low_power_gpu");
+        }
+        else
+        {
+            flags.Add("--enable-gpu-rasterization");
+            flags.Add("--enable-zero-copy");
+            flags.Add("--ignore-gpu-blocklist");
+        }
+
+        if (eco)
+        {
+            flags.Add("--renderer-process-limit=4");
+            flags.Add("--js-flags=--max-old-space-size=512");
+        }
+
+        return string.Join(' ', flags);
+    }
+
+    public WebView2 WebView { get; private set; }
+    private readonly string _profileDir;
+    private string _pendingUrl;
+    private bool _initStarted;
+    private bool _suppressAutoplayOnce;
+    private bool _engineInvalidated;
+
+    /// <summary>
+    /// Safe accessor for CoreWebView2 that never throws InvalidOperationException
+    /// if the underlying WebView2 browser or render process has crashed or been disposed.
+    /// </summary>
+    public CoreWebView2? SafeCore
+    {
+        get
+        {
+            if (IsSleeping || _engineInvalidated) return null;
+            try { return WebView?.CoreWebView2; }
+            catch (InvalidOperationException) { _engineInvalidated = true; return null; }
+            catch { return null; }
+        }
+    }
+
+    public string CurrentUrl { get; private set; } = "";
+    public string CurrentTitle { get; private set; } = "Yeni Sekme";
+    public BitmapImage? Favicon { get; set; }
+    public bool IsPinned { get; set; }
+    public string GroupName { get; set; } = "";
+    public string GroupColor { get; set; } = "";
+    public string WorkspaceId { get; set; } = "default";
+    public string ContainerName { get; set; } = "";
+    public System.Windows.Media.ImageSource? LastThumbnail { get; private set; }
+    public double PlaybackSpeed { get; private set; } = 1.0;
+    public bool IsTranslated { get; private set; }
+    public string TranslatedTargetLang { get; private set; } = "";
+    public string DetectedSourceLang { get; private set; } = "";
+    public int TranslatedNodeCount { get; private set; }
+    private CancellationTokenSource? _translateCts;
+    public bool IsSleeping { get; private set; }
+    public bool IsSuspended { get; private set; }
+    public bool IsAudible
+    {
+        get
+        {
+            try { return SafeCore?.IsDocumentPlayingAudio == true; }
+            catch { return false; }
+        }
+    }
+    public int VolumePercent { get; private set; } = 100;
+    public bool IsMuted { get; private set; }
+    public double ZoomFactor { get; private set; } = 1.0;
+    public int AutoReloadSeconds { get; private set; }
+    public int AutoReloadRemaining { get; private set; }
+    private System.Windows.Threading.DispatcherTimer? _autoReloadTimer;
+
+    public void SetAutoReload(int seconds)
+    {
+        AutoReloadSeconds = Math.Max(0, seconds);
+        AutoReloadRemaining = AutoReloadSeconds;
+        if (AutoReloadSeconds <= 0)
+        {
+            _autoReloadTimer?.Stop();
+            AutoReloadChanged?.Invoke(this);
+            return;
+        }
+        _autoReloadTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _autoReloadTimer.Stop();
+        _autoReloadTimer.Tick -= OnAutoReloadTick;
+        _autoReloadTimer.Tick += OnAutoReloadTick;
+        _autoReloadTimer.Start();
+        AutoReloadChanged?.Invoke(this);
+    }
+
+    private void OnAutoReloadTick(object? sender, EventArgs e)
+    {
+        if (IsSleeping || AutoReloadSeconds <= 0) { _autoReloadTimer?.Stop(); return; }
+        AutoReloadRemaining--;
+        if (AutoReloadRemaining <= 0)
+        {
+            AutoReloadRemaining = AutoReloadSeconds;
+            Reload();
+        }
+        AutoReloadChanged?.Invoke(this);
+    }
+    public DateTime LastActiveUtc { get; set; } = DateTime.MinValue;
+
+    public int BlockedAdsOnPage { get; private set; }
+    public int BlockedPopupsOnPage { get; private set; }
+    public List<string> BlockedItemsLog { get; } = [];
+    public List<CapturedMediaItem> CapturedVideos { get; } = [];
+    private readonly HashSet<string> _capturedUrlSet = new(StringComparer.OrdinalIgnoreCase);
+
+    // Per-tab Brave-style back/forward navigation stack
+    private readonly List<NavHistoryItem> _navStack = [];
+    private int _navIndex = -1;
+    private int? _pendingJumpIndex;
+    private string _activeTwitchChannel = "";
+    private string? _contentFilterScriptId;
+
+    private TaskCompletionSource<SpotifyPlaylistScanResult>? _spotifyScanTcs;
+    private Action<int>? _spotifyScanProgress;
+
+    public event Action<BrowserTab, string>? TitleChanged;
+    public event Action<BrowserTab, string>? UrlChanged;
+    public event Action<BrowserTab, bool>? LoadingChanged;
+    public event Action<BrowserTab, string, bool>? NewTabRequested;
+    public event Action<BrowserTab, string>? LinkHovered;
+    public event Action<BrowserTab, string>? GestureTriggered;
+    public event Action<BrowserTab>? WebViewFocused;
+    public event Action<BrowserTab, string>? AdBlocked;
+    public event Action<BrowserTab, CapturedMediaItem>? MediaDetected;
+    public event Action<BrowserTab, bool>? FullscreenRequested;
+    public event Action<BrowserTab, CoreWebView2DownloadOperation>? NativeDownloadStarted;
+    public event Action<BrowserTab, string>? SettingsActionReceived;
+    public event Action<BrowserTab, string>? PeekLinkRequested;
+    public event Action<BrowserTab>? TranslationStateChanged;
+    public event Action<BrowserTab, string, string>? SelectionActionRequested;
+    public event Action<BrowserTab>? AudioStateChanged;
+    public event Action<BrowserTab>? AutoReloadChanged;
+    public event Action<BrowserTab, string, string>? ContextActionRequested;
+    public event Action<BrowserTab, string>? AetherDmDownloadRequested;
+    public event Func<System.Windows.Input.ModifierKeys, System.Windows.Input.Key, bool>? ShortcutIntercepted;
+    public event Action<BrowserTab, CoreWebView2ProcessFailedKind>? EngineCrashed;
+
+    public BrowserTab(
+        string profileDir,
+        string initialUrl,
+        string workspaceId = "default",
+        string containerName = "",
+        bool startSleeping = false,
+        string? initialTitle = null,
+        bool suppressAutoplayOnce = false)
+    {
+        _profileDir = profileDir;
+        _pendingUrl = initialUrl;
+        CurrentUrl = initialUrl;
+        _suppressAutoplayOnce = suppressAutoplayOnce;
+        if (!string.IsNullOrWhiteSpace(initialTitle))
+            CurrentTitle = initialTitle;
+        else if (Uri.TryCreate(initialUrl, UriKind.Absolute, out var initUri) &&
+                 (initUri.Scheme == "http" || initUri.Scheme == "https"))
+            CurrentTitle = initUri.Host;
+        WorkspaceId = string.IsNullOrWhiteSpace(workspaceId) ? "default" : workspaceId;
+        ContainerName = containerName ?? "";
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Stretch;
+        WebView = CreateWebViewControl();
+        if (startSleeping)
+        {
+            IsSleeping = true;
+        }
+        else
+        {
+            Children.Add(WebView);
+        }
+        SizeChanged += (_, _) => SyncViewportBounds();
+        Loaded += (_, _) =>
+        {
+            if (!IsSleeping && !_initStarted)
+            {
+                _initStarted = true;
+                _ = InitWebViewAsync();
+            }
+            SyncViewportBounds();
+        };
+    }
+
+    public void SyncViewportBounds()
+    {
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, () =>
+        {
+            try
+            {
+                WebView.InvalidateMeasure();
+                WebView.InvalidateArrange();
+                WebView.UpdateLayout();
+                var m = typeof(System.Windows.Interop.HwndHost).GetMethod(
+                    "UpdateWindowPos",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                m?.Invoke(WebView, null);
+            }
+            catch { }
+        });
+    }
+
+    private static WebView2 CreateWebViewControl() => new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        DefaultBackgroundColor = Color.FromArgb(255, 18, 20, 26) // #12141A zero white flash!
+    };
+
+    public static void InvalidateEnvironmentCache(string? profileDir = null)
+    {
+        if (string.IsNullOrWhiteSpace(profileDir))
+            EnvTasks.Clear();
+        else
+            EnvTasks.TryRemove(Path.GetFullPath(profileDir), out _);
+    }
+
+    private static Task<CoreWebView2Environment> GetEnvironmentAsync(string profileDir)
+    {
+        var key = Path.GetFullPath(profileDir);
+        if (EnvTasks.TryGetValue(key, out var existing) && (existing.IsFaulted || existing.IsCanceled))
+            EnvTasks.TryRemove(key, out _);
+
+        return EnvTasks.GetOrAdd(key, async k =>
+        {
+            Directory.CreateDirectory(k);
+            try
+            {
+                var opts = new CoreWebView2EnvironmentOptions(BuildChromiumEngineFlags())
+                {
+                    AreBrowserExtensionsEnabled = true,
+                    Language = LocalizationService.GetWebViewLocale()
+                };
+                return await CoreWebView2Environment.CreateAsync(null, k, opts);
+            }
+            catch
+            {
+                return await CoreWebView2Environment.CreateAsync(null, k, null);
+            }
+        });
+    }
+
+    private static readonly HashSet<string> _bootstrappedProfiles = new(StringComparer.OrdinalIgnoreCase);
+
+    public string GetEffectiveUserAgent()
+    {
+        try
+        {
+            var ua = SafeCore?.Settings.UserAgent;
+            if (!string.IsNullOrWhiteSpace(ua)) return ua;
+        }
+        catch { }
+        return !string.IsNullOrWhiteSpace(_defaultDesktopUserAgent) ? _defaultDesktopUserAgent : DesktopUaFallback;
+    }
+
+    public async Task<string> GetCookieHeaderAsync(string url)
+    {
+        var core = SafeCore;
+        if (core == null || string.IsNullOrWhiteSpace(url)) return "";
+        try
+        {
+            var cookies = await core.CookieManager.GetCookiesAsync(url);
+            if (cookies == null || cookies.Count == 0) return "";
+            return string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}"));
+        }
+        catch { return ""; }
+    }
+
+    public async Task<bool> ClearContainerBrowsingDataAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return false;
+        try
+        {
+            await core.Profile.ClearBrowsingDataAsync(
+                CoreWebView2BrowsingDataKinds.Cookies |
+                CoreWebView2BrowsingDataKinds.LocalStorage |
+                CoreWebView2BrowsingDataKinds.IndexedDb |
+                CoreWebView2BrowsingDataKinds.CacheStorage);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static string SanitizeProfileId(string raw)
+    {
+        var map = raw.Replace('İ', 'I').Replace('ı', 'i').Replace('Ş', 'S').Replace('ş', 's')
+                     .Replace('Ğ', 'G').Replace('ğ', 'g').Replace('Ü', 'U').Replace('ü', 'u')
+                     .Replace('Ö', 'O').Replace('ö', 'o').Replace('Ç', 'C').Replace('ç', 'c');
+        var clean = new string(map.Where(c => char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-').ToArray());
+        return string.IsNullOrEmpty(clean) ? "Default" : clean;
+    }
+
+    private async Task InitWebViewAsync()
+    {
+        try
+        {
+            var env = await GetEnvironmentAsync(_profileDir);
+            bool isPrivateProfile = _profileDir.Contains("aether_v2_private_", StringComparison.OrdinalIgnoreCase);
+            string profileKey = string.IsNullOrWhiteSpace(ContainerName)
+                ? (isPrivateProfile ? _profileDir : "Default")
+                : $"{(isPrivateProfile ? _profileDir : "Main")}|AetherContainer_{SanitizeProfileId(ContainerName)}";
+            if (!string.IsNullOrWhiteSpace(ContainerName))
+            {
+                // #4 True Chromium Multi-Account Container Isolation inside the same window!
+                var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
+                ctrlOpts.ProfileName = $"AetherContainer_{SanitizeProfileId(ContainerName)}";
+                ctrlOpts.IsInPrivateModeEnabled = isPrivateProfile;
+                await WebView.EnsureCoreWebView2Async(env, ctrlOpts);
+            }
+            else
+            {
+                await WebView.EnsureCoreWebView2Async(env);
+            }
+            var core = WebView.CoreWebView2;
+            try { _defaultDesktopUserAgent = core.Settings.UserAgent ?? ""; } catch { }
+
+            try { core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark; } catch { }
+            ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
+            if (IsMobileUserAgent)
+                SetMobileUserAgent(true, reloadIfReady: false);
+            if (Math.Abs(ZoomFactor - 1.0) > 0.01)
+                try { WebView.ZoomFactor = ZoomFactor; } catch { }
+
+            // #1 Auto-load saved unpacked Chrome/Edge extensions once per profile (including Container profiles!)
+            if (App.Settings.Data.InstalledExtensionPaths.Count > 0 && _bootstrappedProfiles.Add(profileKey))
+            {
+                foreach (var extDir in App.Settings.Data.InstalledExtensionPaths.ToList())
+                {
+                    if (Directory.Exists(extDir))
+                        try { await core.Profile.AddBrowserExtensionAsync(extDir); } catch { }
+                }
+            }
+
+            var s = core.Settings;
+            s.IsScriptEnabled = true;
+            s.AreDefaultScriptDialogsEnabled = true;
+            s.IsWebMessageEnabled = true;
+            s.AreDevToolsEnabled = true;
+            s.IsStatusBarEnabled = false;
+            try { s.AreBrowserAcceleratorKeysEnabled = false; } catch { }
+            try { s.IsSwipeNavigationEnabled = true; } catch { }
+            try { s.IsPinchZoomEnabled = true; } catch { }
+            try { s.IsGeneralAutofillEnabled = true; } catch { }
+            try { s.IsPasswordAutosaveEnabled = true; } catch { }
+
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+
+            // #22 Site Permissions Manager + v2.10 Per-Site Profiles
+            core.PermissionRequested += (_, args) =>
+            {
+                try
+                {
+                    var host = Uri.TryCreate(args.Uri, UriKind.Absolute, out var pu) ? pu.Host : "";
+                    var kind = args.PermissionKind.ToString();
+                    if (!string.IsNullOrEmpty(host) && App.Settings.Data.SiteProfiles.TryGetValue(host, out var prof))
+                    {
+                        string? rule = args.PermissionKind switch
+                        {
+                            CoreWebView2PermissionKind.Camera => prof.Camera,
+                            CoreWebView2PermissionKind.Microphone => prof.Microphone,
+                            CoreWebView2PermissionKind.Notifications => prof.Notifications,
+                            _ => null
+                        };
+                        if (rule == "allow") { args.State = CoreWebView2PermissionState.Allow; args.Handled = true; return; }
+                        if (rule == "deny") { args.State = CoreWebView2PermissionState.Deny; args.Handled = true; return; }
+                    }
+                    if (!string.IsNullOrEmpty(host) &&
+                        App.Settings.Data.SitePermissions.TryGetValue(host, out var map) &&
+                        map.TryGetValue(kind, out var saved))
+                    {
+                        args.State = saved == "allow" ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                        args.Handled = true;
+                    }
+                }
+                catch { }
+            };
+
+            core.NavigationStarting += (_, args) =>
+            {
+                // #7 Automatic URL Tracking Parameter Stripper
+                if (App.Settings.Data.StripTrackingParams && args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    var cleaned = PrivacyAndPowerService.StripTrackingParameters(args.Uri);
+                    if (!string.Equals(cleaned, args.Uri, StringComparison.Ordinal))
+                    {
+                        args.Cancel = true;
+                        App.ActivityLog.Log("PRIVACY", "INFO", $"Takip parametreleri temizlendi: {cleaned}");
+                        Dispatcher.BeginInvoke(() => core.Navigate(cleaned));
+                        return;
+                    }
+                }
+                if (args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    App.ActivityLog.Log("NAV", "INFO", $"Sayfa yükleniyor: {args.Uri}");
+                BlockedAdsOnPage = 0;
+                BlockedPopupsOnPage = 0;
+                BlockedItemsLog.Clear();
+                _translateCts?.Cancel();
+                if (IsTranslated)
+                {
+                    IsTranslated = false;
+                    TranslatedNodeCount = 0;
+                    DetectedSourceLang = "";
+                    Dispatcher.BeginInvoke(() => TranslationStateChanged?.Invoke(this));
+                }
+                Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, true));
+            };
+
+            core.NavigationCompleted += (_, _) =>
+            {
+                Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, false));
+                if (Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var cu))
+                {
+                    var host = cu.Host;
+                    if (App.Settings.IsShieldsEnabledForHost(host))
+                    {
+                        var css = ShieldsService.GetCosmeticCssForHost(host);
+                        if (!string.IsNullOrEmpty(css))
+                        {
+                            var js = $"(function(){{let s=document.getElementById('__aether_ublock_css');if(!s){{s=document.createElement('style');s.id='__aether_ublock_css';document.head&&document.head.appendChild(s);}}if(s)s.textContent={JsonSerializer.Serialize(css)};}})();";
+                            _ = core.ExecuteScriptAsync(js);
+                        }
+                    }
+                    // #6 Cookie Banner Auto-Rejecter
+                    if (App.Settings.Data.CookieBannerBlocker)
+                        _ = core.ExecuteScriptAsync(PrivacyAndPowerService.CookieBannerBlockerJs);
+
+                    // #13 Native Chromium Blink Auto Dark Mode (zero CSS invert / negative mode!) + v2.10 Per-Site Profile override
+                    bool forceDark = App.Settings.Data.ForceDarkModeGlobal ||
+                        App.Settings.Data.ForceDarkDomains.Any(d => host.EndsWith(d, StringComparison.OrdinalIgnoreCase));
+                    if (App.Settings.Data.SiteProfiles.TryGetValue(host, out var siteProf))
+                    {
+                        if (siteProf.DarkModeOverride == "on") forceDark = true;
+                        else if (siteProf.DarkModeOverride == "off") forceDark = false;
+                        if (siteProf.ZoomPercent.HasValue)
+                            Dispatcher.BeginInvoke(() => SetZoom(Math.Clamp(siteProf.ZoomPercent.Value, 50, 200) / 100.0));
+                        if (siteProf.VolumePercent.HasValue)
+                            Dispatcher.BeginInvoke(() => SetVolume(Math.Clamp(siteProf.VolumePercent.Value, 0, 300), siteProf.VolumePercent.Value == 0));
+                    }
+                    SetForceDarkMode(forceDark);
+
+                    // #16 UserScripts & Custom CSS
+                    var usJs = PrivacyAndPowerService.BuildUserScriptsJsForHost(host, App.Settings.Data.UserScripts);
+                    if (!string.IsNullOrEmpty(usJs))
+                        _ = core.ExecuteScriptAsync(usJs);
+
+                    // Built-in Auto-Translate for remembered domains
+                    if (App.Settings.Data.AlwaysTranslateDomains.Any(d => host.Equals(d, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var tl = string.IsNullOrWhiteSpace(App.Settings.Data.TranslateTargetLang) ? "tr" : App.Settings.Data.TranslateTargetLang;
+                        Dispatcher.BeginInvoke(() => TranslateFullPage(tl));
+                    }
+
+                    // Custom Slim Dark Scrollbar
+                    if (App.Settings.Data.CustomSlimScrollbar)
+                        _ = core.ExecuteScriptAsync("(function(){if(document.getElementById('__aether_slim_sb'))return;const s=document.createElement('style');s.id='__aether_slim_sb';s.textContent='::-webkit-scrollbar{width:7px;height:7px;}::-webkit-scrollbar-track{background:transparent;}::-webkit-scrollbar-thumb{background:rgba(148,163,184,.32);border-radius:6px;}::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,.58);}';(document.head||document.documentElement).appendChild(s);})();");
+
+                    // Floating Selection Mini-Toolbar (Translate / Search / Copy / Note)
+                    if (App.Settings.Data.SelectionMiniToolbar)
+                        _ = core.ExecuteScriptAsync(SelectionMiniToolbarJs);
+
+                    // Hover Zoom (Full-size image preview on hover)
+                    if (App.Settings.Data.HoverZoomEnabled)
+                        _ = core.ExecuteScriptAsync(HoverZoomJs);
+
+                    // Lightweight Cookie Consent Banner Auto-Dismiss (privacy-first Reject/Close)
+                    if (App.Settings.Data.CookieBannerBlocker)
+                        _ = core.ExecuteScriptAsync(CookieBannerAutoDismissJs);
+
+                    // Privacy-preserving YouTube SponsorBlock
+                    if (App.Settings.Data.SponsorBlockEnabled)
+                        _ = TryAttachSponsorBlockAsync(core.Source ?? CurrentUrl);
+
+                    // IDM-style lightweight DOM <video>/<source> sniffer (catches cached MP4/WebM embeds)
+                    _ = core.ExecuteScriptAsync("""
+                        (function(){
+                          setTimeout(() => {
+                            try {
+                              const seen = new Set();
+                              document.querySelectorAll('video, video source').forEach(el => {
+                                const src = el.currentSrc || el.src || el.getAttribute('src') || '';
+                                if (src && /^https?:\/\//i.test(src) && !seen.has(src)) {
+                                  seen.add(src);
+                                  window.chrome?.webview?.postMessage(JSON.stringify({ type: 'idm_dom_video', url: src }));
+                                }
+                              });
+                            } catch {}
+                          }, 1200);
+                        })();
+                        """);
+                }
+                int defZoom = Math.Clamp(App.Settings.Data.DefaultPageZoom, 80, 150);
+                if (defZoom != 100 && Math.Abs(ZoomFactor - 1.0) < 0.01)
+                    Dispatcher.BeginInvoke(() => SetZoom(defZoom / 100.0));
+                if (VolumePercent != 100 || IsMuted)
+                    ApplyVolumeScript(VolumePercent);
+                if (Math.Abs(PlaybackSpeed - 1.0) > 0.01)
+                    _ = core.ExecuteScriptAsync(PrivacyAndPowerService.BuildPlaybackSpeedJs(PlaybackSpeed));
+                if (_suppressAutoplayOnce)
+                {
+                    _suppressAutoplayOnce = false;
+                    _ = core.ExecuteScriptAsync(PrivacyAndPowerService.AutoplayBlockerJs);
+                }
+            };
+            core.ContainsFullScreenElementChanged += (_, _) =>
+            {
+                bool fs = core.ContainsFullScreenElement;
+                Dispatcher.BeginInvoke(() => FullscreenRequested?.Invoke(this, fs));
+            };
+            core.IsDocumentPlayingAudioChanged += (_, _) =>
+            {
+                Dispatcher.BeginInvoke(() => AudioStateChanged?.Invoke(this));
+            };
+            core.DownloadStarting += (_, args) =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(App.Settings.Data.DownloadsDir);
+                    var fileName = Path.GetFileName(args.ResultFilePath);
+                    if (!string.IsNullOrWhiteSpace(fileName))
+                        args.ResultFilePath = Path.Combine(App.Settings.Data.DownloadsDir, fileName);
+                    args.Handled = true;
+                    var op = args.DownloadOperation;
+                    Dispatcher.BeginInvoke(() => NativeDownloadStarted?.Invoke(this, op));
+                }
+                catch { }
+            };
+
+            core.SourceChanged += (_, _) =>
+            {
+                var u = core.Source ?? "";
+                CurrentUrl = u;
+                RecordNavStack(u);
+                if (App.Settings.Data.SponsorBlockEnabled)
+                    _ = TryAttachSponsorBlockAsync(u);
+                Dispatcher.BeginInvoke(() => UrlChanged?.Invoke(this, u));
+            };
+            core.DocumentTitleChanged += (_, _) =>
+            {
+                var t = core.DocumentTitle;
+                if (!string.IsNullOrWhiteSpace(t))
+                {
+                    CurrentTitle = t;
+                    if (_navIndex >= 0 && _navIndex < _navStack.Count && !_navStack[_navIndex].Url.EndsWith("newtab.html"))
+                        _navStack[_navIndex] = _navStack[_navIndex] with { Title = t };
+                    Dispatcher.BeginInvoke(() => TitleChanged?.Invoke(this, t));
+                }
+            };
+            core.NewWindowRequested += (_, args) =>
+            {
+                var uri = args.Uri ?? "";
+                var pageHost = Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var pu) ? pu.Host : "";
+                bool shieldsOn = App.Settings.IsShieldsEnabledForHost(pageHost);
+                bool blockPopup = shieldsOn && App.Settings.Data.ShieldsPopups &&
+                    ShieldsService.ShouldBlockPopup(uri, pageHost, args.IsUserInitiated, App.Settings.Data.ShieldsAggressivePopups);
+                bool isAd = shieldsOn && ShieldsService.ShouldBlock(uri, pageHost);
+                if (isAd || blockPopup)
+                {
+                    args.Handled = true;
+                    BlockedPopupsOnPage++;
+                    var h = Uri.TryCreate(uri, UriKind.Absolute, out var bu) ? bu.Host : (string.IsNullOrWhiteSpace(uri) ? "about:blank" : uri);
+                    RecordBlockedLog($"🪟 Pop-up: {h}");
+                    App.ActivityLog.Log("SHIELD", "INFO", $"Pop-up engellendi: {h}");
+                    Dispatcher.BeginInvoke(() => AdBlocked?.Invoke(this, uri));
+                    return;
+                }
+                if (uri.StartsWith("http://") || uri.StartsWith("https://"))
+                {
+                    args.Handled = true;
+                    Dispatcher.BeginInvoke(() => NewTabRequested?.Invoke(this, uri, true));
+                }
+            };
+            core.WebResourceRequested += (_, args) =>
+            {
+                var ctx = args.ResourceContext;
+                // Ultra-fast bypass for fonts & CSP reports (0 COM calls, 0 allocations!)
+                if (ctx == CoreWebView2WebResourceContext.Font || ctx == CoreWebView2WebResourceContext.CspViolationReport)
+                    return;
+
+                var reqUrl = args.Request.Uri ?? "";
+                if (reqUrl.Length < 10 || reqUrl[0] != 'h') return;
+
+                var cur = CurrentUrl;
+                string pageHost = "";
+                if (!string.IsNullOrEmpty(cur))
+                {
+                    int si = cur.IndexOf("://", StringComparison.Ordinal);
+                    if (si >= 0)
+                    {
+                        int hs = si + 3;
+                        int he = cur.IndexOfAny(['/', '?', '#', ':'], hs);
+                        pageHost = he < 0 ? cur[hs..] : cur[hs..he];
+                    }
+                }
+                bool shieldsOn = App.Settings.IsShieldsEnabledForHost(pageHost);
+
+                if (shieldsOn)
+                {
+                    // Track active stream channel when `##+js(vaft-ublock-origin)` is enabled for this host
+                    if (ContentFilterEngine.IsVaftEnabledForHost(pageHost))
+                    {
+                        var ch = ContentFilterEngine.ExtractChannelFromUsherUrl(reqUrl);
+                        if (!string.IsNullOrEmpty(ch)) _activeTwitchChannel = ch;
+                    }
+
+                    // Brave Content Filtering: `domain##+js(no-fetch-if, pattern)` -> clean empty 200 OK
+                    if (ContentFilterEngine.ShouldNeutralizeWithNoFetchIf(reqUrl, pageHost, out var noFetchPat))
+                    {
+                        args.Response = env.CreateWebResourceResponse(
+                            new MemoryStream(), 200, "OK",
+                            "Content-Type: text/plain\r\nAccess-Control-Allow-Origin: *");
+                        BlockedAdsOnPage++;
+                        RecordBlockedLog($"no-fetch-if: {noFetchPat}");
+                        _ = Dispatcher.BeginInvoke(() => AdBlocked?.Invoke(this, reqUrl));
+                        return;
+                    }
+
+                    if (ShieldsService.ShouldBlock(reqUrl, pageHost))
+                    {
+                        args.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
+                        BlockedAdsOnPage++;
+                        RecordBlockedLog($"Engellendi: {pageHost}");
+                        _ = Dispatcher.BeginInvoke(() => AdBlocked?.Invoke(this, reqUrl));
+                        return;
+                    }
+
+                    // Fallback C# HLS playlist swapper ONLY when Brave's real vaft-ublock-origin.js is not yet loaded
+                    if (!ContentFilterEngine.HasRealBraveVaftLoaded &&
+                        ContentFilterEngine.IsVaftEnabledForHost(pageHost) &&
+                        ContentFilterEngine.IsTwitchMediaPlaylistUrl(reqUrl))
+                    {
+                        _ = HandleVaftDeferralAsync(env, args, reqUrl);
+                        return;
+                    }
+                }
+
+                // Only pay COM header-read cost if this URL can actually be a media/download stream (skips 98% of requests!)
+                if (ctx is CoreWebView2WebResourceContext.Media or CoreWebView2WebResourceContext.Fetch or CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Other
+                    && LooksLikeMediaCandidateUrl(reqUrl))
+                {
+                    string reqReferer = cur;
+                    try { if (args.Request.Headers.Contains("Referer")) reqReferer = args.Request.Headers.GetHeader("Referer"); } catch { }
+                    DetectMediaUrl(reqUrl, ctx, reqReferer, null, 0);
+                }
+            };
+            core.WebResourceResponseReceived += (_, args) =>
+            {
+                try
+                {
+                    var reqUrl = args.Request.Uri ?? "";
+                    if (reqUrl.Length < 10 || reqUrl[0] != 'h') return;
+                    // Skip static non-media web assets BEFORE making any cross-process COM header calls!
+                    if (IsStaticNonMediaAsset(reqUrl)) return;
+
+                    string? ct = null;
+                    long sizeBytes = 0;
+                    if (args.Response?.Headers != null)
+                    {
+                        if (args.Response.Headers.Contains("Content-Type"))
+                            ct = args.Response.Headers.GetHeader("Content-Type");
+                        if (ct != null && !IsInterestingMediaContentType(ct) && !LooksLikeMediaCandidateUrl(reqUrl))
+                            return;
+                        if (args.Response.Headers.Contains("Content-Length") &&
+                            long.TryParse(args.Response.Headers.GetHeader("Content-Length"), out var cl))
+                            sizeBytes = cl;
+                    }
+                    string reqReferer = CurrentUrl;
+                    try { if (args.Request.Headers.Contains("Referer")) reqReferer = args.Request.Headers.GetHeader("Referer"); } catch { }
+                    DetectMediaUrl(reqUrl, CoreWebView2WebResourceContext.All, reqReferer, ct, sizeBytes);
+                }
+                catch { }
+            };
+            core.WebMessageReceived += (_, args) => HandleWebMessage(args.TryGetWebMessageAsString());
+            core.ProcessFailed += (_, args) =>
+            {
+                var kind = args.ProcessFailedKind;
+                App.ActivityLog.Log("ERR", "ERROR", $"WebView2 süreç hatası ({kind}) — otomatik kurtarma başlatılıyor.");
+                if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                {
+                    _engineInvalidated = true;
+                    InvalidateEnvironmentCache(_profileDir);
+                }
+                else if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                         kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                {
+                    _engineInvalidated = true;
+                }
+
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (EngineCrashed != null)
+                    {
+                        EngineCrashed.Invoke(this, kind);
+                    }
+                    else if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
+                             kind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+                    {
+                        RecreateWebViewAfterCrash(clearEnvCache: kind == CoreWebView2ProcessFailedKind.BrowserProcessExited);
+                    }
+                    else
+                    {
+                        Reload();
+                    }
+                });
+            };
+            core.ContextMenuRequested += (_, args) => BuildWebContextMenu(env, args);
+            WebView.GotFocus += (_, _) => WebViewFocused?.Invoke(this);
+            WebView.PreviewKeyDown += (_, ke) =>
+            {
+                var k = ke.Key == System.Windows.Input.Key.System ? ke.SystemKey : ke.Key;
+                if (ShortcutIntercepted?.Invoke(System.Windows.Input.Keyboard.Modifiers, k) == true)
+                    ke.Handled = true;
+            };
+
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(InjectedInteractionsJs);
+            if (App.Settings.Data.ShieldsAdBlock)
+            {
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(ShieldsService.YoutubeAdHelperJs);
+                await RefreshContentFilterScriptAsync();
+            }
+            if (App.Settings.Data.AntiFingerprint)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(PrivacyAndPowerService.AntiFingerprintJs);
+            if (App.Settings.Data.BlockAutoplay)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(PrivacyAndPowerService.AutoplayBlockerJs);
+
+            if (!string.IsNullOrEmpty(_pendingUrl))
+                core.Navigate(_pendingUrl);
+        }
+        catch (Exception ex)
+        {
+            App.LogError("BrowserTab.InitWebViewAsync", ex);
+        }
+    }
+
+    public async Task RefreshContentFilterScriptAsync()
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return;
+        try
+        {
+            if (!string.IsNullOrEmpty(_contentFilterScriptId))
+            {
+                core.RemoveScriptToExecuteOnDocumentCreated(_contentFilterScriptId);
+                _contentFilterScriptId = null;
+            }
+            if (!App.Settings.Data.ShieldsAdBlock) return;
+            var cfScriptlets = ContentFilterEngine.BuildUniversalDocumentCreatedJs();
+            if (!string.IsNullOrEmpty(cfScriptlets))
+                _contentFilterScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(cfScriptlets);
+        }
+        catch { }
+    }
+
+    private void RecordBlockedLog(string entry)
+    {
+        if (BlockedItemsLog.Count >= 30) BlockedItemsLog.RemoveAt(BlockedItemsLog.Count - 1);
+        BlockedItemsLog.Insert(0, entry);
+    }
+
+    private async Task HandleVaftDeferralAsync(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs args, string reqUrl)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            var ch = _activeTwitchChannel;
+            if (string.IsNullOrEmpty(ch) && Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var curU))
+            {
+                var seg = curU.AbsolutePath.Trim('/').Split('/').FirstOrDefault() ?? "";
+                if (!string.IsNullOrEmpty(seg) && !seg.Equals("directory", StringComparison.OrdinalIgnoreCase))
+                    ch = seg.ToLowerInvariant();
+            }
+            var (body, swapped) = await ContentFilterEngine.ProcessVaftMediaPlaylistAsync(reqUrl, ch);
+            if (!string.IsNullOrEmpty(body))
+            {
+                var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+                args.Response = env.CreateWebResourceResponse(
+                    ms, 200, "OK",
+                    "Content-Type: application/vnd.apple.mpegurl\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store");
+                if (swapped)
+                {
+                    BlockedAdsOnPage++;
+                    RecordBlockedLog($"vaft-ublock-origin ({ch})");
+                    _ = Dispatcher.BeginInvoke(() => AdBlocked?.Invoke(this, reqUrl));
+                }
+            }
+        }
+        catch { }
+        finally { deferral.Complete(); }
+    }
+
+    private static bool IsStaticNonMediaAsset(string url)
+    {
+        int q = url.IndexOf('?');
+        ReadOnlySpan<char> path = q >= 0 ? url.AsSpan(0, q) : url.AsSpan();
+        return path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".woff", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".avif", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool LooksLikeMediaCandidateUrl(string url)
+    {
+        return url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".mpd", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".mp4", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".webm", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".mkv", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".mp3", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".m4a", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".flac", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".ogg", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".vtt", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".srt", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".pdf", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".epub", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("videoplayback", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsInterestingMediaContentType(string ct)
+    {
+        return ct.StartsWith("video/", StringComparison.OrdinalIgnoreCase)
+            || ct.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+            || ct.Contains("mpegurl", StringComparison.OrdinalIgnoreCase)
+            || ct.Contains("dash+xml", StringComparison.OrdinalIgnoreCase)
+            || ct.Contains("pdf", StringComparison.OrdinalIgnoreCase)
+            || ct.Contains("epub", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void DetectMediaUrl(string url, CoreWebView2WebResourceContext ctx, string referer, string? contentType, long sizeBytes)
+    {
+        if (string.IsNullOrEmpty(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+        var low = url.ToLowerInvariant();
+        if (low.Contains("googlevideo.com/videoplayback") || low.Contains("spotifycdn.com") ||
+            low.Contains("youtube.com/s/search/audio/") ||
+            low.Contains("/init.mp4") || low.Contains("/init.m4s") || low.Contains("/init.m4a") || low.Contains("_init.mp4") ||
+            low.Contains(".ts?") || low.EndsWith(".ts") || low.Contains(".m4s") ||
+            low.Contains("range=")) return;
+        if (sizeBytes > 0 && sizeBytes < 4096 && !low.Contains(".m3u8") && !low.Contains(".mpd") && !low.Contains(".vtt") && !low.Contains(".srt"))
+            return;
+
+        var ct = (contentType ?? "").ToLowerInvariant();
+        string? kind = null;
+
+        // 1. Check real HTTP Content-Type header first (catches token/clean URLs without file extensions!)
+        if (ct.Contains("application/vnd.apple.mpegurl") || ct.Contains("application/x-mpegurl") || ct.Contains("audio/mpegurl"))
+            kind = "HLS";
+        else if (ct.Contains("application/dash+xml"))
+            kind = "DASH";
+        else if (ct.StartsWith("video/") && !ct.Contains("mp2t"))
+            kind = ct.Contains("webm") ? "WEBM" : "MP4";
+        else if (ct.StartsWith("audio/"))
+            kind = "AUDIO";
+        else if (ct.Contains("text/vtt") || ct.Contains("subrip") || ct.Contains("x-subrip"))
+            kind = "SUB";
+        else if (ct.Contains("application/pdf") || ct.Contains("application/epub"))
+            kind = "EBOOK";
+
+        // 2. Fallback to comprehensive v1 URL extension & stream path patterns
+        if (kind == null)
+        {
+            if (low.Contains(".m3u8") || low.Contains("/master.txt") ||
+                ((low.Contains("/hls/") || low.Contains("mpegurl")) && (low.Contains("master") || low.Contains("playlist") || low.Contains("index"))))
+                kind = "HLS";
+            else if (low.Contains(".mpd") || (low.Contains("/dash/") && low.Contains("manifest")))
+                kind = "DASH";
+            else if (low.Contains(".mp4") || low.Contains(".m4v") || low.Contains(".mov"))
+                kind = "MP4";
+            else if (low.Contains(".webm") || low.Contains(".mkv"))
+                kind = "WEBM";
+            else if (low.Contains(".mp3") || low.Contains(".m4a") || low.Contains(".flac") || low.Contains(".ogg") || low.Contains(".opus") || low.Contains(".aac") || low.Contains(".wav"))
+                kind = "AUDIO";
+            else if (low.Contains(".vtt") || low.Contains(".srt") || low.Contains(".ass") || low.Contains(".ssa"))
+                kind = "SUB";
+            else if (low.Contains(".pdf") || low.Contains(".epub") || low.Contains(".cbz") || low.Contains(".cbr"))
+                kind = "EBOOK";
+            else if (ctx == CoreWebView2WebResourceContext.Media)
+                kind = "MEDIA";
+        }
+
+        if (kind != null)
+        {
+            // Deduplicate rotating-token HLS playlists (e.g. Twitch usher/playlist.ttvnw.net) by base path
+            string dedupeKey = url;
+            if (kind == "HLS" && (low.Contains("ttvnw.net/") || low.Contains(".m3u8?")))
+            {
+                int qIdx = url.IndexOf('?');
+                dedupeKey = qIdx > 0 ? url[..qIdx] : url;
+                if (low.Contains("playlist.ttvnw.net/v1/playlist/"))
+                    dedupeKey = "twitch_playlist_" + CurrentUrl;
+            }
+            if (!_capturedUrlSet.Add(dedupeKey)) return;
+
+            var item = new CapturedMediaItem(url, kind, CurrentTitle, string.IsNullOrWhiteSpace(referer) ? CurrentUrl : referer, sizeBytes);
+            var szNote = sizeBytes > 0 ? $" ({DownloadService.FormatBytes(sizeBytes)})" : "";
+            var ctNote = !string.IsNullOrWhiteSpace(contentType) ? $" [{contentType.Split(';')[0]}]" : "";
+            App.ActivityLog.Log("MEDIA", "SUCCESS", $"Akış yakalandı [{kind}]{szNote}{ctNote}: {url[..Math.Min(90, url.Length)]}");
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (CapturedVideos.Count >= 60) CapturedVideos.RemoveAt(0);
+                CapturedVideos.Add(item);
+                MediaDetected?.Invoke(this, item);
+            });
+        }
+    }
+
+    private void HandleWebMessage(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            var type = root.GetProperty("type").GetString();
+            if (type == "link_hover")
+            {
+                var hoverUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                Dispatcher.BeginInvoke(() => LinkHovered?.Invoke(this, hoverUrl));
+            }
+            else if (type == "idm_dom_video")
+            {
+                var vUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                if (!string.IsNullOrWhiteSpace(vUrl) && vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    DetectMediaUrl(vUrl, CoreWebView2WebResourceContext.Media, CurrentUrl, "video/mp4", 0);
+            }
+            else if (type == "open_tab")
+            {
+                var u = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                bool sw = root.TryGetProperty("switchTo", out var sp) && sp.GetBoolean();
+                Dispatcher.BeginInvoke(() => NewTabRequested?.Invoke(this, u, sw));
+            }
+            else if (type == "peek_link")
+            {
+                var peekUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                Dispatcher.BeginInvoke(() => PeekLinkRequested?.Invoke(this, peekUrl));
+            }
+            else if (type == "gesture")
+            {
+                var act = root.TryGetProperty("action", out var ap) ? (ap.GetString() ?? "") : "";
+                Dispatcher.BeginInvoke(() => GestureTriggered?.Invoke(this, act));
+            }
+            else if (type == "page_focus")
+                Dispatcher.BeginInvoke(() => WebViewFocused?.Invoke(this));
+            else if (type == "settings_action")
+                Dispatcher.BeginInvoke(() => SettingsActionReceived?.Invoke(this, raw));
+            else if (type == "selection_action")
+            {
+                var act = root.TryGetProperty("action", out var ap) ? (ap.GetString() ?? "") : "";
+                var txt = root.TryGetProperty("text", out var tp) ? (tp.GetString() ?? "") : "";
+                if (!string.IsNullOrWhiteSpace(txt))
+                    Dispatcher.BeginInvoke(() => SelectionActionRequested?.Invoke(this, act, txt));
+            }
+            else if (type == "aetherdm_native_download")
+            {
+                Dispatcher.BeginInvoke(() => AetherDmDownloadRequested?.Invoke(this, raw));
+            }
+            else if (type == "aether_translate_batch")
+            {
+                int reqId = root.TryGetProperty("reqId", out var rp) ? rp.GetInt32() : 0;
+                string targetLang = root.TryGetProperty("targetLang", out var lp) ? (lp.GetString() ?? "tr") : "tr";
+                var texts = new List<string>();
+                if (root.TryGetProperty("texts", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    foreach (var el in arr.EnumerateArray())
+                        texts.Add(el.GetString() ?? "");
+                if (texts.Count > 0)
+                    _ = HandleTranslateBatchAsync(reqId, targetLang, texts);
+            }
+            else if (type == "spotify_scan_progress")
+            {
+                int cnt = root.TryGetProperty("count", out var cp) ? cp.GetInt32() : 0;
+                var cb = _spotifyScanProgress;
+                if (cb != null) Dispatcher.BeginInvoke(() => cb(cnt));
+            }
+            else if (type == "spotify_scan_done")
+            {
+                var pt = root.TryGetProperty("playlistTitle", out var p) ? (p.GetString() ?? "Spotify_Playlist") : "Spotify_Playlist";
+                var tracks = new List<string>();
+                if (root.TryGetProperty("tracks", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    foreach (var el in arr.EnumerateArray())
+                        if (el.GetString() is string s && !string.IsNullOrWhiteSpace(s)) tracks.Add(s);
+                _spotifyScanTcs?.TrySetResult(new SpotifyPlaylistScanResult(pt, tracks));
+            }
+        }
+        catch { }
+    }
+
+    public void Navigate(string input)
+    {
+        var text = (input ?? "").Trim();
+        if (string.IsNullOrEmpty(text)) return;
+
+        if (!text.Contains("://"))
+        {
+            if (text.Contains('.') && !text.Contains(' '))
+                text = "https://" + text;
+            else
+                text = App.Settings.BuildSearchUrl(text);
+        }
+        else if (App.Settings.Data.ShieldsHttpsOnly && text.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            text = "https://" + text[7..];
+        }
+
+        _pendingUrl = text;
+        if (IsSleeping)
+        {
+            WakeTab();
+            return;
+        }
+        var core = SafeCore;
+        if (core != null)
+        {
+            try { core.Navigate(text); }
+            catch (InvalidOperationException) { RecreateWebViewAfterCrash(clearEnvCache: true); }
+        }
+        else if (_engineInvalidated)
+        {
+            RecreateWebViewAfterCrash(clearEnvCache: true);
+        }
+    }
+
+    public void GoBack() { try { if (SafeCore?.CanGoBack == true) SafeCore.GoBack(); } catch { } }
+    public void GoForward() { try { if (SafeCore?.CanGoForward == true) SafeCore.GoForward(); } catch { } }
+    public void Reload()
+    {
+        if (IsSleeping) { WakeTab(); return; }
+        var core = SafeCore;
+        if (core != null)
+        {
+            try { core.Reload(); return; }
+            catch (InvalidOperationException) { _engineInvalidated = true; }
+            catch { return; }
+        }
+        if (_engineInvalidated || _initStarted)
+            RecreateWebViewAfterCrash(clearEnvCache: _engineInvalidated);
+    }
+    public void Stop() { try { SafeCore?.Stop(); } catch { } }
+    public void OpenDevTools() { try { SafeCore?.OpenDevToolsWindow(); } catch { } }
+    public void PrintPage() { try { _ = SafeCore?.ExecuteScriptAsync("window.print();"); } catch { } }
+
+    public async Task ClearBrowsingDataAsync()
+    {
+        try
+        {
+            var core = SafeCore;
+            if (core?.Profile != null)
+                await core.Profile.ClearBrowsingDataAsync();
+        }
+        catch { }
+    }
+
+    // #1 Chrome/Edge Extension Management (CRX3/CRX2, Nested ZIP, Web Store, Browser Import)
+    public async Task<(bool Ok, string Message)> LoadExtensionAsync(string folderOrArchive)
+    {
+        var core = SafeCore;
+        if (core?.Profile == null) return (false, "WebView2 profili hazır değil.");
+        try
+        {
+            var (prepOk, targetOrErr) = await Task.Run(() => ExtensionService.PrepareExtensionFolder(folderOrArchive));
+            if (!prepOk) return (false, targetOrErr);
+
+            var ext = await core.Profile.AddBrowserExtensionAsync(targetOrErr);
+            if (!App.Settings.Data.InstalledExtensionPaths.Contains(targetOrErr, StringComparer.OrdinalIgnoreCase))
+            {
+                App.Settings.Data.InstalledExtensionPaths.Add(targetOrErr);
+                App.Settings.Save();
+            }
+            App.ActivityLog.Log("SYS", "SUCCESS", $"Eklenti yüklendi: {ext.Name} ({ext.Id})");
+            return (true, $"Eklenti yüklendi: {ext.Name}");
+        }
+        catch (Exception ex) { return (false, $"Eklenti hatası: {ex.Message}"); }
+    }
+
+    public async Task<(bool Ok, string Message)> LoadExtensionFromStoreAsync(string storeUrlOrId)
+    {
+        if (SafeCore?.Profile == null) return (false, "WebView2 profili hazır değil.");
+        var (dlOk, folderOrErr) = await ExtensionService.DownloadFromStoreAsync(storeUrlOrId);
+        if (!dlOk) return (false, folderOrErr);
+        return await LoadExtensionAsync(folderOrErr);
+    }
+
+    public async Task<(bool Ok, string Message)> RemoveExtensionAsync(CoreWebView2BrowserExtension ext)
+    {
+        try
+        {
+            var name = ext.Name;
+            await ext.RemoveAsync();
+            // Also prune matching persisted path if its manifest matches this extension name
+            App.Settings.Data.InstalledExtensionPaths.RemoveAll(p =>
+            {
+                if (!Directory.Exists(p)) return true;
+                var info = ExtensionService.ReadManifestInfo(p);
+                return info.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
+            });
+            App.Settings.Save();
+            App.ActivityLog.Log("SYS", "INFO", $"Eklenti kaldırıldı: {name}");
+            return (true, $"Kaldırıldı: {name}");
+        }
+        catch (Exception ex) { return (false, $"Kaldırma hatası: {ex.Message}"); }
+    }
+
+    private static bool IsBuiltInRuntimeComponent(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        var n = name.Trim();
+        return n.StartsWith("Microsoft Edge", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("Microsoft Clipboard", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("Microsoft Web", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("Edge PDF Viewer", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("Chromium PDF Viewer", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("Chrome PDF Viewer", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<IReadOnlyList<CoreWebView2BrowserExtension>> GetExtensionsAsync()
+    {
+        var core = SafeCore;
+        if (core?.Profile == null) return [];
+        try
+        {
+            var all = await core.Profile.GetBrowserExtensionsAsync();
+            return all.Where(e => !IsBuiltInRuntimeComponent(e.Name)).ToList();
+        }
+        catch { return []; }
+    }
+
+    // #10 Live Tab Thumbnail Preview
+    public async Task<System.Windows.Media.ImageSource?> CaptureThumbnailAsync()
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return LastThumbnail;
+        try
+        {
+            using var ms = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+            ms.Position = 0;
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 300;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            LastThumbnail = bmp;
+            return bmp;
+        }
+        catch { return LastThumbnail; }
+    }
+
+    // #11 Full-Page Screenshot via CDP
+    public async Task<bool> CaptureFullPageScreenshotAsync(string filePath)
+    {
+        var core = SafeCore;
+        if (core == null) return false;
+        try
+        {
+            var json = await core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", "{\"format\":\"png\",\"captureBeyondViewport\":true}");
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("data", out var dp) && dp.GetString() is string b64)
+            {
+                await File.WriteAllBytesAsync(filePath, Convert.FromBase64String(b64));
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // #12 Opera GX Resource Monitor (JS Heap MB, Force GC, Network Limiter)
+    public async Task<double> GetJsMemoryMbAsync()
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return 0;
+        try
+        {
+            var json = await core.CallDevToolsProtocolMethodAsync("Performance.getMetrics", "{}");
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("metrics", out var arr))
+            {
+                foreach (var m in arr.EnumerateArray())
+                    if (m.GetProperty("name").GetString() == "JSHeapUsedSize")
+                        return m.GetProperty("value").GetDouble() / (1024.0 * 1024.0);
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    public async Task CollectGarbageAsync()
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return;
+        try { await core.CallDevToolsProtocolMethodAsync("HeapProfiler.collectGarbage", "{}"); } catch { }
+    }
+
+    public async Task SetNetworkThrottleAsync(string mode)
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return;
+        try
+        {
+            await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+            string p = mode switch
+            {
+                "slow" => "{\"offline\":false,\"latency\":400,\"downloadThroughput\":50000,\"uploadThroughput\":25000}",
+                "3g" => "{\"offline\":false,\"latency\":150,\"downloadThroughput\":180000,\"uploadThroughput\":85000}",
+                "4g" => "{\"offline\":false,\"latency\":40,\"downloadThroughput\":1500000,\"uploadThroughput\":750000}",
+                _ => "{\"offline\":false,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}"
+            };
+            await core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions", p);
+        }
+        catch { }
+    }
+
+    // #13 Smart Force Dark Mode
+    public void SetForceDarkMode(bool enable)
+    {
+        var core = SafeCore;
+        if (core == null) return;
+        // Never apply force dark override to Aether's own internal themed pages (newtab/settings)
+        bool isInternal = !CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+        bool effective = enable && !isInternal;
+        _ = core.ExecuteScriptAsync("document.getElementById('__aether_force_dark')?.remove();");
+        _ = ApplyNativeAutoDarkModeAsync(core, effective);
+    }
+
+    private static async Task ApplyNativeAutoDarkModeAsync(CoreWebView2 core, bool enable)
+    {
+        try
+        {
+            // Chromium native Blink CIELAB dark mode: darkens light surfaces, keeps images/videos/dark sites natural!
+            await core.CallDevToolsProtocolMethodAsync(
+                "Emulation.setAutoDarkModeOverride",
+                enable ? "{\"enabled\":true}" : "{}");
+        }
+        catch (Exception ex)
+        {
+            App.ActivityLog?.Log("SYS", "WARN", $"Native AutoDarkMode CDP hatası: {ex.Message}");
+        }
+    }
+
+    // #18 Video Speed & Audio EQ
+    public void SetPlaybackSpeed(double speed)
+    {
+        PlaybackSpeed = Math.Clamp(speed, 0.25, 4.0);
+        try { _ = SafeCore?.ExecuteScriptAsync(PrivacyAndPowerService.BuildPlaybackSpeedJs(PlaybackSpeed)); } catch { }
+    }
+
+    public void SetAudioEq(double bassDb, double midDb, double trebleDb)
+    {
+        var b = bassDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        var m = midDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        var t = trebleDb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        try { _ = SafeCore?.ExecuteScriptAsync($"if(window.__aetherSetEq) window.__aetherSetEq({b},{m},{t});"); } catch { }
+    }
+
+    // #19 Offline Page Archiver (.mhtml & PDF)
+    public async Task<bool> SaveOfflineMhtmlAsync(string filePath)
+    {
+        var core = SafeCore;
+        if (core == null) return false;
+        try
+        {
+            var json = await core.CallDevToolsProtocolMethodAsync("Page.captureSnapshot", "{\"format\":\"mhtml\"}");
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("data", out var dp) && dp.GetString() is string mhtml)
+            {
+                await File.WriteAllTextAsync(filePath, mhtml);
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    public async Task<bool> SaveAsPdfAsync(string filePath)
+    {
+        var core = SafeCore;
+        if (core == null) return false;
+        try { return await core.PrintToPdfAsync(filePath); }
+        catch { return false; }
+    }
+
+    // Built-In Full-Page & Dynamic DOM Translator (Native C# Bridge — 0 CORS/CSP issues)
+    public void TranslateFullPage(string? targetLang = null)
+    {
+        if (SafeCore == null) return;
+        var tl = string.IsNullOrWhiteSpace(targetLang)
+            ? (string.IsNullOrWhiteSpace(App.Settings.Data.TranslateTargetLang) ? "tr" : App.Settings.Data.TranslateTargetLang)
+            : targetLang;
+        _translateCts?.Cancel();
+        _translateCts = new CancellationTokenSource();
+        IsTranslated = true;
+        TranslatedTargetLang = tl;
+        TranslatedNodeCount = 0;
+        App.ActivityLog.Log("NAV", "INFO", $"Sayfa çevriliyor (→ {tl.ToUpperInvariant()}): {CurrentUrl}");
+        TranslationStateChanged?.Invoke(this);
+        _ = RunPageTranslateScriptAsync(tl);
+    }
+
+    private async Task RunPageTranslateScriptAsync(string targetLang)
+    {
+        try
+        {
+            var core = SafeCore;
+            if (core == null) return;
+            var raw = await core.ExecuteScriptAsync(TranslatorService.BuildPageTranslateJs(targetLang));
+            App.ActivityLog.Log("NAV", "INFO", $"Çeviri tarama sonucu: {raw}");
+        }
+        catch (Exception ex)
+        {
+            App.ActivityLog.Log("NAV", "ERROR", $"Çeviri betiği hatası: {ex.Message}");
+        }
+    }
+
+    public void RevertTranslation()
+    {
+        _translateCts?.Cancel();
+        IsTranslated = false;
+        TranslatedNodeCount = 0;
+        DetectedSourceLang = "";
+        try { _ = SafeCore?.ExecuteScriptAsync(TranslatorService.RevertPageTranslateJs); } catch { }
+        TranslationStateChanged?.Invoke(this);
+    }
+
+    private async Task HandleTranslateBatchAsync(int reqId, string targetLang, List<string> texts)
+    {
+        var ct = _translateCts?.Token ?? CancellationToken.None;
+        try
+        {
+            var res = await TranslatorService.TranslateBatchAsync(texts, targetLang, "auto", ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested || !IsTranslated || TranslatedTargetLang != targetLang) return;
+
+            if (!string.IsNullOrWhiteSpace(res.DetectedLang) && string.IsNullOrWhiteSpace(DetectedSourceLang))
+                DetectedSourceLang = res.DetectedLang;
+            TranslatedNodeCount += texts.Count;
+
+            var arrJson = JsonSerializer.Serialize(res.TranslatedTexts);
+            var detJson = JsonSerializer.Serialize(res.DetectedLang ?? "");
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                var core = SafeCore;
+                if (core != null && IsTranslated && TranslatedTargetLang == targetLang)
+                {
+                    try { _ = core.ExecuteScriptAsync($"window.__aetherApplyTranslate && window.__aetherApplyTranslate({reqId}, {arrJson}, {detJson});"); } catch { }
+                    TranslationStateChanged?.Invoke(this);
+                }
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            App.ActivityLog.Log("NAV", "WARN", $"Çeviri paketi hatası: {ex.Message}");
+        }
+    }
+
+    // #29 Extract Page Text for Optional Local AI Assistant
+    public async Task<string> GetPageTextForAiAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return "";
+        try
+        {
+            var raw = await core.ExecuteScriptAsync("(document.body ? document.body.innerText : '').slice(0, 6000)");
+            return JsonSerializer.Deserialize<string>(raw) ?? "";
+        }
+        catch { return ""; }
+    }
+
+    private string _lastSponsorBlockVideoId = "";
+
+    private async Task TryAttachSponsorBlockAsync(string url)
+    {
+        var vid = SponsorBlockService.ExtractYouTubeVideoId(url);
+        if (string.IsNullOrEmpty(vid))
+        {
+            _lastSponsorBlockVideoId = "";
+            return;
+        }
+        if (vid == _lastSponsorBlockVideoId) return;
+        _lastSponsorBlockVideoId = vid;
+
+        var segments = await SponsorBlockService.GetSegmentsAsync(vid);
+        if (segments.Count == 0) return;
+
+        var segJson = System.Text.Json.JsonSerializer.Serialize(
+            segments.Select(s => new { start = s.Start, end = s.End, cat = s.Category }));
+
+        var js = $$"""
+            (function(){
+              const vid = '{{vid}}';
+              const segs = {{segJson}};
+              if (window.__aetherSbTimer) { clearInterval(window.__aetherSbTimer); window.__aetherSbTimer = null; }
+              const skipped = new Set();
+              const catNames = { sponsor:'Sponsor', selfpromo:'Kendi Tanıtımı', interaction:'Abone Hatırlatma', intro:'Giriş', outro:'Kapanış' };
+              function showSbToast(label, durSec, prevTime, v) {
+                let el = document.getElementById('__aether_sb_toast');
+                if (!el) {
+                  el = document.createElement('div');
+                  el.id = '__aether_sb_toast';
+                  el.style.cssText = 'position:fixed;left:18px;bottom:78px;z-index:2147483646;background:rgba(15,18,28,.92);color:#f8fafc;border:1px solid rgba(143,149,247,.55);border-radius:10px;padding:7px 12px;font:600 12px/1.3 "Segoe UI",sans-serif;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);backdrop-filter:blur(8px);';
+                  document.body.appendChild(el);
+                }
+                el.innerHTML = '<span>⏭ ' + label + ' atlandı (' + Math.round(durSec) + 'sn)</span><button id="__aether_sb_undo" style="background:rgba(143,149,247,.25);color:#e2e8f0;border:1px solid rgba(143,149,247,.5);border-radius:6px;padding:2px 8px;cursor:pointer;font:600 11px Segoe UI,sans-serif;">Geri Al</button>';
+                el.style.display = 'flex';
+                const btn = document.getElementById('__aether_sb_undo');
+                if (btn) btn.onclick = () => { try { v.currentTime = prevTime; el.style.display = 'none'; } catch {} };
+                clearTimeout(window.__aetherSbHide);
+                window.__aetherSbHide = setTimeout(() => { if (el) el.style.display = 'none'; }, 4200);
+              }
+              window.__aetherSbTimer = setInterval(() => {
+                if (!location.search.includes('v=' + vid)) { clearInterval(window.__aetherSbTimer); window.__aetherSbTimer = null; return; }
+                const v = document.querySelector('video.html5-main-video');
+                if (!v || v.paused || v.readyState < 2) return;
+                const t = v.currentTime;
+                for (let i = 0; i < segs.length; i++) {
+                  if (skipped.has(i)) continue;
+                  const s = segs[i];
+                  if (t >= s.start && t < s.end - 0.4) {
+                    skipped.add(i);
+                    const prev = t;
+                    v.currentTime = s.end;
+                    showSbToast(catNames[s.cat] || 'Sponsor', s.end - s.start, prev, v);
+                    break;
+                  }
+                }
+              }, 450);
+            })();
+            """;
+
+        await Dispatcher.InvokeAsync(() =>
+        {
+            var c = SafeCore;
+            if (c != null && (c.Source ?? CurrentUrl).Contains(vid, StringComparison.Ordinal))
+                _ = c.ExecuteScriptAsync(js);
+        });
+    }
+
+    private const string CookieBannerAutoDismissJs = """
+        (function(){
+          if (window.__aetherCookieDismissed) return;
+          window.__aetherCookieDismissed = true;
+          const rejectSelectors = [
+            '#onetrust-reject-all-handler',
+            '#CybotCookiebotDialogBodyButtonDecline',
+            'button[id*="reject" i]',
+            'button[class*="reject" i]',
+            'button[data-testid*="reject" i]',
+            '.qc-cmp2-summary-buttons button[mode="secondary"]',
+            '#didomi-notice-disagree-button',
+            '.fc-cta-do-not-consent',
+            'button[aria-label*="Reject all" i]',
+            'button[aria-label*="Tümünü reddet" i]',
+            'button[aria-label*="Reddet" i]',
+            'button.cky-btn-reject',
+            '.cmplz-deny',
+            '.cc-deny'
+          ];
+          const hideSelectors = [
+            '#onetrust-consent-sdk',
+            '#CybotCookiebotDialog',
+            '#CybotCookiebotDialogBodyUnderlay',
+            '.qc-cmp2-container',
+            '#didomi-host',
+            '.fc-consent-root',
+            '.cky-consent-container',
+            '.cc-window',
+            '#cookie-notice',
+            '#cookie-law-info-bar',
+            '[id*="cookie-banner" i]',
+            '[class*="cookie-banner" i]'
+          ];
+          function dismiss() {
+            for (const sel of rejectSelectors) {
+              try {
+                const btn = document.querySelector(sel);
+                if (btn && btn.offsetParent !== null) { btn.click(); return; }
+              } catch {}
+            }
+            let hid = false;
+            for (const sel of hideSelectors) {
+              try {
+                document.querySelectorAll(sel).forEach(el => {
+                  if (el && el.style && el.style.display !== 'none') {
+                    el.style.setProperty('display', 'none', 'important');
+                    hid = true;
+                  }
+                });
+              } catch {}
+            }
+            if (hid) {
+              try {
+                if (getComputedStyle(document.body).overflow === 'hidden') document.body.style.overflow = 'auto';
+                if (getComputedStyle(document.documentElement).overflow === 'hidden') document.documentElement.style.overflow = 'auto';
+              } catch {}
+            }
+          }
+          setTimeout(dismiss, 450);
+          setTimeout(dismiss, 1800);
+        })();
+        """;
+
+    public bool IsMobileUserAgent { get; private set; }
+    private string _defaultDesktopUserAgent = "";
+    private const string DesktopUaFallback =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
+    private const string MobileUaString =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36";
+
+    public void SetMobileUserAgent(bool mobile, bool reloadIfReady = true)
+    {
+        IsMobileUserAgent = mobile;
+        var core = SafeCore;
+        if (core == null) return;
+        try
+        {
+            var desktopUa = !string.IsNullOrWhiteSpace(_defaultDesktopUserAgent) ? _defaultDesktopUserAgent : DesktopUaFallback;
+            var targetUa = mobile ? MobileUaString : desktopUa;
+            core.Settings.UserAgent = targetUa;
+
+            // Also override Chromium Client Hints (Sec-CH-UA-Mobile & platform) so sites like YouTube/X don't stay stuck on mobile!
+            var cdpPayload = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                userAgent = targetUa,
+                platform = mobile ? "Android" : "Win32",
+                userAgentMetadata = new
+                {
+                    platform = mobile ? "Android" : "Windows",
+                    platformVersion = mobile ? "14.0.0" : "15.0.0",
+                    architecture = mobile ? "" : "x86",
+                    model = mobile ? "Pixel 8" : "",
+                    mobile = mobile
+                }
+            });
+            _ = core.CallDevToolsProtocolMethodAsync("Emulation.setUserAgentOverride", cdpPayload);
+
+            if (reloadIfReady)
+            {
+                var cur = core.Source ?? CurrentUrl;
+                if (!mobile && Uri.TryCreate(cur, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    var host = u.Host;
+                    string? rewritten = null;
+                    if (host.Equals("m.youtube.com", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var ub = new UriBuilder(u) { Host = "www.youtube.com" };
+                        var q = ub.Query.TrimStart('?');
+                        if (!q.Contains("app=desktop", StringComparison.OrdinalIgnoreCase))
+                            ub.Query = string.IsNullOrEmpty(q) ? "app=desktop" : q + "&app=desktop";
+                        rewritten = ub.Uri.AbsoluteUri;
+                    }
+                    else if (host.StartsWith("m.", StringComparison.OrdinalIgnoreCase) && host.Length > 2)
+                    {
+                        var ub = new UriBuilder(u) { Host = "www." + host[2..] };
+                        rewritten = ub.Uri.AbsoluteUri;
+                    }
+                    else if (host.StartsWith("mobile.", StringComparison.OrdinalIgnoreCase) && host.Length > 7)
+                    {
+                        var ub = new UriBuilder(u) { Host = host[7..] };
+                        rewritten = ub.Uri.AbsoluteUri;
+                    }
+
+                    if (!string.IsNullOrEmpty(rewritten))
+                    {
+                        core.Navigate(rewritten);
+                        return;
+                    }
+                }
+                core.Reload();
+            }
+        }
+        catch { }
+    }
+
+    public void SetZoom(double factor)
+    {
+        ZoomFactor = Math.Round(Math.Clamp(factor, 0.5, 2.5), 2);
+        try { if (!_engineInvalidated && !IsSleeping) WebView.ZoomFactor = ZoomFactor; } catch { }
+    }
+
+    public void SetVolume(int percent, bool muted)
+    {
+        VolumePercent = Math.Clamp(percent, 0, 300);
+        IsMuted = muted || VolumePercent == 0;
+        var core = SafeCore;
+        if (core != null)
+        {
+            try
+            {
+                core.IsMuted = IsMuted;
+                ApplyVolumeScript(IsMuted ? 0 : VolumePercent);
+            }
+            catch { }
+        }
+    }
+
+    private void ApplyVolumeScript(int pct)
+    {
+        var core = SafeCore;
+        if (core == null) return;
+        var js = $$"""
+            (function(v){
+                if (typeof window.__aetherSetVol === 'function') {
+                    window.__aetherSetVol(v);
+                } else {
+                    const ratio = Math.max(0, Math.min(1, v / 100));
+                    document.querySelectorAll('video,audio').forEach(el => { try { el.volume = ratio; } catch(e){} });
+                    const mp = document.getElementById('movie_player');
+                    if (mp && typeof mp.setVolume === 'function' && v <= 100) { try { mp.setVolume(v); } catch(e){} }
+                }
+            })({{pct}});
+            """;
+        try { _ = core.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public void ToggleSpeedreader() { try { _ = SafeCore?.ExecuteScriptAsync(SpeedreaderJs); } catch { } }
+
+    private string _lastFindQuery = "";
+    private int _lastFindIndex;
+
+    public async Task<(bool Found, int Current, int Total)> FindInPageAsync(string query, bool backwards = false)
+    {
+        var core = SafeCore;
+        if (core == null) return (false, 0, 0);
+        try
+        {
+            if (string.IsNullOrWhiteSpace(query))
+            {
+                _lastFindQuery = "";
+                _lastFindIndex = 0;
+                await core.ExecuteScriptAsync("window.getSelection && window.getSelection().removeAllRanges();");
+                return (false, 0, 0);
+            }
+
+            var qJson = JsonSerializer.Serialize(query);
+            var backStr = backwards ? "true" : "false";
+            var js = $$"""
+                (function(){
+                  const q = {{qJson}};
+                  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                  let total = 0;
+                  try {
+                    const txt = document.body ? document.body.innerText : '';
+                    const m = txt.match(new RegExp(esc, 'gi'));
+                    total = m ? m.length : 0;
+                  } catch {}
+                  const found = Boolean(window.find(q, false, {{backStr}}, true, false, false, false));
+                  return JSON.stringify({ found, total });
+                })()
+                """;
+            var raw = await core.ExecuteScriptAsync(js);
+            var inner = JsonSerializer.Deserialize<string>(raw) ?? "{}";
+            using var doc = JsonDocument.Parse(inner);
+            bool found = doc.RootElement.TryGetProperty("found", out var fp) && fp.GetBoolean();
+            int total = doc.RootElement.TryGetProperty("total", out var tp) ? tp.GetInt32() : (found ? 1 : 0);
+            if (!found)
+            {
+                _lastFindIndex = 0;
+                return (false, 0, total);
+            }
+
+            if (!query.Equals(_lastFindQuery, StringComparison.OrdinalIgnoreCase))
+            {
+                _lastFindQuery = query;
+                _lastFindIndex = 1;
+            }
+            else if (total > 0)
+            {
+                _lastFindIndex = backwards
+                    ? (_lastFindIndex <= 1 ? total : _lastFindIndex - 1)
+                    : (_lastFindIndex >= total ? 1 : _lastFindIndex + 1);
+            }
+            else
+            {
+                _lastFindIndex = 1;
+            }
+            return (true, _lastFindIndex, Math.Max(total, _lastFindIndex));
+        }
+        catch { return (false, 0, 0); }
+    }
+
+    public void ControlMedia(string action)
+    {
+        if (action == "pip")
+        {
+            _ = TogglePictureInPictureAsync(enterOnly: false);
+            return;
+        }
+        var core = SafeCore;
+        if (core == null || IsSleeping) return;
+
+        var act = JsonSerializer.Serialize(action);
+        var js = $$"""
+            (function(){
+                const act={{act}};
+                function collectMedia(root, out) {
+                    if (!root) return;
+                    try {
+                        root.querySelectorAll('video,audio').forEach(m => out.push(m));
+                        root.querySelectorAll('*').forEach(el => {
+                            if (el.shadowRoot) collectMedia(el.shadowRoot, out);
+                            if (el.tagName === 'IFRAME') {
+                                try { if (el.contentDocument) collectMedia(el.contentDocument, out); } catch(_) {}
+                            }
+                        });
+                    } catch(_) {}
+                }
+                const list = [];
+                collectMedia(document, list);
+                const t = list.find(m => !m.paused && !m.ended)
+                       || list.find(m => m.tagName === 'VIDEO' && m.readyState >= 1)
+                       || list.find(m => m.tagName === 'VIDEO')
+                       || list[0];
+                if (!t) {
+                    // Fallback for Spotify/web players using play button
+                    const btn = document.querySelector('[data-testid="control-button-playpause"], .ytp-play-button, [data-a-target="player-play-pause-button"]');
+                    if (btn && act === 'toggle') btn.click();
+                    return;
+                }
+                if (act === 'toggle') {
+                    if (t.paused) t.play().catch(() => {
+                        const btn = document.querySelector('[data-testid="control-button-playpause"], .ytp-play-button, [data-a-target="player-play-pause-button"]');
+                        if (btn) btn.click();
+                    });
+                    else t.pause();
+                }
+                else if (act === 'back') { t.currentTime = Math.max(0, (t.currentTime || 0) - 10); }
+                else if (act === 'fwd') { t.currentTime = (t.currentTime || 0) + 10; }
+            })();
+            """;
+        var cdpParams = JsonSerializer.Serialize(new
+        {
+            expression = js,
+            userGesture = true,
+            awaitPromise = false
+        });
+        _ = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", cdpParams);
+    }
+
+    /// <summary>
+    /// Fixed Picture-in-Picture using Chromium CDP Runtime.evaluate(userGesture: true)
+    /// so requestPictureInPicture() NEVER fails with NotAllowedError, strips disablePictureInPicture,
+    /// and finds videos across Light DOM, Shadow DOM, and same-origin iframes!
+    /// </summary>
+    public async Task ToggleReaderModeAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return;
+        const string js = """
+            (function(){
+              const existing = document.getElementById('__aether_reader_overlay');
+              if (existing) { existing.remove(); document.documentElement.style.overflow = ''; return; }
+              const title = (document.querySelector('h1')?.innerText || document.title || '').trim();
+              const root = document.querySelector('article') || document.querySelector('main') || document.querySelector('[role="main"]') || document.body;
+              const nodes = Array.from(root.querySelectorAll('h1,h2,h3,p,blockquote,li,pre'));
+              const blocks = [];
+              const seen = new Set();
+              for (const el of nodes) {
+                if (el.closest('nav,header,footer,aside,.sidebar,.menu,.comments,#comments')) continue;
+                const txt = (el.innerText || '').trim();
+                if (txt.length < (el.tagName === 'P' ? 35 : 8) || seen.has(txt)) continue;
+                seen.add(txt);
+                const tag = el.tagName.toLowerCase();
+                blocks.push({ tag, txt });
+              }
+              if (blocks.length === 0) {
+                const raw = (document.body.innerText || '').trim().split(/\n{2,}/).filter(x => x.trim().length > 30).slice(0, 60);
+                raw.forEach(t => blocks.push({ tag: 'p', txt: t.trim() }));
+              }
+              const words = blocks.reduce((a, b) => a + b.txt.split(/\s+/).length, 0);
+              const mins = Math.max(1, Math.round(words / 220));
+
+              const ov = document.createElement('div');
+              ov.id = '__aether_reader_overlay';
+              ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;overflow-y:auto;background:#0f1117;color:#e2e8f0;font-family:Georgia,Cambria,"Segoe UI",serif;padding:0;transition:background .18s,color .18s;';
+              let fontSize = 19;
+              const themes = {
+                dark:  { bg:'#0f1117', fg:'#e2e8f0', muted:'#94a3b8', bar:'#161922', line:'#262b38' },
+                sepia: { bg:'#f4ecd8', fg:'#2d2417', muted:'#6b5a42', bar:'#eadfc6', line:'#d6c7a8' },
+                light: { bg:'#fafafa', fg:'#1e293b', muted:'#64748b', bar:'#ffffff', line:'#e2e8f0' }
+              };
+              const bar = document.createElement('div');
+              bar.style.cssText = 'position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;padding:10px 24px;border-bottom:1px solid #262b38;background:#161922;font-family:"Segoe UI",sans-serif;font-size:12px;';
+              bar.innerHTML = `<div style="font-weight:600;opacity:.9;">◈ Aether Okuyucu Modu • ~${mins} dk okuma (${words} kelime)</div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button id="__ar_dm" style="padding:4px 9px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#fff;cursor:pointer;">Koyu</button>
+                  <button id="__ar_sp" style="padding:4px 9px;border-radius:6px;border:1px solid #334155;background:#f4ecd8;color:#2d2417;cursor:pointer;">Sepya</button>
+                  <button id="__ar_lt" style="padding:4px 9px;border-radius:6px;border:1px solid #334155;background:#fff;color:#0f172a;cursor:pointer;">Açık</button>
+                  <button id="__ar_fm" style="padding:4px 9px;border-radius:6px;border:1px solid #334155;background:transparent;color:inherit;cursor:pointer;">A−</button>
+                  <button id="__ar_fp" style="padding:4px 9px;border-radius:6px;border:1px solid #334155;background:transparent;color:inherit;cursor:pointer;">A+</button>
+                  <button id="__ar_cl" style="padding:4px 10px;border-radius:6px;border:1px solid #475569;background:transparent;color:inherit;cursor:pointer;font-weight:600;">✕ Kapat (F9)</button>
+                </div>`;
+              const art = document.createElement('article');
+              art.style.cssText = 'max-width:740px;margin:40px auto 90px;padding:0 24px;line-height:1.78;font-size:19px;';
+              const h = document.createElement('h1');
+              h.textContent = title;
+              h.style.cssText = 'font-size:30px;line-height:1.25;margin:0 0 24px;font-weight:700;';
+              art.appendChild(h);
+              for (const b of blocks) {
+                const el = document.createElement(b.tag === 'h1' ? 'h2' : b.tag);
+                el.textContent = b.txt;
+                if (b.tag === 'p') el.style.margin = '0 0 18px';
+                else if (b.tag === 'blockquote') el.style.cssText = 'border-left:3px solid #818cf8;padding:4px 16px;margin:18px 0;opacity:.88;font-style:italic;';
+                else if (b.tag === 'pre') el.style.cssText = 'background:rgba(128,128,128,.14);padding:12px;border-radius:8px;overflow-x:auto;font-family:Consolas,monospace;font-size:14px;';
+                else if (b.tag === 'h2' || b.tag === 'h3') el.style.margin = '26px 0 12px';
+                art.appendChild(el);
+              }
+              ov.appendChild(bar);
+              ov.appendChild(art);
+              document.body.appendChild(ov);
+              document.documentElement.style.overflow = 'hidden';
+
+              function applyT(k) {
+                const th = themes[k];
+                ov.style.background = th.bg; ov.style.color = th.fg;
+                bar.style.background = th.bar; bar.style.borderBottomColor = th.line;
+              }
+              bar.querySelector('#__ar_dm').onclick = () => applyT('dark');
+              bar.querySelector('#__ar_sp').onclick = () => applyT('sepia');
+              bar.querySelector('#__ar_lt').onclick = () => applyT('light');
+              bar.querySelector('#__ar_fm').onclick = () => { fontSize = Math.max(14, fontSize - 2); art.style.fontSize = fontSize + 'px'; };
+              bar.querySelector('#__ar_fp').onclick = () => { fontSize = Math.min(30, fontSize + 2); art.style.fontSize = fontSize + 'px'; };
+              bar.querySelector('#__ar_cl').onclick = () => { ov.remove(); document.documentElement.style.overflow = ''; };
+            })();
+            """;
+        try { await core.ExecuteScriptAsync(js); } catch { }
+    }
+
+    public async Task<bool> TogglePictureInPictureAsync(bool enterOnly = false)
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return false;
+
+        var js = $$"""
+            (async function(){
+              function collectVideos(root, out) {
+                if (!root) return;
+                try {
+                  root.querySelectorAll('video').forEach(v => out.push(v));
+                  root.querySelectorAll('*').forEach(el => {
+                    if (el.shadowRoot) collectVideos(el.shadowRoot, out);
+                    if (el.tagName === 'IFRAME') {
+                      try { if (el.contentDocument) collectVideos(el.contentDocument, out); } catch(_) {}
+                    }
+                  });
+                } catch(_) {}
+              }
+              if (document.pictureInPictureElement) {
+                if ({{(enterOnly ? "true" : "false")}}) return 'already_pip';
+                await document.exitPictureInPicture();
+                return 'exited';
+              }
+              const vids = [];
+              collectVideos(document, vids);
+              const playing = vids.filter(v => !v.paused && !v.ended && v.readyState >= 2 && v.videoWidth > 0)
+                                  .sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight));
+              const fallback = vids.filter(v => v.readyState >= 1 && v.videoWidth > 0)
+                                   .sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight));
+              const target = playing[0] || ({{(enterOnly ? "null" : "fallback[0]")}});
+              if (!target) return 'no_video';
+              target.removeAttribute('disablePictureInPicture');
+              target.disablePictureInPicture = false;
+              await target.requestPictureInPicture();
+              return 'entered';
+            })();
+            """;
+
+        try
+        {
+            var payload = JsonSerializer.Serialize(new { expression = js, userGesture = true, awaitPromise = true, returnByValue = true });
+            var raw = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", payload);
+            App.ActivityLog.Log("MEDIA", "INFO", $"PiP sonucu: {raw}");
+            return raw.Contains("entered") || raw.Contains("already_pip");
+        }
+        catch (Exception ex)
+        {
+            App.ActivityLog.Log("MEDIA", "WARN", $"PiP hatası: {ex.Message}");
+            return false;
+        }
+    }
+
+    public async Task ExitPictureInPictureAsync()
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return;
+        try
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                expression = "document.pictureInPictureElement ? document.exitPictureInPicture() : null",
+                userGesture = true,
+                awaitPromise = true
+            });
+            await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", payload);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Cinema Video Filters: live brightness, contrast, saturation, and 21:9 UltraWide black-bar crop.
+    /// </summary>
+    public void ApplyCinemaVideoFilter(double brightness, double contrast, double saturate, bool ultrawideCrop)
+    {
+        var core = SafeCore;
+        if (core == null || IsSleeping) return;
+        string b = brightness.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        string c = contrast.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        string s = saturate.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        bool isDefault = Math.Abs(brightness - 1.0) < 0.02 && Math.Abs(contrast - 1.0) < 0.02 && Math.Abs(saturate - 1.0) < 0.02 && !ultrawideCrop;
+        string css = isDefault
+            ? ""
+            : $"video {{ filter: brightness({b}) contrast({c}) saturate({s}) !important; {(ultrawideCrop ? "transform: scale(1.34) !important;" : "")} }}";
+        var js = $"(function(){{let el=document.getElementById('__aether_cinema_css');if(!el){{el=document.createElement('style');el.id='__aether_cinema_css';(document.head||document.documentElement).appendChild(el);}}el.textContent={JsonSerializer.Serialize(css)};}})();";
+        _ = core.ExecuteScriptAsync(js);
+    }
+
+    /// <summary>
+    /// Burn This Site: wipes ONLY the current origin's cookies, localStorage, sessionStorage, and caches!
+    /// </summary>
+    public async Task<int> BurnCurrentSiteDataAsync()
+    {
+        var core = SafeCore;
+        if (core == null || !Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var u) || !u.Scheme.StartsWith("http"))
+            return 0;
+        int deletedCookies = 0;
+        try
+        {
+            var cookies = await core.CookieManager.GetCookiesAsync(u.GetLeftPart(UriPartial.Authority));
+            foreach (var ck in cookies)
+            {
+                core.CookieManager.DeleteCookie(ck);
+                deletedCookies++;
+            }
+            await core.ExecuteScriptAsync("""
+                (async function(){
+                  try { localStorage.clear(); } catch(_) {}
+                  try { sessionStorage.clear(); } catch(_) {}
+                  try {
+                    if (window.caches) {
+                      const ks = await caches.keys();
+                      for (const k of ks) await caches.delete(k);
+                    }
+                  } catch(_) {}
+                })();
+                """);
+            App.ActivityLog.Log("PRIVACY", "SUCCESS", $"🔥 Site yakıldı ({u.Host}): {deletedCookies} çerez + depolama temizlendi.");
+            Reload();
+        }
+        catch { }
+        return deletedCookies;
+    }
+
+    public async Task<string> GetSelectedTextAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return "";
+        try
+        {
+            var raw = await core.ExecuteScriptAsync("(window.getSelection ? window.getSelection().toString() : '').trim()");
+            return JsonSerializer.Deserialize<string>(raw) ?? "";
+        }
+        catch { return ""; }
+    }
+
+    public async Task<List<string>> ScanManhwaImagesAsync(int minWidth = 280, int minHeight = 280)
+    {
+        var core = SafeCore;
+        if (core == null) return [];
+        var js = $$"""
+            (function(){
+                const seen = new Set();
+                const out = [];
+                document.querySelectorAll('img').forEach(i => {
+                    const src = i.currentSrc || i.src || i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.getAttribute('data-original') || '';
+                    if (!src.startsWith('http') || seen.has(src)) return;
+                    const rect = i.getBoundingClientRect();
+                    const w = Math.max(i.naturalWidth || 0, i.width || 0, rect.width || 0);
+                    const h = Math.max(i.naturalHeight || 0, i.height || 0, rect.height || 0);
+                    if (w >= {{minWidth}} && h >= {{minHeight}}) { seen.add(src); out.push(src); }
+                });
+                return out;
+            })();
+            """;
+        try
+        {
+            var raw = await core.ExecuteScriptAsync(js);
+            return JsonSerializer.Deserialize<List<string>>(raw) ?? [];
+        }
+        catch { return []; }
+    }
+
+    public async Task<string?> ExtractSpotifyTrackAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return null;
+        const string js = """
+            (function(){
+                const np = document.querySelector('[data-testid="now-playing-widget"]');
+                if (np) {
+                    const t = np.querySelector('[data-testid="context-item-link"]')?.textContent?.trim() || '';
+                    const a = Array.from(np.querySelectorAll('[data-testid="context-item-info-subtitles"] a')).map(x => x.textContent.trim()).join(', ');
+                    if (t) return a ? `${a} - ${t}` : t;
+                }
+                const h1 = document.querySelector('h1')?.textContent?.trim() || '';
+                const artist = document.querySelector('[data-testid="creator-link"]')?.textContent?.trim() || '';
+                if (h1 && !h1.toLowerCase().includes('spotify')) return artist ? `${artist} - ${h1}` : h1;
+                const docTitle = (document.title || '').replace(/\s*[-•|]\s*Spotify.*$/i, '').trim();
+                return docTitle || null;
+            })();
+            """;
+        try
+        {
+            var raw = await core.ExecuteScriptAsync(js);
+            return JsonSerializer.Deserialize<string>(raw);
+        }
+        catch { return null; }
+    }
+
+    public record SpotifyPlaylistScanResult(string PlaylistTitle, List<string> Tracks);
+
+    public async Task<SpotifyPlaylistScanResult> ScanSpotifyPlaylistAsync(Action<int>? onProgress = null)
+    {
+        var core = SafeCore;
+        if (core == null) return new("Spotify_Playlist", []);
+        _spotifyScanTcs?.TrySetCanceled();
+        var tcs = new TaskCompletionSource<SpotifyPlaylistScanResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _spotifyScanTcs = tcs;
+        _spotifyScanProgress = onProgress;
+
+        const string js = """
+            (async function(){
+                const post = obj => { try { window.chrome.webview.postMessage(JSON.stringify(obj)); } catch(e) {} };
+                try {
+                    const title = document.querySelector('main h1, [data-testid="entityTitle"] h1, h1')?.textContent?.trim()
+                        || (document.title || 'Playlist').replace(/\s*[-•|]\s*Spotify.*$/i, '').trim();
+
+                    // Strictly scope to the CURRENT playlist's own tracklist grid (ignore sidebar, queue & recommended tracks!)
+                    const tracklistRoot =
+                        document.querySelector('[data-testid="playlist-tracklist"]')
+                        || document.querySelector('[data-testid="track-list"]')
+                        || document.querySelector('main section [role="grid"]')
+                        || document.querySelector('main [role="grid"]');
+
+                    if (!tracklistRoot) {
+                        post({ type: 'spotify_scan_done', playlistTitle: title || 'Playlist', tracks: [] });
+                        return;
+                    }
+
+                    const expectedTotal = Math.max(0, (parseInt(tracklistRoot.getAttribute('aria-rowcount') || '0', 10) || 0) - 1);
+                    const seen = new Map();
+
+                    function isInsideRecommendations(el) {
+                        return !!el.closest('[data-testid="recommended-track"], [data-testid="playlist-recommended-tracks"], aside, [data-testid="now-playing-bar"]');
+                    }
+
+                    function collect() {
+                        const rows = tracklistRoot.querySelectorAll('[data-testid="tracklist-row"]');
+                        rows.forEach(row => {
+                            if (isInsideRecommendations(row)) return;
+                            const link = row.querySelector('[data-testid="internal-track-link"], a[href*="/track/"]');
+                            if (!link) return;
+                            const name = (link.querySelector('div') || link).textContent?.trim() || '';
+                            const artists = Array.from(row.querySelectorAll('a[href*="/artist/"]')).map(a => a.textContent.trim()).filter(Boolean);
+                            const artist = [...new Set(artists)].join(', ');
+                            const rowIdx = row.closest('[aria-rowindex]')?.getAttribute('aria-rowindex') || '';
+                            const key = rowIdx ? `${rowIdx}:${artist}-${name}` : `${artist}-${name}`;
+                            if (name && !seen.has(key)) seen.set(key, artist ? `${artist} - ${name}` : name);
+                        });
+                    }
+                    collect();
+                    post({ type: 'spotify_scan_progress', count: seen.size });
+
+                    // Find actual scrollable container by walking up from tracklistRoot
+                    let scroller = null;
+                    let cur = tracklistRoot;
+                    while (cur && cur !== document.body) {
+                        const st = getComputedStyle(cur);
+                        if ((st.overflowY === 'auto' || st.overflowY === 'scroll' || st.overflowY === 'overlay') && cur.scrollHeight > cur.clientHeight + 40) {
+                            scroller = cur; break;
+                        }
+                        cur = cur.parentElement;
+                    }
+                    scroller = scroller || document.querySelector('[data-overlayscrollbars-viewport]') || document.querySelector('main');
+
+                    if (scroller) {
+                        let prev = seen.size, stale = 0;
+                        const origTop = scroller.scrollTop;
+                        scroller.scrollTop = 0;
+                        await new Promise(r => setTimeout(r, 220));
+                        collect();
+                        for (let i = 0; i < 65 && stale < 3; i++) {
+                            if (expectedTotal > 0 && seen.size >= expectedTotal) break;
+                            // Stop if the bottom of tracklistRoot has scrolled past the viewport
+                            const rect = tracklistRoot.getBoundingClientRect();
+                            if (rect.bottom < window.innerHeight - 40 && i > 1) break;
+                            const before = scroller.scrollTop;
+                            scroller.scrollTop += Math.max(420, Math.floor(scroller.clientHeight * 0.72));
+                            await new Promise(r => setTimeout(r, 250));
+                            collect();
+                            post({ type: 'spotify_scan_progress', count: seen.size });
+                            if (seen.size === prev && scroller.scrollTop === before) stale++;
+                            else { stale = 0; prev = seen.size; }
+                        }
+                        scroller.scrollTop = origTop;
+                    }
+                    post({ type: 'spotify_scan_done', playlistTitle: title || 'Playlist', tracks: Array.from(seen.values()) });
+                } catch(e) {
+                    post({ type: 'spotify_scan_done', playlistTitle: 'Playlist', tracks: [] });
+                }
+            })();
+            """;
+
+        try
+        {
+            await core.ExecuteScriptAsync(js);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var reg = cts.Token.Register(() => tcs.TrySetResult(new("Spotify_Playlist", [])));
+            return await tcs.Task;
+        }
+        catch
+        {
+            return new("Spotify_Playlist", []);
+        }
+        finally
+        {
+            _spotifyScanProgress = null;
+            if (ReferenceEquals(_spotifyScanTcs, tcs)) _spotifyScanTcs = null;
+        }
+    }
+
+    public record ChapterLinkItem(string Title, string Url);
+
+    public async Task<List<ChapterLinkItem>> ScanSeriesChaptersAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return [];
+        const string js = """
+            (function(){
+                const seen = new Set();
+                const out = [];
+                const re = /(chapter|bolum|bölüm|episode|ep[\s._-]?\d|ch[\s._-]?\d|\/c\d+|\/read\/)/i;
+                document.querySelectorAll('a[href]').forEach(a => {
+                    const href = a.href || '';
+                    if (!href.startsWith('http') || seen.has(href)) return;
+                    const txt = (a.innerText || a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
+                    if ((re.test(href) || re.test(txt)) && txt.length >= 2 && txt.length <= 120) {
+                        seen.add(href);
+                        out.push({ title: txt, url: href });
+                    }
+                });
+                return out;
+            })();
+            """;
+        try
+        {
+            var raw = await core.ExecuteScriptAsync(js);
+            using var doc = JsonDocument.Parse(raw);
+            var list = new List<ChapterLinkItem>();
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    var t = el.TryGetProperty("title", out var tp) ? (tp.GetString() ?? "") : "";
+                    var u = el.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                    if (!string.IsNullOrWhiteSpace(u)) list.Add(new(t, u));
+                }
+            }
+            return list;
+        }
+        catch { return []; }
+    }
+
+    public void ApplyMemoryTargetLevel(bool low)
+    {
+        var core = SafeCore;
+        if (core == null) return;
+        try
+        {
+            core.MemoryUsageTargetLevel = low
+                ? CoreWebView2MemoryUsageTargetLevel.Low
+                : CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Soft-freezes a background tab via native WebView2 TrySuspendAsync() (~0% GPU/CPU, trimmed RAM)
+    /// while preserving full DOM, scroll position, and form state for instant 0ms Resume().
+    /// </summary>
+    public async Task<bool> SuspendTabAsync()
+    {
+        if (IsSleeping || IsSuspended || IsAudible) return false;
+        var core = SafeCore;
+        if (core == null) return false;
+        try
+        {
+            ApplyMemoryTargetLevel(true);
+            bool ok = await core.TrySuspendAsync();
+            if (ok) IsSuspended = true;
+            return ok;
+        }
+        catch { return false; }
+    }
+
+    public void ResumeTab()
+    {
+        if (!IsSuspended) return;
+        IsSuspended = false;
+        var core = SafeCore;
+        if (core == null) return;
+        try
+        {
+            core.Resume();
+            ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
+        }
+        catch { }
+    }
+
+    public void SleepTab()
+    {
+        if (IsSleeping) return;
+        _autoReloadTimer?.Stop();
+        IsSleeping = true;
+        _initStarted = false;
+        _engineInvalidated = false;
+        _contentFilterScriptId = null;
+        _pendingUrl = CurrentUrl;
+        var oldWv = WebView;
+        if (oldWv != null)
+        {
+            Children.Remove(oldWv);
+            try { oldWv.Dispose(); } catch { }
+        }
+    }
+
+    public void WakeTab()
+    {
+        if (!IsSleeping) return;
+        IsSleeping = false;
+        _engineInvalidated = false;
+        _initStarted = true;
+        if (WebView != null && Children.Contains(WebView)) Children.Remove(WebView);
+        WebView = CreateWebViewControl();
+        Children.Add(WebView);
+        _ = InitWebViewAsync();
+    }
+
+    /// <summary>
+    /// Safely tears down a crashed/invalidated WebView2 control and replaces it with a fresh one,
+    /// optionally clearing the cached CoreWebView2Environment when BrowserProcessExited occurred.
+    /// </summary>
+    public void RecreateWebViewAfterCrash(bool clearEnvCache = false)
+    {
+        if (clearEnvCache) InvalidateEnvironmentCache(_profileDir);
+        _engineInvalidated = false;
+        IsSleeping = false;
+        _initStarted = true;
+        _contentFilterScriptId = null;
+        _pendingUrl = string.IsNullOrWhiteSpace(CurrentUrl)
+            ? App.Settings.WriteSpeedDialHtml()
+            : CurrentUrl;
+
+        var oldWv = WebView;
+        if (oldWv != null)
+        {
+            Children.Remove(oldWv);
+            try { oldWv.Dispose(); } catch { }
+        }
+
+        WebView = CreateWebViewControl();
+        Children.Add(WebView);
+        _ = InitWebViewAsync();
+        SyncViewportBounds();
+    }
+
+    public bool IsHtmlFullscreen
+    {
+        get
+        {
+            try { return SafeCore?.ContainsFullScreenElement == true; }
+            catch { return false; }
+        }
+    }
+
+    public void ExitHtmlFullscreen()
+    {
+        var core = SafeCore;
+        if (IsSleeping || core == null) return;
+        try
+        {
+            const string js = @"(() => {
+              try {
+                if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{});
+                else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
+              } catch {}
+              setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch {} }, 80);
+            })()";
+            _ = core.ExecuteScriptAsync(js);
+        }
+        catch { }
+    }
+
+    public void HardReload()
+    {
+        if (IsSleeping) { WakeTab(); return; }
+        var core = SafeCore;
+        if (core != null)
+        {
+            try { _ = core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}"); return; }
+            catch { }
+        }
+        Reload();
+    }
+
+    public void CloseEngine()
+    {
+        _autoReloadTimer?.Stop();
+        _engineInvalidated = true;
+        try { WebView?.Dispose(); } catch { }
+    }
+
+    private void BuildWebContextMenu(CoreWebView2Environment env, CoreWebView2ContextMenuRequestedEventArgs args)
+    {
+        try
+        {
+            var menu = args.MenuItems;
+            var t = args.ContextMenuTarget;
+
+            CoreWebView2ContextMenuItem MakeCmd(string label, Action onClick)
+            {
+                var item = env.CreateContextMenuItem(label, null, CoreWebView2ContextMenuItemKind.Command);
+                item.CustomItemSelected += (_, _) => Dispatcher.BeginInvoke(onClick);
+                return item;
+            }
+            CoreWebView2ContextMenuItem MakeSep() =>
+                env.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator);
+
+            // 1. Contextual Selection Actions
+            if (t.HasSelection && !string.IsNullOrWhiteSpace(t.SelectionText))
+            {
+                var sel = t.SelectionText.Trim();
+                menu.Insert(0, MakeSep());
+                menu.Insert(0, MakeCmd("Pano Geçmişine Sabitle", () => ContextActionRequested?.Invoke(this, "pin_clip", sel)));
+                menu.Insert(0, MakeCmd("Seçili Metni Notlara Kaydet", () => ContextActionRequested?.Invoke(this, "save_note", sel)));
+                menu.Insert(0, MakeCmd("Seçili Metni Çevir", () => SelectionActionRequested?.Invoke(this, "translate", sel)));
+            }
+
+            // 2. Contextual Link Actions
+            if (t.HasLinkUri && !string.IsNullOrWhiteSpace(t.LinkUri) && t.LinkUri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                var link = t.LinkUri;
+                menu.Add(MakeSep());
+                var containerSub = env.CreateContextMenuItem("Bağlantıyı Konteynerde Aç", null, CoreWebView2ContextMenuItemKind.Submenu);
+                foreach (var cDef in App.Settings.Data.Containers)
+                {
+                    var cn = cDef.Name;
+                    containerSub.Children.Add(MakeCmd($"{cDef.Icon} {cn}", () =>
+                        ContextActionRequested?.Invoke(this, "open_in_container|" + cn, link)));
+                }
+                menu.Add(containerSub);
+                menu.Add(MakeCmd("Bölünmüş Ekranda Aç", () => ContextActionRequested?.Invoke(this, "split", link)));
+                menu.Add(MakeCmd("Hızlı Önizlemede Aç", () => PeekLinkRequested?.Invoke(this, link)));
+                menu.Add(MakeCmd("Temiz Bağlantıyı Kopyala", () =>
+                {
+                    try { System.Windows.Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(link)); } catch { }
+                }));
+                menu.Add(MakeCmd("QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", link)));
+            }
+
+            // 3. Contextual Image Actions
+            if (t.Kind == CoreWebView2ContextMenuTargetKind.Image && t.HasSourceUri && !string.IsNullOrWhiteSpace(t.SourceUri))
+            {
+                var imgUrl = t.SourceUri;
+                menu.Add(MakeSep());
+                menu.Add(MakeCmd("Google Lens ile Ara", () =>
+                    NewTabRequested?.Invoke(this, "https://lens.google.com/uploadbyurl?url=" + Uri.EscapeDataString(imgUrl), true)));
+                menu.Add(MakeCmd("Görseli İndir", () => ContextActionRequested?.Invoke(this, "download_image", imgUrl)));
+                menu.Add(MakeCmd("Görsel Bağlantısını Kopyala", () =>
+                {
+                    try { System.Windows.Clipboard.SetText(imgUrl); } catch { }
+                }));
+            }
+
+            // 4. Contextual Video Actions
+            if (t.Kind == CoreWebView2ContextMenuTargetKind.Video)
+            {
+                menu.Add(MakeSep());
+                menu.Add(MakeCmd("Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
+                menu.Add(MakeCmd("Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+            }
+
+            // 5. Organized "Aether Araçları" Submenu
+            menu.Add(MakeSep());
+            var aetherSub = env.CreateContextMenuItem("Aether Araçları", null, CoreWebView2ContextMenuItemKind.Submenu);
+            var ch = aetherSub.Children;
+            ch.Add(MakeCmd("Okuyucu Modu (F9)", () => _ = ToggleReaderModeAsync()));
+            ch.Add(MakeCmd("Sayfayı Çevir", () => ContextActionRequested?.Invoke(this, "translate_page", "")));
+            ch.Add(MakeCmd("Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
+            ch.Add(MakeCmd("Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+            ch.Add(MakeSep());
+            ch.Add(MakeCmd("Tam Sayfa Ekran Görüntüsü", () => ContextActionRequested?.Invoke(this, "full_screenshot", "")));
+            ch.Add(MakeCmd("Ekran Alıntısı ve Çizim", () => ContextActionRequested?.Invoke(this, "snip", "")));
+            ch.Add(MakeCmd("Çevrimdışı Kaydet (.mhtml)", () => ContextActionRequested?.Invoke(this, "save_offline", "")));
+            ch.Add(MakeSep());
+            ch.Add(MakeCmd("Site Profili (Zoom, Ses, İzinler)", () => ContextActionRequested?.Invoke(this, "site_profile", "")));
+            ch.Add(MakeCmd("Karanlık Modu Zorla", () => ContextActionRequested?.Invoke(this, "force_dark", "")));
+            ch.Add(MakeCmd("Site Verilerini Temizle", () => _ = BurnCurrentSiteDataAsync()));
+            ch.Add(MakeSep());
+            ch.Add(MakeCmd("Pano Geçmişi (Ctrl+Shift+V)", () => ContextActionRequested?.Invoke(this, "clipboard_history", "")));
+            ch.Add(MakeCmd("Görev Yöneticisi (Shift+Esc)", () => ContextActionRequested?.Invoke(this, "task_manager", "")));
+            ch.Add(MakeCmd("QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", CurrentUrl)));
+            ch.Add(MakeCmd("Temiz Sayfa Bağlantısını Kopyala", () =>
+            {
+                try { System.Windows.Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(CurrentUrl)); } catch { }
+            }));
+            menu.Add(aetherSub);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Captures the largest active HTML5 &lt;video&gt; frame at native resolution (PNG) via canvas,
+    /// with automatic CDP clipped screenshot fallback for cross-origin streams (Twitch/YouTube/etc.).
+    /// </summary>
+    public async Task<(bool Ok, string Message)> CaptureVideoFrameAsync(string savePath)
+    {
+        var core = SafeCore;
+        if (core == null) return (false, "Sekme hazır değil.");
+        try
+        {
+            const string js = @"(() => {
+              function findVideos(root, out) {
+                if (!root) return;
+                try {
+                  root.querySelectorAll('video').forEach(v => out.push(v));
+                  root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) findVideos(el.shadowRoot, out); });
+                } catch {}
+              }
+              const vids = [];
+              findVideos(document, vids);
+              document.querySelectorAll('iframe').forEach(f => { try { findVideos(f.contentDocument, vids); } catch {} });
+              let best = null, bestArea = 0;
+              for (const v of vids) {
+                const r = v.getBoundingClientRect();
+                const area = r.width * r.height;
+                if (area > bestArea && v.readyState >= 2) { best = v; bestArea = area; }
+              }
+              if (!best) return JSON.stringify({ ok: false, err: 'Aktif video bulunamadı.' });
+              const rect = best.getBoundingClientRect();
+              try {
+                const c = document.createElement('canvas');
+                c.width = best.videoWidth || Math.max(1, Math.round(rect.width));
+                c.height = best.videoHeight || Math.max(1, Math.round(rect.height));
+                const ctx = c.getContext('2d');
+                ctx.drawImage(best, 0, 0, c.width, c.height);
+                const dataUrl = c.toDataURL('image/png');
+                return JSON.stringify({ ok: true, mode: 'canvas', data: dataUrl.split(',')[1], w: c.width, h: c.height });
+              } catch {
+                return JSON.stringify({ ok: true, mode: 'clip', x: Math.max(0, rect.left), y: Math.max(0, rect.top), w: Math.max(1, rect.width), h: Math.max(1, rect.height) });
+              }
+            })()";
+
+            var raw = await core.ExecuteScriptAsync(js);
+            var jsonStr = JsonSerializer.Deserialize<string>(raw) ?? "{}";
+            using var doc = JsonDocument.Parse(jsonStr);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("ok", out var okEl) || !okEl.GetBoolean())
+                return (false, root.TryGetProperty("err", out var e) ? (e.GetString() ?? "Video bulunamadı.") : "Video bulunamadı.");
+
+            var mode = root.GetProperty("mode").GetString();
+            byte[] pngBytes;
+            if (mode == "canvas")
+            {
+                pngBytes = Convert.FromBase64String(root.GetProperty("data").GetString() ?? "");
+            }
+            else
+            {
+                var cdpParams = JsonSerializer.Serialize(new
+                {
+                    format = "png",
+                    clip = new
+                    {
+                        x = root.GetProperty("x").GetDouble(),
+                        y = root.GetProperty("y").GetDouble(),
+                        width = root.GetProperty("w").GetDouble(),
+                        height = root.GetProperty("h").GetDouble(),
+                        scale = 1
+                    }
+                });
+                var cdpRes = await core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", cdpParams);
+                using var cdpDoc = JsonDocument.Parse(cdpRes);
+                pngBytes = Convert.FromBase64String(cdpDoc.RootElement.GetProperty("data").GetString() ?? "");
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(savePath)!);
+            await File.WriteAllBytesAsync(savePath, pngBytes);
+            return (true, $"Kare kaydedildi ({pngBytes.Length / 1024} KB)");
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task InsertTextAsync(string text)
+    {
+        var core = SafeCore;
+        if (core == null || string.IsNullOrEmpty(text)) return;
+        try
+        {
+            var js = $"(() => {{ const t = {JsonSerializer.Serialize(text)}; const el = document.activeElement; if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {{ const s = el.selectionStart ?? el.value.length; const e = el.selectionEnd ?? el.value.length; el.value = el.value.slice(0, s) + t + el.value.slice(e); el.selectionStart = el.selectionEnd = s + t.length; el.dispatchEvent(new Event('input', {{ bubbles: true }})); }} else if (document.execCommand) {{ document.execCommand('insertText', false, t); }} }})()";
+            await core.ExecuteScriptAsync(js);
+        }
+        catch { }
+    }
+
+    private void RecordNavStack(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url == "about:blank") return;
+        var title = url.EndsWith("newtab.html") ? "Hızlı Başlangıç" : (CurrentTitle ?? url);
+
+        if (_pendingJumpIndex.HasValue)
+        {
+            int idx = _pendingJumpIndex.Value;
+            _pendingJumpIndex = null;
+            if (idx >= 0 && idx < _navStack.Count && _navStack[idx].Url == url) { _navIndex = idx; return; }
+        }
+        if (_navIndex >= 0 && _navIndex < _navStack.Count && _navStack[_navIndex].Url == url) return;
+        if (_navIndex > 0 && _navStack[_navIndex - 1].Url == url) { _navIndex--; return; }
+        if (_navIndex + 1 < _navStack.Count && _navStack[_navIndex + 1].Url == url) { _navIndex++; return; }
+
+        if (_navIndex >= 0 && _navIndex + 1 < _navStack.Count)
+            _navStack.RemoveRange(_navIndex + 1, _navStack.Count - _navIndex - 1);
+        _navStack.Add(new NavHistoryItem(url, title));
+        if (_navStack.Count > 50) _navStack.RemoveAt(0);
+        _navIndex = _navStack.Count - 1;
+    }
+
+    public List<(int Index, NavHistoryItem Item)> GetBackHistory()
+    {
+        var list = new List<(int, NavHistoryItem)>();
+        for (int i = _navIndex - 1; i >= 0; i--) list.Add((i, _navStack[i]));
+        return list;
+    }
+
+    public List<(int Index, NavHistoryItem Item)> GetForwardHistory()
+    {
+        var list = new List<(int, NavHistoryItem)>();
+        for (int i = _navIndex + 1; i < _navStack.Count; i++) list.Add((i, _navStack[i]));
+        return list;
+    }
+
+    public void JumpToHistoryIndex(int targetIndex)
+    {
+        if (targetIndex < 0 || targetIndex >= _navStack.Count) return;
+        int delta = targetIndex - _navIndex;
+        if (delta == 0) return;
+        _pendingJumpIndex = targetIndex;
+        if (delta == -1) GoBack();
+        else if (delta == 1) GoForward();
+        else Navigate(_navStack[targetIndex].Url);
+    }
+
+    private const string InjectedInteractionsJs = """
+        (function() {
+            if (window.__aetherInit) return;
+            window.__aetherInit = true;
+            const post = (obj) => { try { window.chrome.webview.postMessage(JSON.stringify(obj)); } catch(e) {} };
+
+            // 1. Floating bottom-left link hover preview
+            let lastHref = '';
+            document.addEventListener('mouseover', e => {
+                const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                const h = a && a.href && !a.href.startsWith('javascript:') ? a.href : '';
+                if (h !== lastHref) { lastHref = h; post({ type: 'link_hover', url: h }); }
+            }, true);
+
+            // 2. Middle-click & Ctrl+Click open link in background tab (Shift = foreground) + Shift+Click Arc Peek
+            document.addEventListener('click', e => {
+                const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                if (!a || !(a.href.startsWith('http://') || a.href.startsWith('https://'))) return;
+                if (e.ctrlKey && e.button === 0) {
+                    e.preventDefault(); e.stopPropagation();
+                    post({ type: 'open_tab', url: a.href, switchTo: !!e.shiftKey });
+                    return;
+                }
+                if (e.shiftKey && e.button === 0) {
+                    e.preventDefault(); e.stopPropagation();
+                    post({ type: 'peek_link', url: a.href });
+                }
+            }, true);
+            document.addEventListener('mousedown', e => {
+                if (e.button === 1) {
+                    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                    if (a && (a.href.startsWith('http://') || a.href.startsWith('https://'))) e.preventDefault();
+                }
+            }, true);
+            document.addEventListener('auxclick', e => {
+                if (e.button !== 1) return;
+                const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+                if (a && (a.href.startsWith('http://') || a.href.startsWith('https://'))) {
+                    e.preventDefault(); e.stopPropagation();
+                    post({ type: 'open_tab', url: a.href, switchTo: !!e.shiftKey });
+                }
+            }, true);
+
+            // 3. Right-click drag gestures + Instant Omnibox unfocus on page click
+            // (Mouse XButton1/XButton2 Back/Forward are handled natively by Chromium/WebView2 — handling them here caused double-back/forward!)
+            let sx = 0, sy = 0, rdown = false, suppressCtx = false;
+            document.addEventListener('mousedown', e => {
+                post({ type: 'page_focus' });
+                if (e.button === 2) { rdown = true; sx = e.clientX; sy = e.clientY; suppressCtx = false; }
+            }, true);
+            document.addEventListener('mouseup', e => {
+                if (e.button === 2 && rdown) {
+                    rdown = false;
+                    const dx = e.clientX - sx, dy = e.clientY - sy;
+                    if (Math.hypot(dx, dy) > 48) {
+                        suppressCtx = true;
+                        if (Math.abs(dx) > Math.abs(dy)) post({ type: 'gesture', action: dx < 0 ? 'nav_back' : 'nav_forward' });
+                        else post({ type: 'gesture', action: dy > 0 ? 'new_tab' : 'scroll_top' });
+                    }
+                }
+            }, true);
+            document.addEventListener('contextmenu', e => {
+                if (suppressCtx) { e.preventDefault(); suppressCtx = false; }
+            }, true);
+
+            // 4. Unified Per-tab 0%-300% Volume Maximizer + 3-Band EQ (Single shared AudioContext chain!)
+            let actx = null;
+            const nodes = new WeakMap();
+            const hooked = new WeakSet();
+            const nativeVolDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+            let curVol = 100;
+            let curEq = { b: 0, m: 0, t: 0 };
+            let applying = false;
+
+            function ensureChain(el) {
+                let chain = nodes.get(el);
+                if (chain) return chain;
+                if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+                if (actx.state === 'suspended') actx.resume().catch(()=>{});
+                const src = actx.createMediaElementSource(el);
+                const low = actx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 180;
+                const mid = actx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 1000; mid.Q.value = 1;
+                const high = actx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 4000;
+                const gain = actx.createGain();
+                const comp = actx.createDynamicsCompressor();
+                src.connect(low); low.connect(mid); mid.connect(high); high.connect(gain); gain.connect(comp); comp.connect(actx.destination);
+                chain = { low, mid, high, gain };
+                nodes.set(el, chain);
+                return chain;
+            }
+
+            function setNativeVol(el, val) {
+                const clamped = Math.max(0, Math.min(1, val));
+                try {
+                    if (nativeVolDesc && nativeVolDesc.set) nativeVolDesc.set.call(el, clamped);
+                    else el.volume = clamped;
+                } catch(e) {}
+            }
+
+            function collectMedia(root, out) {
+                if (!root) return;
+                try {
+                    root.querySelectorAll('video,audio').forEach(el => out.push(el));
+                    root.querySelectorAll('*').forEach(el => { if (el.shadowRoot) collectMedia(el.shadowRoot, out); });
+                } catch(e) {}
+            }
+
+            function hookEl(el) {
+                if (hooked.has(el)) return;
+                hooked.add(el);
+                const enforce = () => { if (!applying && (curVol !== 100 || curEq.b || curEq.m || curEq.t)) applyTo(el); };
+                el.addEventListener('play', enforce, true);
+                el.addEventListener('playing', enforce, true);
+                el.addEventListener('loadeddata', enforce, true);
+                el.addEventListener('volumechange', () => {
+                    if (applying || curVol === 100) return;
+                    const expected = curVol <= 100 ? Math.max(0, Math.min(1, curVol / 100)) : 1.0;
+                    if (!nodes.has(el) && Math.abs(el.volume - expected) > 0.02) applyTo(el);
+                }, true);
+            }
+
+            function applyTo(el) {
+                hookEl(el);
+                applying = true;
+                try {
+                    const needsWebAudio = curVol > 100 || curEq.b !== 0 || curEq.m !== 0 || curEq.t !== 0 || nodes.has(el);
+                    if (!needsWebAudio) {
+                        setNativeVol(el, Math.max(0, Math.min(1, curVol / 100)));
+                    } else {
+                        setNativeVol(el, 1.0);
+                        try {
+                            const ch = ensureChain(el);
+                            if (actx.state === 'suspended') actx.resume().catch(()=>{});
+                            ch.low.gain.setTargetAtTime(curEq.b, actx.currentTime, 0.02);
+                            ch.mid.gain.setTargetAtTime(curEq.m, actx.currentTime, 0.02);
+                            ch.high.gain.setTargetAtTime(curEq.t, actx.currentTime, 0.02);
+                            ch.gain.gain.setTargetAtTime(Math.max(0, curVol / 100), actx.currentTime, 0.015);
+                        } catch(e) {}
+                    }
+                } finally {
+                    setTimeout(() => { applying = false; }, 10);
+                }
+            }
+
+            function applyAll(v) {
+                curVol = Math.max(0, Math.min(300, Number(v) || 0));
+                const list = [];
+                collectMedia(document, list);
+                list.forEach(applyTo);
+                if (curVol <= 100) {
+                    try {
+                        const mp = document.getElementById('movie_player');
+                        if (mp && typeof mp.setVolume === 'function') mp.setVolume(curVol);
+                    } catch(e) {}
+                }
+                try {
+                    document.querySelectorAll('iframe').forEach(f => {
+                        try { f.contentWindow && f.contentWindow.postMessage({ __aetherSetVol: curVol }, '*'); } catch(e) {}
+                    });
+                } catch(e) {}
+            }
+
+            window.__aetherSetVol = applyAll;
+            window.__aetherSetEq = (b, m, t) => {
+                curEq = { b: Number(b) || 0, m: Number(m) || 0, t: Number(t) || 0 };
+                const list = [];
+                collectMedia(document, list);
+                list.forEach(applyTo);
+            };
+            window.addEventListener('message', e => {
+                if (e.data && typeof e.data === 'object' && typeof e.data.__aetherSetVol === 'number') {
+                    applyAll(e.data.__aetherSetVol);
+                }
+            });
+            try {
+                const mo = new MutationObserver(() => {
+                    if (curVol !== 100) {
+                        const list = [];
+                        collectMedia(document, list);
+                        list.forEach(el => { if (!hooked.has(el)) applyTo(el); });
+                    }
+                });
+                mo.observe(document.documentElement || document, { childList: true, subtree: true });
+            } catch(e) {}
+        })();
+        """;
+
+    private const string SpeedreaderJs = """
+        (function() {
+            const ex = document.getElementById('__aether_sr');
+            if (ex) { ex.remove(); document.documentElement.style.overflow = ''; return; }
+            const title = (document.querySelector('h1')?.innerText || document.title || '').trim();
+            const root = document.querySelector('article,main,[role="main"],.post-content,.article-body') || document.body;
+            const els = Array.from(root.querySelectorAll('h1,h2,h3,p,blockquote,pre')).filter(e => !e.closest('nav,header,footer,aside'));
+            if (!els.length) return;
+            const ov = document.createElement('div'); ov.id = '__aether_sr';
+            ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#12141a;color:#e6e8f0;overflow-y:auto;padding:48px 24px 96px;font-family:Georgia,"Segoe UI",serif;line-height:1.78;';
+            const w = document.createElement('div'); w.style.cssText = 'max-width:740px;margin:0 auto;';
+            const bar = document.createElement('div'); bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;padding-bottom:12px;border-bottom:1px solid #323648;font-family:"Segoe UI",sans-serif;';
+            bar.innerHTML = '<span style="color:#c084fc;font-weight:700;font-size:13px;">📖 Aether Speedreader</span>';
+            const cb = document.createElement('button'); cb.textContent = '✕ Orijinal Sayfa (Alt+R)';
+            cb.style.cssText = 'background:#262936;color:#fff;border:1px solid #323648;border-radius:8px;padding:6px 12px;cursor:pointer;';
+            cb.onclick = () => { ov.remove(); document.documentElement.style.overflow = ''; };
+            bar.appendChild(cb); w.appendChild(bar);
+            if (title) { const h = document.createElement('h1'); h.textContent = title; h.style.cssText = 'font-size:28px;color:#fff;font-family:"Segoe UI",sans-serif;margin:0 0 22px;'; w.appendChild(h); }
+            for (const el of els) {
+                const txt = (el.innerText || '').trim(); if (txt.length < 20 && el.tagName === 'P') continue;
+                const p = document.createElement(el.tagName === 'H1' ? 'h2' : el.tagName.toLowerCase());
+                p.textContent = txt; p.style.cssText = el.tagName.startsWith('H') ? 'color:#fff;font-family:"Segoe UI",sans-serif;margin:24px 0 10px;' : 'font-size:18px;margin:0 0 16px;';
+                w.appendChild(p);
+            }
+            ov.appendChild(w); document.documentElement.style.overflow = 'hidden'; document.body.appendChild(ov);
+        })();
+        """;
+
+    private const string SelectionMiniToolbarJs = """
+        (function(){
+          if (window.__aetherSelBar) return;
+          window.__aetherSelBar = true;
+          const bar = document.createElement('div');
+          bar.id = '__aether_sel_bar';
+          bar.style.cssText = 'position:fixed;z-index:2147483647;display:none;align-items:center;gap:2px;padding:4px 5px;background:#15181E;border:1px solid #2E3545;border-radius:9px;box-shadow:0 10px 28px rgba(0,0,0,.45);font-family:"Segoe UI",system-ui,sans-serif;font-size:12px;';
+          const mkBtn = (label, act) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.style.cssText = 'background:transparent;color:#E2E8F0;border:none;border-radius:6px;padding:4px 9px;cursor:pointer;font-size:11.5px;font-weight:500;';
+            b.onmouseenter = () => b.style.background = '#262C3A';
+            b.onmouseleave = () => b.style.background = 'transparent';
+            b.onmousedown = e => {
+              e.preventDefault(); e.stopPropagation();
+              const txt = (window.getSelection()?.toString() || '').trim();
+              bar.style.display = 'none';
+              if (!txt) return;
+              if (act === 'copy') { navigator.clipboard?.writeText(txt).catch(()=>{}); return; }
+              if (window.chrome && window.chrome.webview)
+                window.chrome.webview.postMessage(JSON.stringify({ type: 'selection_action', action: act, text: txt }));
+            };
+            return b;
+          };
+          bar.appendChild(mkBtn('Çevir', 'translate'));
+          bar.appendChild(mkBtn('Ara', 'search'));
+          bar.appendChild(mkBtn('Kopyala', 'copy'));
+          bar.appendChild(mkBtn('Not', 'note'));
+          document.documentElement.appendChild(bar);
+          const hide = () => { bar.style.display = 'none'; };
+          document.addEventListener('mouseup', () => {
+            setTimeout(() => {
+              const sel = window.getSelection();
+              const txt = (sel?.toString() || '').trim();
+              if (!txt || txt.length < 2 || txt.length > 1500 || !sel.rangeCount) { hide(); return; }
+              const rect = sel.getRangeAt(0).getBoundingClientRect();
+              if (!rect || (rect.width === 0 && rect.height === 0)) { hide(); return; }
+              bar.style.display = 'flex';
+              const bw = bar.offsetWidth || 220;
+              const left = Math.max(8, Math.min(window.innerWidth - bw - 8, rect.left + rect.width / 2 - bw / 2));
+              const top = Math.max(8, rect.top - 42);
+              bar.style.left = left + 'px';
+              bar.style.top = top + 'px';
+            }, 30);
+          });
+          document.addEventListener('mousedown', e => { if (!bar.contains(e.target)) hide(); });
+          document.addEventListener('scroll', hide, true);
+        })();
+        """;
+
+    private const string HoverZoomJs = """
+        (function(){
+          if (window.__aetherHoverZoom) return;
+          window.__aetherHoverZoom = true;
+          const box = document.createElement('div');
+          box.style.cssText = 'position:fixed;z-index:2147483646;display:none;pointer-events:none;background:#0e1014;border:1px solid #334155;border-radius:10px;padding:4px;box-shadow:0 16px 42px rgba(0,0,0,.65);';
+          const img = document.createElement('img');
+          img.style.cssText = 'display:block;max-width:58vw;max-height:74vh;border-radius:7px;object-fit:contain;';
+          box.appendChild(img);
+          document.documentElement.appendChild(box);
+          let timer = null;
+          const hide = () => { clearTimeout(timer); box.style.display = 'none'; };
+          const pos = e => {
+            const bw = box.offsetWidth || 320, bh = box.offsetHeight || 240;
+            let x = e.clientX + 18, y = e.clientY + 18;
+            if (x + bw > window.innerWidth - 10) x = Math.max(10, e.clientX - bw - 18);
+            if (y + bh > window.innerHeight - 10) y = Math.max(10, window.innerHeight - bh - 10);
+            box.style.left = x + 'px'; box.style.top = y + 'px';
+          };
+          document.addEventListener('mouseover', e => {
+            const el = e.target;
+            if (!el || el.tagName !== 'IMG') return;
+            const r = el.getBoundingClientRect();
+            if (r.width < 36 || r.height < 36 || r.width > window.innerWidth * 0.55) return;
+            const src = el.currentSrc || el.src;
+            if (!src || src.startsWith('data:image/svg')) return;
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+              img.src = src;
+              box.style.display = 'block';
+              pos(e);
+            }, 280);
+          });
+          document.addEventListener('mousemove', e => { if (box.style.display === 'block') pos(e); });
+          document.addEventListener('mouseout', e => { if (e.target && e.target.tagName === 'IMG') hide(); });
+          document.addEventListener('scroll', hide, true);
+        })();
+        """;
+}

@@ -1,0 +1,27 @@
+# .NET / Visual Studio / Rider
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.cache
+*.log
+
+# Build & Publish outputs
+publish/
+release/
+dist/
+*.exe
+*.msi
+*.zip
+
+# User profile / runtime data / secrets
+profile_data/
+*.db
+*.db-shm
+*.db-wal
+*.aetherbackup
+*.aetherdl
+settings.json
+.env

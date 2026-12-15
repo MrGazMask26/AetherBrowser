@@ -1,0 +1,519 @@
+using System.IO;
+using System.Text;
+
+namespace AetherV2.Core;
+
+public sealed record ReleaseNoteEntry(
+    string Version,
+    string Date,
+    string Title,
+    string Tag,
+    string[] Highlights);
+
+public sealed record PatchNoteEntry(
+    string Version,
+    string Date,
+    string Category,
+    string Summary);
+
+/// <summary>
+/// Generates a 3D interactive Coverflow / Perspective Slide Deck (whatsnew.html)
+/// opened automatically in a browser tab after each Aether v2 update,
+/// and maintains the complete structured release changelog archive for aether://settings.
+/// </summary>
+public static class WhatsNewPageGenerator
+{
+    // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
+    public const string CurrentReleaseId = "2.16.3";
+
+    public static readonly List<ReleaseNoteEntry> ReleaseHistory =
+    [
+        new("2.16.3", "2026-12-15", "Aether v2.16.3 — 6 Dil Desteği, Sekmeyi Çalışma Alanına & Konteynere Yerinde Taşıma", "Güncel",
+        [
+            "6 Dil Desteği + Otomatik Windows Algılama: Türkçe, English, Deutsch, Español, Français ve Русский dilleri eklendi. Ayarlar'dan tek tıkla yeniden başlatmadan tüm arayüz, menüler, yeni sekme ve WebView2 dili anında değişir.",
+            "Sekmeyi Çalışma Alanına Taşı: Herhangi bir sekmeye sağ tıklayıp 'Çalışma Alanına Taşı' menüsünden sayfa yenilenmeden ve müzik/video kesilmeden başka bir çalışma alanına (Genel, İş, Medya, Oyun vb.) gönderebilirsin.",
+            "Sekmeyi Konteynere Yerinde Taşıma Düzeltmesi: Sağ tıkla konteyner değiştirirken artık kopya sekme açılmaz; mevcut sekme tam bulunduğu sırada yeni konteynere taşınır.",
+            "Sistematik Sekme & Config İyileştirmeleri (9 Düzeltme): Ctrl+Tab / Ctrl+1..9 ve 'Diğer/Sağdaki Sekmeleri Kapat' artık sadece aktif çalışma alanını etkiler; Ctrl+Shift+T kapatılan sekmeyi eski konteyner, grup, çalışma alanı ve sırasıyla geri açar; sabitli sekme bölgesi koruması, TabAccentLine, Dikey Sekme genişliği ve Ctrl+Shift+D çoğaltma kısayolu eklendi."
+        ]),
+        new("2.16.2", "2026-12-15", "Aether v2.16.2 — Otomatik GitHub Güncelleyici, Chrome/Edge/Brave Aktarıcı & Okuyucu Modu Kısayolu", "Önceki",
+        [
+            "Varsayılan GitHub Otomatik Güncelleyici (MrGazMask26/AetherBrowser): Tarayıcı açılışında yeni sürümleri arka planda otomatik kontrol eder, canlı ilerleme yüzdesiyle Setup.exe indirir ve tek tıkla günceller (Ayarlar → Sürüm Geçmişi'nden de anında kontrol edilebilir).",
+            "Chrome / Edge / Brave Yer İmi İçe Aktarıcı: Bilgisayarındaki mevcut tarayıcılardan tüm yer imlerini tek tıkla ve yinelenmeden Aether'e aktar.",
+            "Tek Tık Okuyucu Modu (F9) & Profil Yedekleme UI: Adres çubuğuna doğrudan Okuyucu Modu ikonu, Ayarlar'a ise .aetherbackup Profil Yedekleme / Geri Yükleme butonları eklendi.",
+            "Kilit Korumalı Setup.exe Yükseltmesi: Tarayıcı açıkken yeni sürüme geçildiğinde dosya kilidi hatası vermeden eski süreci güvenle kapatıp günceller."
+        ]),
+        new("2.16.1", "2026-12-15", "Aether v2.16.1 — IDM 403 Düzeltmesi, Okuyucu Modu, Sekme Arama, Yedekleme & GitHub Güncelleyici", "Önceki",
+        [
+            "IDM 403 Forbidden Düzeltmesi & Akıllı yt-dlp Yedeği: Korumalı video akışlarında gerçek tarayıcı User-Agent'ı, akışa özel host çerezleri ve Referer/Origin başlıkları korunur; 403 dönen akışlarda Referer'sız yeniden deneme ve otomatik yt-dlp devralması eklendi.",
+            "IDM Hız Limiti & Yarım Kalan İndirmeleri Kurtarma: İndirme çekmecesine canlı hız sınırı (Sınırsız / 2 / 5 / 10 MB/s) ve tarayıcı yeniden açıldığında yarım kalmış .aetherdl indirmelerini otomatik geri yükleme desteği eklendi.",
+            "Okuyucu Modu (F9) & Sekme Arama (Ctrl+Shift+A): Herhangi bir haber veya makaleyi dikkat dağıtan öğelerden arındırarak tek tıkla okuma görünümüne geçebilir; Ctrl+Shift+A ile açık ve son kapatılan tüm sekmelerde anında arama yapabilirsin.",
+            "Tek Tıkla Profil Yedekleme (.aetherbackup) & Chrome/Edge/Brave Yer İmi İçe Aktarma: Tüm ayar, yer imi, konteynır ve modlarını tek dosyada yedekleyip geri yükleyebilir; Chrome, Edge ve Brave yer imlerini tek tıkla Aether'e aktarabilirsin.",
+            "GitHub Releases Otomatik Güncelleyici: Ayarlar → Sürüm Geçmişi bölümünden GitHub deponu bağlayarak yeni sürümleri açılışta otomatik kontrol edip tek tıkla indirip kurabilirsin."
+        ]),
+        new("2.16.0", "2026-12-15", "Aether v2.16 — Oyuncu & Üretkenlik Sürümü (Modlar, SponsorBlock, Oyun Algılama, Konteynırlar)", "Önceki",
+        [
+            "Otomatik Oyun Algılama (Auto Game Mode): Bilgisayarda War Thunder, CS2, Valorant, Elden Ring, GTA V, Cyberpunk 2077 ve 40+ popüler oyundan biri açıldığında Aether bunu arka planda sıfır yükle algılar; otomatik olarak 🎮 Eğlence / Oyun + Eko Modu'na geçer, ses çalmayan arka plan sekmelerini dondurur ve oyun kapanınca önceki moduna geri döner.",
+            "Yerleşik Gizlilik Odaklı YouTube SponsorBlock: SHA-256 hash ön-ek sorgusuyla YouTube videolarındaki sponsor, kendi tanıtımı, giriş/çıkış ve abone hatırlatma bölümlerini otomatik atlar; sol altta tek tık 'Geri Al' düğmeli zarif bildirim gösterir (Kalkanlar menüsünden tek tıkla aç/kapat).",
+            "Geliştirilmiş Çerez (GDPR) Banner Kapatıcı & Ücretsiz Oyun Radarı: OneTrust, Cookiebot, Quantcast, Didomi, Funding Choices gibi çerez duvarlarını gizlilik odaklı 'Reddet' önceliğiyle otomatik kapatır; Yeni Sekme'ye canlı Epic Games Haftalık Ücretsiz Oyun Radarı widget'ı eklendi.",
+            "Tek Tık Tarayıcı Modları (Normal • İş / Ofis • Eğlence / Oyun • Özelleştirilmiş): Üst çubuktaki mod seçiciyle tek tıkla ofis/odak ortamına (sade tema, sessiz arayüz, canlı duvar kağıdı/widget gizleme, dikkat dağıtıcı site Odak Koruması) veya oyun ortamına geçebilir, Mod Stüdyosu'nda sınırsız özel mod oluşturabilirsin.",
+            "Chrome/Brave Tarzı Sekme Grupları & Özel Temalı Konteynırlar: Sekme grupları artık otomatik yan yana toplanır, sürükle-bırakla gruba girip çıkar ve Dikey Sekmelerde katlanır. Konteynırlarda yeni sekme/link açarken hesap izolasyonu ve kurulu Chrome eklentileri korunur; her konteynıra 18 tema arasından ayrı tema atanabilir. Ayrıca Web Panellerine YouTube & YouTube Music, %0–%200 ses mikseri ve masaüstü/mobil geçiş düzeltmesi eklendi."
+        ]),
+        new("2.15.0", "2026-12-12", "Aether AI Stüdyo: Gömülü Qwen 2.5 (Ollama'sız) + Gemini 2.5 Flash + Groq 70B", "Önceki",
+        [
+            "Gömülü Yerel AI (LLamaSharp + Qwen 2.5 — Ollama Gerekmez): Harici Ollama kurmadan doğrudan Aether.exe içinde çalışan yerel yapay zeka motoru eklendi. Sohbet penceresinden tek tıkla Qwen 2.5 3B (1.96 GB, güçlü Türkçe) veya Qwen 2.5 1.5B (1.04 GB, ultra hızlı) GGUF modelini indirip %100 internetsiz kullanabilirsin; pencereyi kapatınca bellekten tamamen boşaltılır (0 MB RAM).",
+            "Amiral Gemisi Bulut Seçenekleri (Gemini 2.5 Flash & Groq Llama 3.3 70B): Sıfır RAM tüketimiyle en üst düzey yapay zeka hızı ve kalitesi için tek tıkla Gemini 2.5 Flash/Pro veya Groq 70B motoruna geçebilirsin; API anahtarların Windows DPAPI/AES ile şifreli saklanır.",
+            "Tam Tarayıcı Ajanı & Çok Turlu Akışlı Sohbet (Ctrl+Shift+O): Hangi motoru seçersen seç tümü kelime kelime canlı akış (streaming), aktif sayfa içeriğini anlama, entegre mikrofon ve Aether'ın Google Asistan eylem motoruyla (site açma, uzun YouTube video/skeç seçme, War Thunder indirim/etkinlik, zamanlayıcı, canlı kur, sekme/medya kontrolü) tam uyumlu çalışır."
+        ]),
+        new("2.14.0", "2026-12-12", "Google Asistan Seviyesi Eylem Motoru & Yeni Nesil Ses Tanıma (Large-v3-Turbo)", "Önceki",
+        [
+            "Whisper Large-v3-Turbo & Ses İyileştirme: Türkçe + İngilizce karışık konuşma ve aksanlarda çok yüksek doğruluk için 'large-v3-turbo (574 MB)' ve 'medium (539 MB)' modelleri eklendi. Kayıt öncesi otomatik ses seviyeleme (AGC), DC filtre, sessizlik kırpma, tarayıcı sözlük yönlendirmesi ve fonetik aksan düzeltici ('gaycin' → 'gaijin', 'vor tandır' → 'war thunder', 'tiviç' → 'twitch') eklendi.",
+            "Zincir Komutlar ('ve' ile Çoklu Eylem): Tek cümlede birden fazla iş yaptırabilirsin — örneğin 'Gaijin marketi aç ve karanlık modu aç' veya 'YouTube'da lofi aç ve sesi %60 yap' komutları sırayla otomatik uygulanır.",
+            "Açık Sekme & Medya Kontrolü: 'Twitch sekmesine geç', 'YouTube sekmesini kapat', 'Spotify'ı sustur', 'sesi %140 yap', 'videoyu durdur', '2 dakika ileri sar', 'hızı 1.5 yap' ve 'yer imlerine ekle' gibi doğrudan müdahale komutları eklendi.",
+            "Zamanlayıcılar, Anlık Matematik / Birim & Canlı Döviz: '10 dakika sonra mola hatırlat' ile arka planda gerçek sesli hatırlatıcı kurabilir; '45 çarpı 18 kaç eder', '250 mil kaç km', '150 dolar kaç TL' gibi soruları Google'a atmadan anında cevap kartında görebilirsin.",
+            "Windows Uygulama & Klasör Başlatıcı: 'İndirilenler klasörünü aç', 'Kareler klasörünü aç', 'Masaüstünü aç', 'Not Defteri aç', 'Hesap Makinesi aç', 'Steam uygulaması aç' ve 'Discord uygulaması aç' komutlarıyla sistemine doğrudan erişebilirsin."
+        ]),
+        new("2.13.0", "2026-12-12", "Aether Yerel AI Sohbet & Tarayıcı Ajanı (Streaming Chat + Tool-Calling)", "Önceki",
+        [
+            "Gerçek Çok Turlu Sohbet & Akışlı Yanıtlar (Ctrl+Shift+O): Eski tek seferlik özet kutusu tamamen yenilendi. Artık Ollama /api/chat üzerinden sohbet geçmişini hatırlayan, yanıtları kelime kelime canlı akıtan (streaming) ve istenildiğinde 'Durdur' ile kesilebilen gerçek bir yapay zeka sohbet penceresi var.",
+            "Otomatik Yerel Model Keşfi & Canlı Durum: Bilgisayarındaki Ollama sunucusu (localhost:11434) otomatik taranır, yüklü tüm modellerin (llama3.2, qwen2.5, gemma3 vb.) açılır listede görünür; yeşil/sarı göstergeyle bağlantı durumunu anlık takip edebilirsin.",
+            "Tarayıcı Ajanı (Tool-Calling) Yeteneği: Aether AI sadece metin yazmaz — sohbet içinde 'Gaijin marketi aç', 'Rastgele bir ÇGH 2 videosu aç', 'War Thunder indirimleri neler?' veya 'Bu sayfayı çevir' dediğinde tarayıcı aksiyonlarını doğrudan çalıştırır (üstelik tarayıcı komutları Ollama kapalıyken de çalışır).",
+            "Aktif Sayfa Bağlamı & Entegre Mikrofon: 'Aktif sayfa içeriğini dahil et' kutusuyla açık makale/site hakkında derinlemesine sohbet edebilir, sohbet kutusundaki mikrofon simgesiyle doğrudan sesli soru sorabilir ve her yanıtı tek tıkla kopyalayabilirsin."
+        ]),
+        new("2.12.0", "2026-12-11", "Yerel Sesli Yapay Zeka Asistanı (Offline Whisper + Anlık Ses + Ollama)", "Önceki",
+        [
+            "Sesli Asistanı Açma (Alt+Space & Mikrofon): Adres çubuğundaki mikrofon simgesine tıklayarak veya herhangi bir sayfadayken Alt+Space tuşlarına basarak minimal yüzen Sesli Asistan çubuğunu açabilirsin. Açıldığı anda dinlemeye başlar; istersen metin kutusuna yazıp Enter ile de komut verebilirsin.",
+            "Hibrit Ses Tanıma (Offline Whisper + Anlık Windows): Anlık Windows Ses Motoru 0 MB ile kurulum beklemeden hemen çalışır. %100 internetsiz ve yüksek Türkçe doğruluk için sağ alttaki 'Offline Whisper İndir' butonuyla GGML base (142 MB) veya small (466 MB) modelini tek tıkla indirebilirsin; sessizlik algılayıcı (VAD) konuşman bitince kaydı otomatik işler.",
+            "Sesle Site, Yer İmi ve Uzantı (Eklenti) Açma: 'YouTube aç', 'Twitch aç', 'War Thunder aç', 'Spotify aç' veya doğrudan alan adı söylemen yeterli. Ayrıca kayıtlı yer imlerini ve yüklü eklentilerini adlarıyla söyleyerek doğrudan açabilir, 'eklentileri aç' diyerek Eklenti Yöneticisi'ne ulaşabilirsin.",
+            "Sesle Genel ve Site İçi Akıllı Arama: 'War Thunder indirimleri ara' diyerek varsayılan arama motorunda arayabilir ya da 'YouTube'da [konu] ara', 'Twitch'te [kanal] aç', 'Spotify'da [şarkı] ara' komutlarıyla doğrudan site içinde arama başlatabilirsin.",
+            "24+ Sesli Tarayıcı Kontrol Komutu (<5 ms): 'Yeni sekme', 'gizli pencere', 'sekmeyi kapat', 'kapattığım sekmeyi aç', 'sayfayı çevir', 'PiP aç', 'kare yakala', 'ekran görüntüsü', 'bölünmüş ekran', 'karanlık mod', 'sesi kapat', 'görev yöneticisi', 'pano geçmişi', 'sekmeleri uyut', 'kitap okuyucu' ve 'tarayıcıyı kilitle' komutları anında yerel motorda çalışır.",
+            "Yerel Ollama LLM Yönlendirici (Serbest Doğal Dil): Kural dışı serbest cümleler kurduğunda veya 'bu sayfayı özetle' dediğinde bilgisayarındaki yerel Ollama (localhost:11434) devreye girerek isteğini tarayıcı aksiyonuna çevirir; Ollama kapalıysa akıllıca web aramasına yönlendirir."
+        ]),
+        new("2.11.0", "2026-12-10", "El İşçiliği Tasarım Yenilemesi (Win11 Fluent & Linear Minimalizm)", "Önceki",
+        [
+            "Sakin ve rafine tarayıcı çerçevesi: araç çubuğundaki ağır kutu kenarlıkları kaldırılıp yalnızca üzerine gelince beliren hayalet (ghost) pill butonlara geçildi; güncelleme çubuğu, tam ekran bildirimi ve kilit ekranı parıltısız, tek renkli Fluent tasarımına kavuştu.",
+            "Emoji kalabalığından arındırılmış sağ tık menüleri: hem web sayfası hem sekme sağ tık menüleri temiz alt menüler ve ayırıcı çizgilerle gerçek bir masaüstü tarayıcı düzenine geçirildi.",
+            "Editoryal Yeni Sekme sayfası: abartılı gradyan başlık ve neon parlama halkaları kaldırıldı; ince 1 px cam yüzeyler, tabular-nums saat tipografisi ve sade alt dock eklendi.",
+            "Linear / macOS kalitesinde Ayarlar Stüdyosu: neon radyal arka planlar kaldırıldı, 8 kategori sekmesinin tamamı tek renkli ince SVG ikonlarla yenilendi ve katmanlı 1 px yüzey hiyerarşisi kuruldu."
+        ]),
+        new("2.10.0", "2026-12-09", "Güç Kullanıcısı Paketi: Görev Yöneticisi, Site Profilleri, Oto-Yenileme, Kare Yakalama, Pano Kasası & Yeni Sekme Medya", "Önceki",
+        [
+            "Tarayıcı Görev Yöneticisi (Shift+Esc): Aether çekirdeği, WebView2 süreçleri ve her açık sekmenin canlı RAM/CPU tüketimini izle; tek tıkla sekme uyut, odaklan veya kapat.",
+            "Site Bazlı Kalıcı Profiller (Adres Çubuğu Kilit Simgesi): Her site için ayrı Zoom oranı (%50–%200), ayrı Ses seviyesi (%0–%300), yerel Blink Karanlık Mod ve Kamera/Mikrofon/Bildirim izinlerini otomatik hatırla.",
+            "Sekme Otomatik Yenileyici (Auto-Reload): Sekmeye sağ tıkla 15 sn / 30 sn / 1 dk / 5 dk / 10 dk otomatik yenileme kur; sekme üzerinde canlı geri sayım rozeti (↻) gör.",
+            "Video & Yayın Anlık Kare Yakalayıcı (Ctrl+Shift+F veya ⏯ Medya Menüsü): YouTube/Twitch videolarından oynatıcı arayüzü olmadan tam çözünürlüklü PNG kare çekip hem klasöre kaydet hem panoya kopyala.",
+            "Tarayıcı İçi Pano Geçmişi (Ctrl+Shift+V): Kopyaladığın son 30 metin/bağlantıyı arayabilir, sabitleyebilir ve tek tıkla aktif sekmeye yapıştırabilirsin (kilitliyken ve şifre hash'lerinde otomatik korumalı).",
+            "Yeni Sekme Mini Medya Kontrol Widget'ı: Arka planda çalan YouTube/Twitch/Spotify sekmesini doğrudan ana sayfadan oynat/duraklat, ileri-geri sar, sustur veya sekmeye geç; 🧩 Widget'lar menüsünden tek tıkla aç/kapat."
+        ]),
+        new("2.9.0", "2026-12-09", "Aether Wallpaper Studio (Wallpaper Engine Mantığı), Chrome/Brave Omnibox & Brave Content Filtering", "Önceki",
+        [
+            "Aether Wallpaper Studio: Video (.mp4/.webm), interaktif HTML5/WebGL sahneleri ve Steam Wallpaper Engine (AppID 431960) tek tık tarayıcısı, oynatma listesi (Playlist), 3D Fare Parallax, canlı doygunluk/ton/ses kontrolleri ve arka planda %0 GPU otomatik duraklatma.",
+            "Düzenli Renk Şemaları Katalogları: Kategori sekmeleri, anlık arama kutusu, 3 renk noktalı eşit hizalı kompakt kartlar ve kaydırılabilir vitrin.",
+            "Brave Nightly İçerik Filtreleme (Content Filtering & ##+js(...) Scriptlets): vaft-ublock-origin, no-fetch-if, set-constant ve özel kozmetik/ağ kuralları.",
+            "Chrome/Brave tarzı Canlı Arama Önerileri (Google/DuckDuckGo/Bing OpenSearch API) ve günlük War Thunder / Gaijin Store indirim takip widget'ı."
+        ]),
+        new("2.8.0", "2026-12-07", "PDF Not Alma & Vurgulama Stüdyosu, Bulutsuz QR/LAN Paylaşım & Gelişmiş Sekme Grupları", "Önceki",
+        [
+            "Tarayıcı İçi PDF Not Alma & Vurgulama Stüdyosu: 4 renk fosforlu vurgulayıcı, kalem, silgi, sayfa bazlı yapışkan notlar, otomatik kalıcı kayıt ve PNG / Markdown (.md) dışa aktarma.",
+            "Bulutsuz Yerel Ağ (QR / LAN) Sekme Paylaşımı: Aynı Wi-Fi ağındaki telefonundan QR kodu okutarak PC sekmelerini aç veya telefondan PC'ye tek dokunuşla link/sekme gönder.",
+            "Sekme Grupları Yeniden Sıralama & Özel Renk Seçici: Grup başlıklarını sürükleyerek tüm grubu blok halinde yeniden sırala, sağ tıkla özel HEX renk & grup adı belirle.",
+            "Tarayıcı İçi Tam Ekran Kilit + 3+ Hatalı Denemede 30 sn Bekleme ve E-posta (SMTP) / SMS / Webhook Güvenlik Uyarısı."
+        ]),
+        new("2.7.0", "2026-12-07", "Güç Araçları Paketi, Auto-PiP & Sinema Filtreleri, Book Reader V2 Yükseltmeleri", "Önceki",
+        [
+            "PiP Motoru Düzeltildi & Auto-PiP: Chromium CDP userGesture=true + Shadow DOM/iframe taraması ile PiP artık YouTube/Twitch/tüm sitelerde hatasız çalışır; sekme değiştirince otomatik PiP opsiyonu eklendi.",
+            "Çoklu Sekme Seçimi (Ctrl/Shift+Tık → Toplu Uyut/Kapat) ve Sekme Erteleme / Snooze (1 saat, 2 saat, Yarın 09:00 otomatik geri açılış).",
+            "Canlı Sinema Video Filtreleri (Parlaklık, Kontrast, Doygunluk + 21:9 UltraWide Kırpma) ve Hover Zoom (görsel üzerine gelince tam boy önizleme).",
+            "Tarayıcı Kilidi (Ctrl+Shift+L PIN ekranı), Ekran Alıntısı & Çizim/Sansür (Snip & Annotate), Bu Siteyi Yak (yalnızca aktif sitenin çerez/depolamasını sil) ve Anında QR Kod Paylaşımı.",
+            "Book Reader V2: Göz Koruma Filtreleri (Sepya / Gece / Kehribar), Webtoon altta otomatik sonraki bölüm geçişi ve Çift Sayfa Kapak Hizalama (1. sayfa tek, 2-3 / 4-5 eşleşme)."
+        ]),
+        new("2.6.0", "2026-12-07", "Görsel Kısayol Kaydedici, Book Reader V2 EPUB/RTL & Canlı Sekme Grupları", "Önceki",
+        [
+            "Görsel Klavye Kısayolu (Hotkey) Kaydedicisi: her tarayıcı komutuna ayarlardan tek tıkla özel tuş kombinasyonu ata.",
+            "Book Reader V2'ye yerleşik EPUB okuyucu ve Çift Sayfa modunda Manga Sağdan-Sola (RTL) okuma yönü eklendi.",
+            "Sekme gruplarını tek tıkla katlayıp açma (▸/▾) ve ses çalan sekmelerde tıklanabilir canlı 3 çubuklu ses dalgası göstergesi.",
+            "5 kategorili Renk Teorisi & Gradyan Şemaları Katalogları (Doğrusal/Radyal, Mesh, Analog, Zıt/Tamamlayıcı, Üçlü & Monokrom)."
+        ]),
+        new("2.5.0", "2026-12-07", "3D Yenilikler Sunumu, Derin Özelleştirme & Canlı Arka Planlar", "Önceki",
+        [
+            "Her güncellemeden sonra yeni sekmede otomatik açılan 3D etkileşimli Yenilikler slayt sunumu (aether://whatsnew).",
+            "4 yeni canlı Yeni Sekme arka planı (Parçacık Ağı, Lo-Fi Yağmur, Akışkan Gradyan, 3D Izgara) + Parlaklık, Bulanıklık ve Video Hızı sürgüleri.",
+            "Yerel .mp4/.webm canlı video ve duvar kağıdı için tek tık dosya seçici ve cross-directory file:// koruması.",
+            "Seçili Metin Yüzen Mini Araç Çubuğu (Çevir • Ara • Kopyala • Not), Auto-Hide Zen Üst Çubuk, @yt/@gh/@rd anahtar kelime arama, Varsayılan Zoom ve İnce Kaydırma Çubuğu.",
+            "Ayarlar içinde tam Sürüm Geçmişi & Güncelleme Günlüğü kategorisi ve adres çubuğu Fluent ikon düzeltmeleri."
+        ]),
+        new("2.4.0", "2026-12-07", "Doğal Win11 Fluent Estetik, Gelişmiş Kalkanlar & Eklenti Merkezi", "Önceki",
+        [
+            "Windows 11 yerleşik Segoe Fluent Icons vektör ikon dili, 4 yeni sakin editöryel tema (Obsidian Graphite, Arc Ink, Warm Charcoal, Nordic Matte) ve .aetherstyle.json profil dışa/içe aktarma.",
+            "Sekme çubuğuna, tekil sekmelere ve adres çubuğuna link, metin ve dosya sürükle-bırak desteği.",
+            "Chrome Web Store / Edge Add-ons URL ile tek tık .CRX kurulumu, CRX3 çözümleyici ve Chrome/Brave/Edge/Opera'dan eklenti içe aktarma.",
+            "Brave tarzı canlı Aether Kalkanlar paneli, 9 resmi filtre listesi için gerçek yedek aynalı güncelleyici ve Agresif Pop-up engelleyici.",
+            "Chromium Native Blink Auto Dark Mode (negatif renk olmadan gerçek karanlık mod)."
+        ]),
+        new("2.3.0", "2026-12-07", "Yerleşik Çevirmen & Akıllı Özelleştirilebilir RAM Uykusu", "Önceki",
+        [
+            "17 dil destekli, Shadow DOM uyumlu, CORS/CSP engeline takılmayan Native C# Yerleşik Çevirmen ve kayıpsız Orijinale Dön.",
+            "Hazır RAM Tasarruf profilleri (Dengeli / Agresif / Ultra), özel uyku dakikası, maksimum canlı sekme limiti, ses çalan sekme koruması ve Asla Uyutma beyaz listesi."
+        ]),
+        new("2.2.0", "2026-12-04", "Book Reader V2 (Native GPU CBZ + PDF + Novel Motoru)", "Önceki",
+        [
+            "Yeni nesil .NET 9 GPU sanallaştırmalı Book Reader V2: anında açılış (<10 ms), 0 ms sonraki bölüm ön-yükleme, 60/120Hz ivmeli kaydırma ve ayarlanabilir Oto-Kaydırma.",
+            "Windows 11 yerleşik Windows.Data.Pdf GPU motoru ile tam native PDF kitap desteği ve bağımsız masaüstü kısayolu.",
+            "Orta tıkla sekme kapatmada MRU (en son kullanılan) geçişi ve açılışta arka plan sekmelerinin uyku modunda başlaması."
+        ]),
+        new("2.1.0", "2026-12-03", "Akıcı Sekme Ayırma, Orta Tık Kontrolleri & Akış Yakalayıcı v2", "Önceki",
+        [
+            "Pencereden elastik çekip çıkarma (tear-off) ve pencereler arası canlı sekme birleştirme animasyonları.",
+            "Content-Type + Content-Length destekli gelişmiş medya/HLS/DASH akış yakalayıcı ve tam tarayıcı aktivite günlüğü.",
+            "Kapsamlı orta tık kontrolleri (sekmeler, yer imleri, gezinme düğmeleri, + butonu ve geçmiş)."
+        ]),
+        new("2.0.0", "2026-12-02", "Aether v2 Native C# / .NET 9 + Edge WebView2 İlk Sürüm", "Temel",
+        [
+            "Native C# (.NET 9 + WPF + WebView2 + SQLite) çekirdeği, Win11 Mica/Acrylic/Snap Layouts entegrasyonu.",
+            "Çalışma Alanları (Workspaces), Bölünmüş Ekran (Split View), AES-256 Şifre Kasası, Notlar, RSS Okuyucu, Ses Yükseltici (%300 + EQ) ve 5 sekmeli Medya Merkezi."
+        ])
+    ];
+
+    public static readonly List<PatchNoteEntry> PatchHistory =
+    [
+        new("2.16.0", "2026-12-15 12:48", "Büyük Sürüm — Oyuncu & Üretkenlik", "Aether v2.16.0 büyük sürüm güncellemesi yayınlandı: Otomatik Oyun Algılama (45+ PC oyunu algılandığında otomatik Oyun/Eko Modu + arka plan sekmesi dondurma + oyun kapanınca eski moda dönüş), yerleşik SHA-256 gizlilik odaklı YouTube SponsorBlock (geri al destekli otomatik sponsor atlama), geliştirilmiş GDPR Çerez Banner Otomatik Reddedici (OneTrust/Cookiebot/Didomi/Funding Choices) ve Yeni Sekme'ye canlı Epic Games Haftalık Ücretsiz Oyun Radarı eklendi. Tüm oyuncu koruma anahtarları Kalkanlar (Shields) menüsüne entegre edildi."),
+        new("2.15.16", "2026-12-15 12:30", "Tarayıcı Modları, Konteyner Temaları & Web Paneli", "Üst çubuğa tek tık Tarayıcı Modları (🌐 Normal, 💼 İş / Ofis, 🎮 Eğlence / Oyun, ✨ Özelleştirilmiş + sınırsız özel mod oluşturma stüdyosu) eklendi: İş/Ofis modunda sade tema, canlı duvar kağıdı/widget/yer imi gizleme, sessiz arayüz ve dikkat dağıtıcı siteler için Odak Koruması; Eğlence/Oyun modunda dinamik tema, widget'lar ve Eko RAM/GPU koruması devreye girer; Normal moda dönünce önceki ayarların eksiksiz geri yüklenir. Ayrıca her konteynıra ayrı tema atama, pencere boyutu/tam ekran hatırlama, web panellerinde masaüstü/mobil geçiş düzeltmesi (CDP Client Hints + m. subdomain yönlendirme) ve web paneli ses düzeyi (%0–%200) kontrolü eklendi."),
+        new("2.15.15", "2026-12-15 12:05", "Sekme Grupları, Konteynırlar & Web Panelleri", "Sekme Grupları ve Çoklu Hesap Konteynırları baştan sona onarılıp geliştirildi: aynı gruptaki sekmeler artık otomatik yan yana toplanır, grup içinden açılan veya çoğaltılan sekmeler grubunu korur, sürükle-bırakla gruba girme/çıkma ve grubu herhangi bir sekmenin önüne bırakma çalışır, grup başlık rozeti koyu Fluent temaya alındı, gereksiz sekme başlığı tekrarı kaldırıldı, Dikey Sekmelere grup başlıkları/katlama eklendi, grup sağ tık menüsüne 'Gruba Yeni Sekme Ekle' ve 'Grubu Kapat' eklendi. Konteynırlarda yeni sekme/link açarken hesap izolasyonu artık korunuyor, kurulu Chrome eklentileri konteynır profillerine de otomatik yükleniyor, gizli pencere uyumu düzeltildi, adres çubuğuna renkli konteyner rozeti, sağ tık 'Bağlantıyı Konteynerde Aç' / 'Konteynerde Yeniden Aç' ve özel Konteyner Yöneticisi (ekle/sil/çerez temizle) eklendi. Yan Web Panellerine YouTube ve YouTube Music eklendi."),
+        new("2.15.14", "2026-12-15 07:38", "Chrome Eklentileri", "Chrome eklenti uyumluluğu ve eklenti sistemi kapsamlı biçimde geliştirildi: Chrome Web Store CRX indirici güncel Chromium 136 başlıklarıyla güncellendi; manifest.json içindeki mağaza-özel update_url/differential_fingerprint alanları WebView2 için otomatik temizleniyor; tüm Chrome/Brave/Brave Nightly/Edge/Vivaldi profilleri (Default + Profile *) taranıyor. Chrome Web Store veya Edge Add-ons'ta herhangi bir eklenti sayfası açıldığında araç çubuğunda otomatik beliren tek tık '🧩 Aether'a Kur' butonu, araç çubuğunda gerçek simgeli sabit eklenti çubuğu, Chrome tarzı yüzen ExtensionPopupWindow penceresi ve simgeli/MV3 rozetli yenilenmiş Eklenti Merkezi eklendi."),
+        new("2.15.13", "2026-12-14 01:26", "Medya Merkezi & Debug", "Medya Merkezi arayüzü modernleştirildi, özelleştirme paneli eklendi ve 5 kritik hata giderildi: Debug & İşlem Logu ToggleButton'ının seçiliyken bembeyaz görünmesine yol açan Aero2 şablonu özel koyu Fluent şablonla değiştirildi; 'Book Reader V2' butonunun eski CbzReaderWindow açması düzeltildi; görsel sağ tık indirmesindeki ters StartDirectFileDownload parametreleri onarıldı; tamamlanan/hatalı indirmelerde '✕' butonunun öğeyi kaldırması ve 'Video Bilgisi Hesapla' butonunun yapıştırılan URL'yi desteklemesi sağlandı. Panel başlığına '⚙' Hızlı Özelleştirme çekmecesi (paralel hız, otomatik açma, kompakt kartlar, başlangıçta log), aktif filtre vurgusu ve kalıcı genişlik eklendi."),
+        new("2.15.12", "2026-12-14 00:52", "Medya Merkezi", "Medya Merkezi yenilendi ve akıllı kategorizasyon sistemi geliştirildi: sol kenardan sürüklenebilir genişlik (360–680px), Akış sekmesinde gruplanmış başlıklar + kategori filtreleri (Tümü / Video-MP4 / HLS-DASH / Altyazı / E-Kitap) + canlı arama; Video ve Müzik sekmelerinde sekme açmadan doğrudan 'URL Yapıştır & İndir' kutusu; İndirmeler sekmesinde uzantıdan otomatik kategori tespiti (Video, Müzik, Kitap, Görsel, Belge, Arşiv, Program, Altyazı), renkli kategori rozetleri, kategori filtreleri, canlı arama, doğrudan '▶ Dosyayı Aç' düğmesi, canlı sayaç rozeti ve yerel WebView2 indirmelerinde gerçek iptal (op.Cancel) düzeltmesi eklendi."),
+        new("2.15.11", "2026-12-14 00:46", "Web Panelleri", "Yan Web Panelleri (Sidebar Web Panels) baştan sona yenilendi: her panel artık kendi kalıcı canlı oturumunu korur (paneller arası 0 ms sıfır yenilemeli geçiş + gizleyince arka plan TrySuspend tasarrufu), sol kenardan sürüklenerek genişletilebilir (280–780px, kalıcı), panel içi araç çubuğu (Geri, Yenile, Mobil/Masaüstü User-Agent, Sustur, Zoom %60–%150, Tam Sekmede Aç), doğrudan '+' ile Aktif Sekmeyi Ekle destekli panel ekleme/düzenleme, sağ tık sıralama/silme ve Ayarlar > Yeni Sekme altında tek tık hazır şablonlu (Telegram, Instagram, X, YT Music, Twitch, Notion, DeepL) Web Panelleri Yöneticisi eklendi."),
+        new("2.15.10", "2026-12-14 00:42", "Hızlı Erişim", "Yeni Sekmedeki Hızlı Erişim (Speed Dial) kartları yer imlerinden tamamen ayrıldı: yeni yer imi eklemek artık Hızlı Erişimi doldurmuyor. Doğrudan Yeni Sekme üzerinden kartların üzerine gelince tek tıkla kaldırma (×), '+ Ekle' kartı (manuel URL veya Yer İmlerinden Seç) ve Ayarlar > Yeni Sekme altından sıralama (↑/↓), ekleme ve silme yöneticisi eklendi."),
+        new("2.15.9", "2026-12-13 20:18", "Eko Mod, GPU & Temizlik", "Düşük RAM & GPU Eko Modu ve Ekran Kartı Tercihi (Dahili GPU — Intel Iris Xe / Otomatik / Sıfır GPU) eklendi: Aether.exe ve msedgewebview2.exe için Windows güç tasarrufu GPU kaydı + --force_low_power_gpu, WebView2 MemoryUsageTargetLevel.Low, arka plan sekmelerini sıfır yenilemeyle donduran TrySuspendAsync() ve pencere küçültülünce (oyun modunda) otomatik bellek/GPU boşaltma eklendi. Sesli Asistan sistemi, kaynak dosyaları (VoiceAssistantWindow, LocalVoiceAiService) ve Whisper.net paketleri tarayıcıdan tamamen kaldırıldı."),
+        new("2.15.8", "2026-12-13 13:02", "Hız & Eksik Özellikler", "Kapsamlı performans ve günlük kullanım güncellemesi: 140.000+ uBlock kural yüklemesi başlangıçta arka plana (Task.Run) alınıp tema fırçaları dondurularak açılış hızlandırıldı; HistoryService SQLite veritabanına WAL modu + idx_visits_url indeksi eklenip geçmiş yazımları arka plana taşındı; sekme sağ tık menüleri yalnızca açıldığında (lazy ContextMenuOpening) üretilerek RebuildTabStrips bellek/CPU yükü ~%80 düşürüldü. Yeni temel özellikler: kaydırılabilir yatay sekme çubuğu (fare tekerleğiyle yatay kaydırma + Shift+Tekerlek ile sekme değiştirme + aktif sekmeye otomatik odak), Ctrl+F canlı eşleşme sayacı (3 / 17) ve site bazlı otomatik yakınlaştırma (Zoom) hatırlama eklendi."),
+        new("2.15.7", "2026-12-13 12:56", "Book Reader V2", "Book Reader V2 kapsamlı şekilde debuglandı ve geliştirildi: bölüm geçişlerinde SemaphoreSlim ObjectDisposedException yarış durumu ve DecodeRangeAsync iptal istisnası giderildi; 10+ haneli dosya adlarında CompareNatural taşması, çift manifest ID/göreli ../ yollu EPUB çökmesi, Türkçe Windows-1254 ANSI .txt kodlama bozulması ve tek ekranlık bölümlerde %0 ilerleme hatası çözüldü. Yeni özellikler: Sayfaya/Yüzdeye Atla (G / Ctrl+G veya alt çubuk tıkı), kitap bazlı kalıcı Yer İmleri (★ / Ctrl+D), Novel/EPUB için 4 okuma teması (Gece, Sepya, AMOLED, Kağıt), tahmini okuma süresi (~dk), kitap içi metin arama (Ctrl+F), Göz Koruma kısayolu (E), Tek/Çift sayfada Home/End ve kütüphane sağ tık menüsü (Klasörde Göster, Okundu İşaretle, İlerlemeyi Sıfırla) eklendi."),
+        new("2.15.6", "2026-12-13 12:50", "Debug & Geliştirme", "Kapsamlı kararlılık denetimi ve yeni özellikler: BrowserTab'daki kalan 38 doğrudan WebView.CoreWebView2 erişimi güvenli SafeCore koruyucusuna geçirildi; Medya Yakalayıcı'daki YouTube arayüz bip sesleri (/s/search/audio/), HLS init.mp4 segmentleri ve Twitch yenilenen token spam'i filtrelenip 60 öğe sınırı kondu. Adres çubuğuna (Omnibox) anlık çevrimdışı Hesap Makinesi & Birim Çevirici (= sonuç kopyala) ve Açık Sekmeye Geç (⇄) önerisi eklendi; Ctrl+Shift+C (Temiz Bağlantıyı Kopyala) ve Alt+M (Sekmeyi Hızlı Sustur) kısayolları ile yüzen bildirim çubuğu eklendi."),
+        new("2.15.5", "2026-12-12 10:15", "Sekme Sürükleme & Animasyon", "Sekmeye normal tıklandığında yanlışlıkla yeni pencereye ayrılma (tear-off) hatası kökten çözüldü: gerçek Win32 donanım sol tık kontrolü (GetAsyncKeyState), LostMouseCapture temizliği ve DPI duyarlı Chrome/Brave eşiği (110ms basılı tutma + sekme çubuğu dışına 46 DIP çekme) eklendi. Sekme sıralama, ayırma ve geri takma animasyonları yenilendi: 1:1 akıcı sürükleme, komşu sekme kayma animasyonu, ayırma öncesi yumuşak çekiş gerilimi, imleç altına tam hizalı ayrılma ve hedef pencereye yaklaştırıldığında sekme çubuğunda canlı açılan yerleşme boşluğu (animated dock gap) eklendi."),
+        new("2.15.4", "2026-12-12 08:42", "War Thunder Takip", "War Thunder hesap takip sistemi kökten onarıldı ve geliştirildi: Cloudflare 403 engeli yüzünden boş dönen warthunder.com kazıyıcısı yerine ThunderSkill resmi JSON dışa aktarım API'sine geçilerek RB/AB/SB mod sekmeli Savaş, Kazanma %, K/D, Verimlilik %, Hava/Kara K/D ve Ömür verileri eklendi; localhost:8111 canlı telemetrisi Hangar/Savaş ayrımı, temiz araç adı formatlama, doğru tank hızı/vites/RPM/mürettebat/STAB/LWS + uçak IAS/irtifa/gaz ve /hudmsg üzerinden anlık maç İmha/Ölüm/Ödül takibiyle yenilendi."),
+        new("2.15.3", "2026-12-12 07:18", "Kararlılık & Kurtarma", "Split View kapatıldığında veya Chromium WebView2 süreci çöktüğünde (BrowserProcessExited / RenderProcessExited) tarayıcının tamamen kullanılmaz hale gelme hatası çözüldü: güvenli SafeCore erişimcisi, ölü WebView2 ortam önbelleğini temizleyip aktif sekmeyi otomatik yeniden kuran ProcessFailed kendini onarma motoru ve Split View kapatılırken PrimarySplitCol sıfırlama + arka planda güvenli HWND temizliği eklendi."),
+        new("2.15.2", "2026-12-12 02:07", "Tipografi", "Ayarlar > Görünüm & Temalar yazı tipi kataloğu 4'ten 14 Windows yerel yazı tipine (Segoe UI Variable, Bahnschrift, Calibri, Candara, Corbel, Verdana, Trebuchet MS, Consolas, Cambria, Palatino vb. — her düğme kendi yazı tipinde önizlemeli) ve Arayüz Yazı Boyutu 5 kademeye (11px–15px) çıkarıldı."),
+        new("2.15.1", "2026-12-12 01:49", "Aether AI", "Gemini ve Groq için canlı model keşfi (GET /v1beta/models ve /openai/v1/models) eklendi: artık API anahtarın için o an aktif olan gerçek modeller otomatik listelenir ve kullanımdan kalkmış bir model 404 verirse en güncel aktif modele otomatik geçilir."),
+        new("2.14.1", "2026-12-12 00:42", "Debug & Doğrulama", "Canlı testle 6 kritik hata giderildi: YouTube video seçicideki çift kodlu sp parametresi ve CONSENT/SOCS çerezi düzeltilerek 20 gerçek uzun video (0 Shorts) doğrulandı; Sesli Asistan penceresi 620px'e genişletilerek İndir butonunun kırpılması önlendi; AI Sohbet penceresine tüm zincir ve Google Asistan eylemleri bağlandı; NativeMicRecorder.Stop thread-safety kilidi eklendi; 45x18 ve '5 dakika sayaç' kalıpları düzeltildi."),
+        new("2.13.1", "2026-12-12 00:29", "Sesli Yapay Zeka", "YouTube video seçici artık yalnızca normal uzun videoları (videoRenderer) seçer ve Shorts (/shorts/) sonuçlarını otomatik filtreler; 'rasgele' yazımı ve 'skeç/bölüm' kelimeleri tanındı."),
+        new("2.12.1", "2026-12-12 00:10", "Sesli Yapay Zeka", "Sesli Asistan doğal Türkçe anlama motoru güçlendirildi: Türkçe ek normalizasyonu ('gaijin marketi / war thunder marketini aç' → trade.gaijin.net, 'mağaza' → store.gaijin.net), tarama geçmişinden site bulma, doğrudan ve rastgele YouTube video oynatıcı ('rastgele bir çgh 2 videosu aç') ve Google'a atmadan canlı War Thunder indirim/etkinlik cevap kartı eklendi."),
+        new("2.11.3", "2026-12-11 06:17", "Düzeltme & Tam Ekran", "Bir medya tam ekrandayken yeni sekme açıp (Ctrl+T) eski sekmeye dönüldüğünde oluşan bozuk görüntü giderildi: sekme değiştirirken Chromium içindeki HTML5 fullscreen durumu (document.exitFullscreen) ve oynatıcı resize olayı senkronize edilip WebView2 görünüm sınırları yeniden hizalanıyor."),
+        new("2.11.2", "2026-12-11 06:02", "Performans & Güncelleme", "Güncelleme yeniden başlatma süresi 15-25 saniyeden ~1 saniyenin altına indirildi: derleme artık tarayıcı açıkken arka planda (bin/UpdateStage) hazırlanır, hazır olduğunda hızlı cmd.exe + robocopy takasıyla anında kapanıp açılır."),
+        new("2.11.1", "2026-12-11 05:57", "Kısayollar & Düzeltme", "WebView2 odak içindeyken Ctrl+W, Ctrl+T, Ctrl+Tab, Ctrl+L ve diğer kısayolların çalışmama hatası kökten çözüldü: Win32 ComponentDispatcher.ThreadPreprocessMessage + WebView2 PreviewKeyDown + AreBrowserAcceleratorKeysEnabled=false birleşik kısayol motoru eklendi; Ctrl+F4, Ctrl+PageUp/PageDown, Alt+D, F6, F11 (Tam Ekran), Ctrl+Shift+R / Ctrl+F5 (Önbelleksiz Yenile) ve NumPad 1-9 sekme geçişleri eklendi."),
+        new("2.10.3", "2026-12-09 17:32", "Düzeltme & Pencere", "Çerçevesiz / tam ekran ve ekranı kaplamış modda görev çubuğu kenarından arka plandaki pencere renginin 6 piksellik şerit halinde sızması giderildi: WindowChrome ResizeBorderThickness tam ekran/ekranı kaplamış modda 0 yapıldı, RootGrid opak arka planla kapatıldı ve video tam ekranında WM_GETMINMAXINFO tüm monitörü (rcMonitor) kaplayacak şekilde güncellendi."),
+        new("2.10.2", "2026-12-09 14:52", "Düzeltme & Arayüz", "Mini Medya Kontrol widget'ı düzeltildi (arka plan sekmelerinde çalışan CDP userGesture=true + Shadow DOM oynatma/duraklatma, dinamik Oynat/Duraklat ve Sustur butonları, tüm pencerelerde canlı senkronizasyon). Sekme ayırma ve geri takma (tear-off/dock) yenilendi: WebView2 HWND ile çakışan bozuk scale animasyonu ve DPI kayma hatası giderildi, geri takarken hedef pencerede canlı manyetik yerleştirme çizgisi (TabDockOverlay) eklendi."),
+        new("2.10.1", "2026-12-09 14:42", "Arayüz & Sağ Tık", "Web sayfası sağ tık menüsü (ContextMenuRequested) zenginleştirildi: seçili metin (Çevir, Notlara Kaydet, Panoya Sabitle), bağlantı (Bölünmüş Ekran, Peek Önizleme, Temiz Link, QR), görsel (Google Lens, İndir), video (PiP, Kare Yakala) ve 12 araçlık '✨ Aether Araçları' alt menüsü eklendi. Sekme sağ tık menüsüne Site Profili, Kare Yakala, Çevrimdışı Kaydet, Görev Yöneticisi, Yeni Pencereye Taşı ve Sağdaki/Diğer Sekmeleri Kapat eklendi."),
+        new("2.9.9", "2026-12-09 14:10", "Kararlılık & Performans", "5 ince uç durum giderildi: tam ekrandayken Ctrl+Tab/Ctrl+T/Ctrl+W ile sekme değiştirme veya kapatmada tam ekrandan güvenli çıkış; güncelleme dosya taraması UI thread'den Task.Run arka planına alındı; activity.log çalışma anı 2 MB döndürme eklendi; Find/Önizleme/Tam Sayfa Ekran Görüntüsü async void işleyicilerine try/catch koruması ve pencere kapanışında kalan zamanlayıcı durdurmaları eklendi."),
+        new("2.9.8", "2026-12-09 13:58", "Depolama & Temizlik", "Wallpaper Studio aktifken eski bg_video/bg_wallpaper dosyalarının gereksiz yere kopyalanması durduruldu ve uzantı değiştiğinde eski kopyaları otomatik temizleyen depolama koruması eklendi."),
+        new("2.9.7", "2026-12-09 13:50", "Arayüz", "Tam ekran modunda (video/web tam ekran) güncelleme çubuğunun tam ekranı bölmesi giderildi: artık tam ekrandayken yalnızca sağ üstte odak çalmayan 5.5 saniyelik yüzen bir bildirim (FullscreenUpdateToastPopup) görünür ve tam ekrandan çıkıldığında güncelleme çubuğu otomatik açılır."),
+        new("2.9.6", "2026-12-09 13:47", "Performans & Kararlılık", "DownloadService paylaşımlı static HttpClient havuzuna (SocketsHttpHandler) geçirildi ve yanıt/semafor kaynakları dispose edilerek toplu indirmelerde TCP soket birikmesi önlendi; crash.log için 512 KB otomatik boyut döndürme (crash.old.log) eklendi."),
+        new("2.9.5", "2026-12-09 13:33", "Kalkan", "Brave Nightly'nin resmi açık kaynak `vaft-ublock-origin.js` (brave/adblock-resources) scriptlet motoru doğrudan Aether İçerik Filtreleme motoruna entegre edildi (otomatik indirme + 24 saatlik önbellek + çakışmasız document_start enjeksiyonu)."),
+        new("2.9.4", "2026-12-09 13:14", "Düzeltme & Kalkan", "Twitch VAFT token hatası canlı testle çözüldü (eski persisted/include GQL sorgusu boş {} dönüyordu, çalışan inline GQL sorgusuna geçildi); açık sekmelerde anlık scriptlet yenileme, ~domain kural izolasyonu ve Steam Wallpaper Engine önizleme wp_thumbs staging eklendi."),
+        new("2.9.3", "2026-12-09 12:57", "Düzeltme & Performans", "6 kapsamlı hata giderildi: Content Filtering scriptlet'leri gerçek document_start (DocumentCreated) aşamasına taşındı; Wallpaper Playlist artık yalnızca yeni sekme açarken ilerler; 7 Canvas canlı arka planı ⏸ ve arka plan sekmede %0 GPU duraklatma kuralına bağlandı; açılıştaki 3'lü Yeni Sekme yanıp sönmesi tek Task.WhenAll ile birleştirildi; gereksiz tema yeniden uygulama ve #wpDock CSS istisnası düzeltildi."),
+        new("2.9.2", "2026-12-09 11:05", "Yeni Sekme", "War Thunder Hesap & Canlı Oyun (localhost:8111 telemetri) widget'ı eklendi; Yeni Sekme sağ alt çubuğuna tüm widget'ları tek tıkla açıp kapatabilen '🧩 Widget'lar' On/Off paneli eklendi."),
+        new("2.9.1", "2026-12-09 10:37", "Yeni Sekme", "Ana sayfaya '🏆 War Thunder Etkinlik Araçları' widget'ı eklendi: aktif etkinlik araçlarını, kaçıncı günde olduklarını (X. Gün / Y Gün), başlangıç/bitiş tarihlerini, kalan süreyi ve canlı ilerleme çubuğunu gösterir."),
+        new("2.8.16", "2026-12-09 07:11", "Kalkan", "Ayrı Twitch reklam engelleyici kaldırılıp yerine Brave Nightly tarzı İçerik Filtreleme (Content Filtering & ##+js(...) Scriptlet motoru) getirildi; varsayılan olarak twitch.tv##+js(vaft-ublock-origin) ve twitch.tv##+js(no-fetch-if, edge.ads.twitch.tv) kuralları eklendi."),
+        new("2.8.15", "2026-12-09 07:03", "Kalkan", "Twitch Kalkanına uBlock tarzı `no-fetch-if (edge.ads.twitch.tv)` (hem ağ hem fetch katmanında boş 200 OK) ve genişletilmiş VAFT yedek akış profilleri (embed/popout/autoplay/android) eklendi."),
+        new("2.8.14", "2026-12-09 06:56", "Kalkan", "Twitch Ad-Blocker v3: JS Worker kancası kullanmadan doğrudan native C# WebResourceRequested ağ katmanında HLS (.m3u8) reklamlı akışları temiz yedek akışla (embed/popout/autoplay) değiştiren oynatıcı-dostu motor eklendi."),
+        new("2.8.13", "2026-12-09 06:47", "Düzeltme", "Twitch video oynatmasını bozan Worker kancası ve *.twitch.tv ağ engellemesi kaldırılarak oynatıcı-dostu güvenli moda geçildi; üst çubuktaki 🛡 Kalkanlar menüsüne tek tıkla aç/kapat '🟣 Özel Twitch Reklam Engelleyici' anahtarı eklendi."),
+        new("2.8.12", "2026-12-09 06:44", "Düzeltme", "Fare yan ileri/geri tuşlarına (XButton1/XButton2) basınca 2 sayfa birden geri/ileri gitme hatası giderildi (JS içindeki çift tetikleme kaldırıldı, yalnızca Chromium yerel tek adım gezinmesi kullanılıyor)."),
+        new("2.8.11", "2026-12-09 06:43", "Kalkan", "Twitch Ad-Blocker v2 yükseltmesi: blob: Worker kodunu URL iptal edilmeden satır içi (inline) yamalama, canlı GQL başlık (Client-ID/Device-ID/Integrity) yakalama, süresi dolmayan inline GraphQL sorgusu ve çözünürlük eşleştirmeli yedek yayın akışı değiştirici."),
+        new("2.8.10", "2026-12-09 06:39", "Kalkan", "Sadece twitch.tv için özel Twitch Reklam Engelleyici (TwitchAdBlockerService) eklendi: HLS akış yedekleme/reklam atlayıcı (VAFT), Twitch reklam SDK ağ engellemesi, banner temizleyici ve otomatik sessize alma koruması."),
+        new("2.8.9", "2026-12-09 06:31", "Omnibox", "Chrome/Brave tarzı canlı arama önerileri (Google / DuckDuckGo / Bing OpenSearch API) eklendi; öneri tıklamasını engelleyen LostFocus hatası giderildi; ↑/↓/Tab tuşlarıyla adres çubuğu önizlemesi ve hover vurgusu eklendi."),
+        new("2.8.8", "2026-12-08 17:07", "Düzeltme", "Adres çubuğunda arama yapıp Enter'a basınca ilk geçmiş/yer imi önerisine otomatik yönlendirme hatası giderildi (artık ok tuşuyla seçim yapılmadıkça tam olarak yazdığın metin aranır)."),
+        new("2.8.7", "2026-12-08 11:30", "Arayüz", "Bağlantı üzerine gelince sol altta çıkan URL önizleme çubuğu (HoverUrlPopup) artık sayfa çerçevesini daraltmadan Chrome/Brave tarzı yüzen baloncuk olarak açılır."),
+        new("2.8.6", "2026-12-08 11:18", "Düzeltme", "Gaijin Store indirim tarayıcısında URL içindeki 'F%2F-18%D0%A1' karakterinin yanlışlıkla '-18%' indirimi sanılması giderildi (artık sadece görünür metin + gerçek eski/yeni fiyat çifti kontrol edilir)."),
+        new("2.8.5", "2026-12-08 11:12", "Düzeltme", "War Thunder / Gaijin Store İndirim Takibi debuglandı: Yeni Sekme ↻ butonundaki eksik type:'settings_action' köprüsü, warthunder.com boş <a> + widget__title haber ayrıştırıcısı ve Gaijin Store ₺ (&#8378;) ürün kartı parser'ı düzeltildi."),
+        new("2.8.4", "2026-12-08 00:11", "Yeni Sekme", "Ana sayfaya günlük War Thunder / Gaijin.Net Store İndirim Takip widget'ı eklendi: indirimli paketleri (-% rozeti, eski/yeni fiyat, direkt link), resmi indirim duyurularını ve özel takip kelimesi (⭐ TAKİPTE) vurgusunu gösterir."),
+        new("2.8.3", "2026-12-07 21:18", "Düzeltme", "Medya & PiP açılır menüsünde Win11 Fluent ikon fontu mirasından kaynaklanan kare (□□□) yazı hatası ve görünmeyen Sinema Filtresi etiketleri (LineBrush/TextPrimaryBrush/TextMutedBrush) giderildi."),
+        new("2.8.2", "2026-12-07 16:17", "Düzeltme & Güvenlik", "Sinema Video Filtresi ölçek bug'ı (/100) ve PDF Stüdyosu Zoom vurgulama kayması (ScaleTransform) giderildi; %100 çevrimdışı yerel C# QR kod motoru eklendi; Kilit PIN'i (SHA-256) ve SMTP şifresi (AES-256) şifrelendi; Auto-PiP sekme geçişi zamanlaması, To-Do HTML güvenliği ve açılışta anında Tab Snooze kontrolü düzeltildi."),
+        new("2.8.1", "2026-12-07 15:43", "Yeni Sekme", "Günün Sözü widget'ı 45 sözlük koleksiyonla her takvim günü otomatik değişecek ve tıklanınca yeni söz getirecek şekilde güncellendi."),
+        new("2.7.2", "2026-12-07 14:15", "Güvenlik", "Tarayıcı Kilidi tarayıcı içi tam ekran katmana taşındı (görev çubuğunu örter, kapatmayı ve odak kaybını engeller); 3+ hatalı PIN denemesinde 30 sn bekleme + E-posta (SMTP) ve SMS/WhatsApp/Webhook güvenlik uyarısı eklendi."),
+        new("2.7.1", "2026-12-07 14:07", "Güvenlik", "Ayarlar > Gizlilik & Kalkanlar bölümüne Tarayıcı Kilidi PIN Belirle / Değiştir / Kaldır ve Şimdi Kilitle yönetim kartı eklendi."),
+        new("2.6.2", "2026-12-07 13:23", "Başlangıç", "Yeni başlangıç modu eklendi: 'Sekmeleri Koru + Ana Sayfada Aç' (eski tüm sekmeleri uyku modunda koruyup tarayıcıyı Hızlı Başlangıç sekmesinde açar)."),
+        new("2.6.1", "2026-12-07 13:12", "Tema", "Velvet Noir (#0B0914/#1E1136), Cyber Glow (#050505/#7C3AED/#A855F7) ve Cosmic Smoke (#0F0C1D/#3B1E54/#7E5CAD) renk şemaları eklendi."),
+        new("2.6.0-p1", "2026-12-07 13:04", "Katalog", "Renk Şemaları Katalogları tüm renk çemberini kapsayacak şekilde 48+ şemaya çıkarıldı; her sürüm için ayrı 3D slayt üretici eklendi."),
+        new("2.5.0-p2", "2026-12-07 12:55", "Düzeltme", "Win11 Fluent ikon modunda adres çubuğundaki Yıldız, Çevirmen ve Güvenlik simgelerinin kare (□) görünme hatası giderildi."),
+        new("2.5.0-p1", "2026-12-07 12:30", "Düzeltme", "Ana sayfada Yenile tuşunun Fluent fontta bozulması, yerel canlı video file:// yolları ve Stars/Matrix/Waves canvas yeniden boyutlandırma hataları düzeltildi."),
+        new("2.3.0-p1", "2026-12-07 11:38", "Düzeltme", "Yerleşik çevirmen POST gövdesine + Shadow DOM taramasına geçirildi; HandleWebMessage JsonDocument ObjectDisposedException hatası giderildi."),
+        new("2.2.0-p1", "2026-12-04 00:37", "Okuyucu", "Book Reader V2'de Webtoon sayfaları arasındaki 1px ek yeri çizgisi ve sanal sayfa boşaltma kaynaklı koyu boşluklar giderildi; Oto-Kaydır hız sürgüsü eklendi.")
+    ];
+
+    public static readonly string[] PlannedRoadmap =
+    [
+        "Sekme oturumu anlık görüntüsü (Workspace Snapshot) dışa/içe aktarma.",
+        "Yerel AI / Ollama destekli sayfa özetleme ve soru-cevap kenar çubuğu.",
+        "Gelişmiş indirme zamanlayıcı ve hız sınırlayıcı."
+    ];
+
+    public static string WhatsNewPath(SettingsService svc, string? version = null) =>
+        Path.Combine(svc.ProfileDir, string.IsNullOrWhiteSpace(version) ? "whatsnew.html" : $"whatsnew_{version.Replace('.', '_')}.html");
+
+    public static string WriteWhatsNewHtml(SettingsService svc, string? version = null)
+    {
+        var d = svc.Data;
+        var t = SettingsService.GetTheme(d.Theme);
+        var acc1 = !string.IsNullOrWhiteSpace(d.CustomAccent) ? d.CustomAccent : t.Accent1;
+        var accBright = !string.IsNullOrWhiteSpace(d.CustomAccent) ? d.CustomAccent : t.AccentBright;
+
+        var rel = ReleaseHistory.FirstOrDefault(r => !string.IsNullOrWhiteSpace(version) && r.Version.Equals(version, StringComparison.OrdinalIgnoreCase))
+                  ?? ReleaseHistory[0];
+
+        // Dynamically build 3D slides from the selected release's highlights!
+        var slideEntries = new List<(string Tag, string Title, string Desc, string[] Pills, bool IsFinal)>
+        {
+            ($"{rel.Date} • {rel.Tag}", $"Aether v{rel.Version} — {rel.Title}",
+             "Bu güncelleme ile gelen tüm yenilikleri 3 boyutlu slaytlar halinde keşfet. Ok tuşları, fare tekerleği veya yan kartlara tıklayarak ilerleyebilirsin.",
+             [$"Sürüm v{rel.Version}", $"{rel.Highlights.Length} Yeni Özellik", "3D Etkileşimli Sunum"], false)
+        };
+
+        for (int i = 0; i < rel.Highlights.Length; i++)
+        {
+            var h = rel.Highlights[i];
+            int colon = h.IndexOf(':');
+            string hTitle = colon > 3 && colon < 64 ? h[..colon].Trim() : $"Yenilik #{i + 1}";
+            string hDesc = colon > 3 && colon < 64 ? h[(colon + 1)..].Trim() : h;
+            slideEntries.Add(($"v{rel.Version} Yeniliği", hTitle, hDesc, [$"v{rel.Version}", "Aktif & Hazır"], false));
+        }
+
+        slideEntries.Add(("Hazırsın", "Aether'ı Şimdi Deneyimle",
+            "Tüm yeni ayarları ve renk şemalarını Ayarlar Stüdyosu'ndan özelleştirebilir, Sürüm Geçmişi sekmesinden diğer sürümlerin 3D slaytlarını da açabilirsin.",
+            ["aether://settings", "aether://whatsnew", $"v{rel.Version}"], true));
+
+        var slidesHtmlSb = new StringBuilder();
+        int totalSlides = slideEntries.Count;
+        for (int i = 0; i < totalSlides; i++)
+        {
+            var (tag, title, desc, pills, isFinal) = slideEntries[i];
+            var numStr = $"{i + 1:D2} / {totalSlides:D2}";
+            var pillsHtml = string.Join("", pills.Select(p => $"<span class='pill'>{System.Net.WebUtility.HtmlEncode(p)}</span>"));
+            var footHtml = isFinal
+                ? "<button class='cta' onclick='openSettings()'>Ayarlar Stüdyosu'nu Aç →</button><span style='font-size:12px;color:var(--muted);'>İyi gezinmeler</span>"
+                : $"<span style='font-size:12px;color:var(--muted);'>Aether v{System.Net.WebUtility.HtmlEncode(rel.Version)}</span>";
+            slidesHtmlSb.AppendLine($"""
+      <article class="slide" data-idx="{i}">
+        <div class="slide-top"><span class="slide-num">{numStr}</span><span class="slide-tag">{System.Net.WebUtility.HtmlEncode(tag)}</span></div>
+        <div class="slide-body">
+          <h1 class="slide-title">{System.Net.WebUtility.HtmlEncode(title)}</h1>
+          <p class="slide-desc">{System.Net.WebUtility.HtmlEncode(desc)}</p>
+          <div class="pills">{pillsHtml}</div>
+        </div>
+        <div class="slide-foot">{footHtml}</div>
+      </article>
+""");
+        }
+        var slidesHtml = slidesHtmlSb.ToString();
+        var verOptionsHtml = string.Join("", ReleaseHistory.Select(r =>
+            $"<option value='{r.Version}'{(r.Version == rel.Version ? " selected" : "")}>v{r.Version} — {System.Net.WebUtility.HtmlEncode(r.Date)}</option>"));
+
+        var html = $$"""
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<title>Aether v{{rel.Version}} — Yenilikler</title>
+<style>
+  :root {
+    --bg: {{t.Bg}};
+    --surface: {{t.Surface}};
+    --card: {{t.Card}};
+    --border: {{t.Border}};
+    --acc1: {{acc1}};
+    --acc2: {{t.Accent2}};
+    --accBright: {{accBright}};
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 20% 20%, {{acc1}}26, transparent 48%),
+                radial-gradient(circle at 80% 80%, {{t.Accent2}}22, transparent 50%),
+                var(--bg);
+    color: var(--text);
+    font-family: "{{d.FontFamily}}", "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 20px 34px; z-index: 20;
+  }
+  .badge {
+    font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
+    color: var(--accBright); background: var(--surface); border: 1px solid var(--border);
+    padding: 5px 12px; border-radius: 999px;
+  }
+  .counter { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stage-wrap {
+    flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
+    perspective: 1450px; overflow: hidden;
+  }
+  .stage {
+    position: relative; width: min(720px, 84vw); height: min(440px, 62vh);
+    transform-style: preserve-3d;
+  }
+  .slide {
+    position: absolute; inset: 0;
+    background: linear-gradient(155deg, var(--surface) 0%, var(--card) 100%);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 36px 40px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    box-shadow: 0 30px 80px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+    transition: transform .65s cubic-bezier(.22, 1, .36, 1), opacity .5s ease, filter .5s ease, border-color .35s;
+    transform-style: preserve-3d;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .slide::before {
+    content: ""; position: absolute; inset: -1px; pointer-events: none;
+    background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 20%), {{accBright}}22, transparent 55%);
+    opacity: 0; transition: opacity .25s;
+  }
+  .slide.active { border-color: var(--accBright); cursor: default; }
+  .slide.active::before { opacity: 1; }
+  .slide.prev { transform: translateX(-62%) translateZ(-260px) rotateY(30deg) scale(.86); opacity: .48; filter: brightness(.72); }
+  .slide.next { transform: translateX(62%) translateZ(-260px) rotateY(-30deg) scale(.86); opacity: .48; filter: brightness(.72); }
+  .slide.far-prev { transform: translateX(-115%) translateZ(-460px) rotateY(42deg) scale(.72); opacity: 0; pointer-events: none; }
+  .slide.far-next { transform: translateX(115%) translateZ(-460px) rotateY(-42deg) scale(.72); opacity: 0; pointer-events: none; }
+
+  .slide-top { display: flex; align-items: center; justify-content: space-between; transform: translateZ(26px); }
+  .slide-num { font-size: 12px; font-weight: 700; letter-spacing: 2px; color: var(--accBright); }
+  .slide-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; }
+
+  .slide-body { transform: translateZ(42px); margin: auto 0; }
+  .slide-title { font-size: clamp(24px, 3vw, 34px); font-weight: 700; letter-spacing: -.4px; margin: 0 0 12px 0; line-height: 1.18; }
+  .slide-desc { font-size: 14.5px; color: var(--muted); line-height: 1.65; margin: 0 0 22px 0; max-width: 560px; }
+
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 9px;
+  }
+  .slide-foot { display: flex; align-items: center; justify-content: space-between; transform: translateZ(24px); }
+  .cta {
+    background: var(--acc1); color: #fff; border: none; border-radius: 10px;
+    padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: transform .15s, filter .15s;
+  }
+  .cta:hover { filter: brightness(1.12); transform: translateY(-1px); }
+
+  footer {
+    display: flex; align-items: center; justify-content: center; gap: 18px;
+    padding: 18px 24px 28px; z-index: 20;
+  }
+  .nav-btn {
+    width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font-size: 16px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; transition: border-color .15s, background .15s;
+  }
+  .nav-btn:hover { border-color: var(--accBright); background: var(--card); }
+  .dots { display: flex; gap: 8px; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 999px; background: var(--border);
+    cursor: pointer; transition: width .25s, background .25s;
+  }
+  .dot.active { width: 26px; background: var(--accBright); }
+  .hint { position: fixed; bottom: 10px; right: 18px; font-size: 11px; color: var(--muted); opacity: .65; }
+</style>
+</head>
+<body>
+  <header>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <div class="badge">AETHER v{{rel.Version}} • YENİLİKLER</div>
+      <select onchange="openVersion(this.value)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 10px;font-size:12px;outline:none;cursor:pointer;">
+        {{verOptionsHtml}}
+      </select>
+    </div>
+    <div class="counter" id="counter">01 / {{totalSlides:D2}}</div>
+  </header>
+
+  <div class="stage-wrap">
+    <div class="stage" id="stage">
+{{slidesHtml}}
+    </div>
+  </div>
+
+  <footer>
+    <button class="nav-btn" onclick="step(-1)" title="Önceki (←)">‹</button>
+    <div class="dots" id="dots"></div>
+    <button class="nav-btn" onclick="step(1)" title="Sonraki (→)">›</button>
+  </footer>
+  <div class="hint">← / → veya fare tekerleği ile slaytları çevir</div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const dotsEl = document.getElementById('dots');
+    const counterEl = document.getElementById('counter');
+    let cur = 0;
+
+    slides.forEach((s, i) => {
+      const d = document.createElement('div');
+      d.className = 'dot';
+      d.onclick = () => go(i);
+      dotsEl.appendChild(d);
+      s.onclick = () => { if (i !== cur) go(i); };
+      s.addEventListener('mousemove', e => {
+        if (i !== cur) return;
+        const r = s.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width;
+        const y = (e.clientY - r.top) / r.height;
+        s.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
+        s.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+        const rx = (0.5 - y) * 7;
+        const ry = (x - 0.5) * 9;
+        s.style.transform = `translateZ(18px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+      });
+      s.addEventListener('mouseleave', () => {
+        if (i === cur) s.style.transform = 'translateZ(0) rotateX(0deg) rotateY(0deg)';
+      });
+    });
+
+    function go(idx) {
+      cur = Math.max(0, Math.min(slides.length - 1, idx));
+      slides.forEach((s, i) => {
+        s.className = 'slide';
+        s.style.transform = '';
+        const diff = i - cur;
+        if (diff === 0) s.classList.add('active');
+        else if (diff === -1) s.classList.add('prev');
+        else if (diff === 1) s.classList.add('next');
+        else if (diff < -1) s.classList.add('far-prev');
+        else s.classList.add('far-next');
+      });
+      Array.from(dotsEl.children).forEach((d, i) => d.classList.toggle('active', i === cur));
+      counterEl.textContent = String(cur + 1).padStart(2, '0') + ' / ' + String(slides.length).padStart(2, '0');
+    }
+
+    function step(delta) { go((cur + delta + slides.length) % slides.length); }
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); step(1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
+    });
+    let wheelLock = 0;
+    window.addEventListener('wheel', e => {
+      const now = Date.now();
+      if (now - wheelLock < 360) return;
+      wheelLock = now;
+      if (e.deltaY > 10 || e.deltaX > 10) step(1);
+      else if (e.deltaY < -10 || e.deltaX < -10) step(-1);
+    }, { passive: true });
+
+    function openSettings() {
+      if (window.chrome && window.chrome.webview)
+        window.chrome.webview.postMessage(JSON.stringify({ type: 'settings_action', action: 'open_settings_page' }));
+    }
+    function openVersion(ver) {
+      if (window.chrome && window.chrome.webview)
+        window.chrome.webview.postMessage(JSON.stringify({ type: 'settings_action', action: 'open_whatsnew_version', value: ver }));
+    }
+
+    go(0);
+  </script>
+</body>
+</html>
+""";
+        var path = WhatsNewPath(svc, version);
+        File.WriteAllText(path, html, new UTF8Encoding(false));
+        return new Uri(path).AbsoluteUri;
+    }
+}
