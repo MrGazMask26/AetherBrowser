@@ -294,15 +294,21 @@ public partial class MainWindow
         var menu = new ContextMenu();
         var url = tab.CurrentUrl ?? "";
         var pageTitle = string.IsNullOrWhiteSpace(tab.CurrentTitle) ? "Video" : tab.CurrentTitle;
-        var pageCookies = await tab.GetCookieHeaderAsync(url);
+        var pageUa = tab.GetEffectiveUserAgent();
 
-        IdmRequestContext BuildCtx(string targetUrl, string? refUrl) => new()
+        async Task<IdmRequestContext> BuildCtxAsync(string targetUrl, string? refUrl)
         {
-            Url = targetUrl,
-            Referer = string.IsNullOrWhiteSpace(refUrl) ? url : refUrl,
-            Cookie = pageCookies,
-            CookieHost = IdmRequestContext.HostOf(url)
-        };
+            var streamCookies = await tab.GetCookieHeaderAsync(targetUrl);
+            if (string.IsNullOrEmpty(streamCookies)) streamCookies = await tab.GetCookieHeaderAsync(url);
+            return new IdmRequestContext
+            {
+                Url = targetUrl,
+                Referer = string.IsNullOrWhiteSpace(refUrl) ? url : refUrl,
+                UserAgent = pageUa,
+                Cookie = streamCookies,
+                CookieHost = IdmRequestContext.HostOf(targetUrl)
+            };
+        }
 
         void OpenDownloadsTabAfterStart()
         {
@@ -362,12 +368,19 @@ public partial class MainWindow
                     ? $"IDM İndir — Ses + Görüntü Birleşik ({st.StreamType}{sizeTxt})"
                     : $"IDM Hızlı İndir ({st.StreamType}{sizeTxt})"
             };
-            mi.Click += (_, _) =>
+            mi.Click += async (_, _) =>
             {
                 if (looksSplitVideo && pairedAudio != null)
-                    _downloads.StartMuxedAvDownload(captured.Url, pairedAudio.Url, pageTitle, captured.Referer);
+                {
+                    var vCook = await tab.GetCookieHeaderAsync(captured.Url);
+                    var aCook = await tab.GetCookieHeaderAsync(pairedAudio.Url);
+                    _downloads.StartMuxedAvDownload(captured.Url, pairedAudio.Url, pageTitle, captured.Referer, pageUa, vCook, aCook);
+                }
                 else
-                    _downloads.StartIdmDirectDownload(BuildCtx(captured.Url, captured.Referer), pageTitle, "MP4");
+                {
+                    var c = await BuildCtxAsync(captured.Url, captured.Referer);
+                    _downloads.StartIdmDirectDownload(c, pageTitle, "MP4");
+                }
                 OpenDownloadsTabAfterStart();
             };
             menu.Items.Add(mi);
@@ -383,16 +396,18 @@ public partial class MainWindow
             var captured = hls;
             if (hls.StreamType == "HLS")
             {
-                var variants = await _downloads.ParseHlsVariantsAsync(hls.Url, hls.Referer, pageCookies);
+                var hlsCook = await tab.GetCookieHeaderAsync(hls.Url);
+                var variants = await _downloads.ParseHlsVariantsAsync(hls.Url, hls.Referer, hlsCook);
                 if (variants.Count > 0)
                 {
                     foreach (var v in variants.Take(5))
                     {
                         var vCap = v;
                         var mi = new MenuItem { Header = $"◈ {v.Label} — Ses + Görüntü (MP4)" };
-                        mi.Click += (_, _) =>
+                        mi.Click += async (_, _) =>
                         {
-                            _downloads.StartIdmHlsDownload(BuildCtx(captured.Url, captured.Referer), pageTitle, targetHeight: vCap.Height);
+                            var c = await BuildCtxAsync(captured.Url, captured.Referer);
+                            _downloads.StartIdmHlsDownload(c, pageTitle, targetHeight: vCap.Height);
                             OpenDownloadsTabAfterStart();
                         };
                         menu.Items.Add(mi);
@@ -400,9 +415,10 @@ public partial class MainWindow
                     continue;
                 }
                 var mHlsBest = new MenuItem { Header = "◈ HLS — En İyi Kalite Ses + Görüntü (MP4)" };
-                mHlsBest.Click += (_, _) =>
+                mHlsBest.Click += async (_, _) =>
                 {
-                    _downloads.StartIdmHlsDownload(BuildCtx(captured.Url, captured.Referer), pageTitle, targetHeight: 0);
+                    var c = await BuildCtxAsync(captured.Url, captured.Referer);
+                    _downloads.StartIdmHlsDownload(c, pageTitle, targetHeight: 0);
                     OpenDownloadsTabAfterStart();
                 };
                 menu.Items.Add(mHlsBest);
@@ -492,6 +508,193 @@ public partial class MainWindow
         sp.Children.Add(startBtn);
         dlg.Content = sp;
         dlg.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
+    // Tab & Recently Closed Tabs Quick Search (Ctrl+Shift+A)
+    // ------------------------------------------------------------------
+    private void OpenTabAndClosedSearchDialog()
+    {
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "◈ Sekme & Kapatılan Sekme Arama (Ctrl+Shift+A)",
+            Width = 540,
+            Height = 470,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White
+        };
+
+        var root = new DockPanel { Margin = new Thickness(16) };
+        var searchBox = new TextBox
+        {
+            Height = 34, Padding = new Thickness(10, 6, 10, 6), FontSize = 13,
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"], BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        DockPanel.SetDock(searchBox, Dock.Top);
+        root.Children.Add(searchBox);
+
+        var list = new ListBox
+        {
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            Foreground = Brushes.White,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        root.Children.Add(list);
+
+        void Populate(string q)
+        {
+            list.Items.Clear();
+            var filter = (q ?? "").Trim();
+            bool Match(string a, string b) =>
+                string.IsNullOrEmpty(filter) ||
+                a.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                b.Contains(filter, StringComparison.OrdinalIgnoreCase);
+
+            var openMatches = _tabs
+                .Select((t, i) => (Tab: t, Idx: i))
+                .Where(x => Match(x.Tab.CurrentTitle ?? "", x.Tab.CurrentUrl ?? ""))
+                .ToList();
+            if (openMatches.Count > 0)
+            {
+                list.Items.Add(new ListBoxItem { Content = $"AÇIK SEKMELER ({openMatches.Count})", IsEnabled = false, FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Padding = new Thickness(8, 6, 8, 3) });
+                foreach (var (t, i) in openMatches)
+                {
+                    int idxCap = i;
+                    var host = Uri.TryCreate(t.CurrentUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : "";
+                    var sp = new StackPanel();
+                    sp.Children.Add(new TextBlock { Text = (i == _activeIndex ? "● " : "") + (t.CurrentTitle ?? "Yeni Sekme"), FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+                    if (!string.IsNullOrEmpty(host))
+                        sp.Children.Add(new TextBlock { Text = host + (string.IsNullOrEmpty(t.GroupName) ? "" : $"  •  Grup: {t.GroupName}"), FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)) });
+                    list.Items.Add(new ListBoxItem { Content = sp, Tag = (Action)(() => { SwitchToTab(idxCap); dlg.Close(); }), Padding = new Thickness(10, 6, 10, 6) });
+                }
+            }
+
+            var closedMatches = _closedTabsHistory
+                .Where(x => Match(x.Title, x.Url))
+                .Take(20)
+                .ToList();
+            if (closedMatches.Count > 0)
+            {
+                list.Items.Add(new ListBoxItem { Content = $"SON KAPATILANLAR ({closedMatches.Count})", IsEnabled = false, FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Padding = new Thickness(8, 10, 8, 3) });
+                foreach (var c in closedMatches)
+                {
+                    var urlCap = c.Url;
+                    var sp = new StackPanel();
+                    sp.Children.Add(new TextBlock { Text = "↺ " + c.Title, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)), TextTrimming = TextTrimming.CharacterEllipsis });
+                    sp.Children.Add(new TextBlock { Text = $"{c.Url}  •  {c.ClosedAt:HH:mm}", FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), TextTrimming = TextTrimming.CharacterEllipsis });
+                    list.Items.Add(new ListBoxItem { Content = sp, Tag = (Action)(() => { AddNewTab(urlCap, switchTo: true); dlg.Close(); }), Padding = new Thickness(10, 5, 10, 5) });
+                }
+            }
+        }
+
+        void ActivateSelected()
+        {
+            if (list.SelectedItem is ListBoxItem li && li.Tag is Action act) act();
+        }
+
+        searchBox.TextChanged += (_, _) => Populate(searchBox.Text);
+        searchBox.PreviewKeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Escape) { dlg.Close(); ke.Handled = true; }
+            else if (ke.Key == Key.Enter)
+            {
+                var first = list.Items.OfType<ListBoxItem>().FirstOrDefault(x => x.Tag is Action);
+                if (first != null) { list.SelectedItem = first; ActivateSelected(); ke.Handled = true; }
+            }
+            else if (ke.Key == Key.Down) { list.Focus(); ke.Handled = true; }
+        };
+        list.MouseDoubleClick += (_, _) => ActivateSelected();
+        list.MouseLeftButtonUp += (_, _) => ActivateSelected();
+        list.PreviewKeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Enter) { ActivateSelected(); ke.Handled = true; }
+            else if (ke.Key == Key.Escape) { dlg.Close(); ke.Handled = true; }
+        };
+
+        Populate("");
+        dlg.Content = root;
+        dlg.Loaded += (_, _) => searchBox.Focus();
+        dlg.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
+    // 1-Click Profile Backup & Restore (.aetherbackup)
+    // ------------------------------------------------------------------
+    private void ExportAetherProfileBackup()
+    {
+        var sd = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Aether Profil Yedeğini Kaydet",
+            Filter = "Aether Profil Yedeği (*.aetherbackup)|*.aetherbackup",
+            FileName = $"Aether_Backup_{DateTime.Now:yyyyMMdd_HHmm}.aetherbackup"
+        };
+        if (sd.ShowDialog() != true) return;
+        try
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(App.Settings.Data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(sd.FileName, json);
+            ShowQuickToast("Profil yedeği kaydedildi (.aetherbackup).");
+            App.ActivityLog.Log("BACKUP", "SUCCESS", $"Profil yedeği dışa aktarıldı: {sd.FileName}");
+        }
+        catch (Exception ex) { MessageBox.Show($"Yedek kaydedilemedi: {ex.Message}", "Profil Yedeği"); }
+    }
+
+    private void ImportAetherProfileBackup()
+    {
+        var od = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Aether Profil Yedeğini Geri Yükle",
+            Filter = "Aether Profil Yedeği (*.aetherbackup;*.json)|*.aetherbackup;*.json"
+        };
+        if (od.ShowDialog() != true) return;
+        try
+        {
+            var parsed = System.Text.Json.JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(od.FileName));
+            if (parsed == null) { MessageBox.Show("Geçersiz yedek dosyası.", "Profil Yedeği"); return; }
+            File.WriteAllText(App.Settings.SettingsPath, File.ReadAllText(od.FileName));
+            App.Settings.Load();
+            App.ApplyTheme(App.Settings.Data.Theme);
+            RebuildBookmarksBar();
+            UpdateWorkspaceButton();
+            UpdateModeButton();
+            RefreshOpenNewTabs();
+            ShowQuickToast("Profil yedeği geri yüklendi.");
+            App.ActivityLog.Log("BACKUP", "SUCCESS", $"Profil yedeği içe aktarıldı: {od.FileName}");
+        }
+        catch (Exception ex) { MessageBox.Show($"Yedek yüklenemedi: {ex.Message}", "Profil Yedeği"); }
+    }
+
+    private async Task CheckGitHubUpdatesAsync(bool manual = false)
+    {
+        var repo = App.Settings.Data.GitHubUpdateRepo;
+        if (string.IsNullOrWhiteSpace(repo))
+        {
+            if (manual)
+                ShowQuickToast("GitHub repo adı ayarlı değil (örn: kullanici/AetherBrowser).");
+            return;
+        }
+        var rel = await GitHubUpdateService.CheckLatestReleaseAsync(repo);
+        if (rel == null)
+        {
+            if (manual) ShowQuickToast($"Aether güncel (v{WhatsNewPageGenerator.CurrentReleaseId}).");
+            return;
+        }
+        var res = MessageBox.Show(
+            $"Yeni GitHub sürümü bulundu: {rel.Title} ({rel.TagVersion})\n\nKurulum dosyasını indirip güncellemek ister misin?",
+            "Aether GitHub Güncelleyici",
+            MessageBoxButton.YesNo, MessageBoxImage.Information);
+        if (res == MessageBoxResult.Yes)
+        {
+            ShowQuickToast($"GitHub sürümü indiriliyor ({rel.TagVersion})...");
+            await GitHubUpdateService.DownloadAndLaunchSetupAsync(rel);
+        }
     }
 
     private void OpenBrowserModesManagerDialog()

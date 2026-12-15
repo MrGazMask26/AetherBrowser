@@ -1,27 +1,27 @@
-# Build artifacts
+# .NET / Visual Studio / Rider
 bin/
 obj/
 .vs/
+.idea/
 *.user
 *.suo
 *.cache
-
-# Local runtime profile, extensions, databases & logs
-Extensions/
-profile_data/
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-*.db
 *.log
-*.aetherdl
-*.aetherpart
-*.aetherhls/
-settings.json
-session.json
-cookies*
 
-# OS files
-Thumbs.db
-Desktop.ini
-.DS_Store
+# Build & Publish outputs
+publish/
+release/
+dist/
+*.exe
+*.msi
+*.zip
+
+# User profile / runtime data / secrets
+profile_data/
+*.db
+*.db-shm
+*.db-wal
+*.aetherbackup
+*.aetherdl
+settings.json
+.env

@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly string _profileDir;
     private readonly List<BrowserTab> _tabs = [];
     private readonly Stack<string> _closedTabs = new();
+    private readonly List<(string Title, string Url, DateTime ClosedAt)> _closedTabsHistory = [];
     private readonly HashSet<string> _collapsedTabGroups = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<BrowserTab> _selectedTabs = [];
     private readonly DownloadService _downloads = new();
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
         DownloadsList.ItemsSource = _downloads.Items;
         _downloads.Items.CollectionChanged += (_, _) => SyncDownloadsBadgeAndFilter();
         InitMediaCenterPreferences();
+        _ = Task.Run(() => _downloads.RestoreInterruptedIdmDownloads());
         Loaded += (_, _) => _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
 
         if (IsPrivate)
@@ -1120,7 +1122,11 @@ public partial class MainWindow : Window
             ExitWebFullscreenIfActive();
 
         if (tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
             _closedTabs.Push(tab.CurrentUrl);
+            _closedTabsHistory.Insert(0, (string.IsNullOrWhiteSpace(tab.CurrentTitle) ? tab.CurrentUrl : tab.CurrentTitle, tab.CurrentUrl, DateTime.Now));
+            if (_closedTabsHistory.Count > 25) _closedTabsHistory.RemoveAt(_closedTabsHistory.Count - 1);
+        }
 
         if (_tabs.Count == 1)
         {
@@ -5004,10 +5010,32 @@ public partial class MainWindow : Window
         AppendMediaLog("SUCCESS", $"{selected.Count} bölüm toplu indirmeye alındı.");
     }
 
+    private void IdmSpeedLimitCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (IdmSpeedLimitCombo.SelectedItem is ComboBoxItem ci && int.TryParse(ci.Tag?.ToString(), out int kbps))
+        {
+            App.Settings.Data.IdmSpeedLimitKBps = Math.Max(0, kbps);
+            App.Settings.Save();
+            ShowQuickToast(kbps == 0 ? "IDM hız limiti kaldırıldı (Sınırsız)." : $"IDM hız limiti: {kbps / 1024} MB/s");
+        }
+    }
+
     private void DownloadItemPause_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button b && b.Tag is DownloadItem di)
+        {
+            if (!string.IsNullOrEmpty(di.ResumeUrl) && di.IsPaused)
+            {
+                var u = di.ResumeUrl;
+                var dir = Path.GetDirectoryName(di.OutputPath);
+                var title = Path.GetFileNameWithoutExtension(di.Title);
+                _downloads.Items.Remove(di);
+                _downloads.StartDirectFileDownload(u, title, di.Kind, u, targetDir: dir);
+                return;
+            }
             di.TogglePause();
+        }
     }
 
     private void DownloadItemOpen_Click(object sender, RoutedEventArgs e)
@@ -5255,7 +5283,7 @@ public partial class MainWindow : Window
                         d.GpuPreference = val.GetString() ?? "low_power";
                         Win11Dwm.ApplyWindowsGpuPreference(d.GpuPreference);
                         ShowQuickToast(d.GpuPreference == "low_power"
-                            ? "Dahili GPU (Güç Tasarrufu) atandı — yeniden başlatınca tam devreye girer"
+                            ? "Dahili GPU (Intel Iris Xe) atandı — yeniden başlatınca tam devreye girer"
                             : (d.GpuPreference == "no_gpu"
                                 ? "Sıfır GPU modu seçildi — yeniden başlatınca devreye girer"
                                 : "Ekran kartı tercihi Otomatik (Windows) yapıldı"));
@@ -5951,6 +5979,11 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("📡", "RSS / Atom Haber & Manga Takipçisi", "Canlı akış okuyucu", "action", () => OpenRss_Click(this, new RoutedEventArgs())));
         items.Add(new PaletteItem("🤖", "İsteğe Bağlı Yerel AI Yardımcı (Ollama)", "Sayfayı yerel AI ile özetle", "action", () => OpenAi_Click(this, new RoutedEventArgs())));
         items.Add(new PaletteItem("🧊", "Oturumu Paket Olarak Dondur", "Açık sekmeleri isimle arşivle", "action", SaveNamedSessionSnapshot));
+        items.Add(new PaletteItem("◈", "Okuyucu Modu (F9)", "Sayfayı reklamsız, temiz makale düzenine çevir", "action", () => { if (ActiveTab != null) _ = ActiveTab.ToggleReaderModeAsync(); }));
+        items.Add(new PaletteItem("◈", "Sekme & Kapatılan Sekme Ara (Ctrl+Shift+A)", "Açık ve son kapatılan 25 sekmede anında ara", "action", OpenTabAndClosedSearchDialog));
+        items.Add(new PaletteItem("◈", "Profil Yedeği Dışa Aktar (.aetherbackup)", "Tüm ayar, yer imi, konteyner ve modları yedekle", "action", ExportAetherProfileBackup));
+        items.Add(new PaletteItem("◈", "Profil Yedeği Geri Yükle (.aetherbackup)", "Yedek dosyasından tüm profili geri yükle", "action", ImportAetherProfileBackup));
+        items.Add(new PaletteItem("◈", "GitHub Güncellemelerini Kontrol Et", "GitHub Releases üzerinden yeni sürüm kontrolü", "action", () => _ = CheckGitHubUpdatesAsync(manual: true)));
         items.Add(new PaletteItem("📚", "Aynı Sitedeki Sekmeleri Grupla", "Domain bazlı otomatik sekme yığınlama", "action", AutoGroupTabsByDomain));
         items.Add(new PaletteItem("🧘", "Zen Compact Modu Aç / Kapat", "Ctrl+Alt+C — Dikkat dağıtmayan tam alan", "action", ToggleCompactMode));
         items.Add(new PaletteItem("🌐", "Tüm Sayfayı Türkçeye Çevir", "Yerinde tam sayfa çeviri", "action", () => ActiveTab?.TranslateFullPage()));
@@ -6764,7 +6797,7 @@ public partial class MainWindow : Window
             if (key == Key.T) { if (_closedTabs.Count > 0) AddNewTab(_closedTabs.Pop(), true); return true; }
             if (key == Key.Tab) { if (_tabs.Count > 1) SwitchToTab((_activeIndex - 1 + _tabs.Count) % _tabs.Count); return true; }
             if (key == Key.N) { new MainWindow(isPrivate: true).Show(); return true; }
-            if (key == Key.A) { OpenCommandPalette(); return true; }
+            if (key == Key.A) { OpenTabAndClosedSearchDialog(); return true; }
             if (key == Key.C)
             {
                 var u = ActiveTab?.CurrentUrl ?? "";
@@ -6825,6 +6858,11 @@ public partial class MainWindow : Window
         {
             if (key == Key.F5) { ActiveTab?.Reload(); return true; }
             if (key == Key.F6) { FocusAddressBar(); return true; }
+            if (key == Key.F9)
+            {
+                if (ActiveTab != null) _ = ActiveTab.ToggleReaderModeAsync();
+                return true;
+            }
             if (key == Key.F11)
             {
                 if (ActiveTab != null) OnTabFullscreenRequested(ActiveTab, !_isWebFullscreen);
