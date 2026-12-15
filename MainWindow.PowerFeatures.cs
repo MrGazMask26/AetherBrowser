@@ -673,27 +673,121 @@ public partial class MainWindow
 
     private async Task CheckGitHubUpdatesAsync(bool manual = false)
     {
-        var repo = App.Settings.Data.GitHubUpdateRepo;
-        if (string.IsNullOrWhiteSpace(repo))
+        var rawRepo = App.Settings.Data.GitHubUpdateRepo;
+        var slug = GitHubUpdateService.NormalizeRepoSlug(rawRepo);
+        if (string.IsNullOrWhiteSpace(slug))
         {
             if (manual)
-                ShowQuickToast("GitHub repo adı ayarlı değil (örn: kullanici/AetherBrowser).");
+                ShowQuickToast("GitHub repo adı ayarlı değil (Ayarlar → Sürüm Geçmişi'nden ekle).");
             return;
         }
-        var rel = await GitHubUpdateService.CheckLatestReleaseAsync(repo);
-        if (rel == null)
+        if (manual) ShowQuickToast($"GitHub kontrol ediliyor ({slug})...");
+
+        var check = await GitHubUpdateService.CheckLatestReleaseDetailedAsync(slug);
+        if (check.Status != "update_available" || check.Release == null)
         {
-            if (manual) ShowQuickToast($"Aether güncel (v{WhatsNewPageGenerator.CurrentReleaseId}).");
+            if (manual) ShowQuickToast(check.Message);
             return;
         }
+
+        var rel = check.Release;
         var res = MessageBox.Show(
-            $"Yeni GitHub sürümü bulundu: {rel.Title} ({rel.TagVersion})\n\nKurulum dosyasını indirip güncellemek ister misin?",
+            $"Yeni Aether sürümü bulundu!\n\nSürüm: {rel.Title} ({rel.TagVersion})\nMevcut: v{WhatsNewPageGenerator.CurrentReleaseId}\n\nKurulum dosyasını indirip güncellemek ister misin?",
             "Aether GitHub Güncelleyici",
             MessageBoxButton.YesNo, MessageBoxImage.Information);
         if (res == MessageBoxResult.Yes)
         {
-            ShowQuickToast($"GitHub sürümü indiriliyor ({rel.TagVersion})...");
-            await GitHubUpdateService.DownloadAndLaunchSetupAsync(rel);
+            ShowQuickToast($"Güncelleme indiriliyor ({rel.TagVersion})...");
+            int lastReported = -10;
+            bool ok = await GitHubUpdateService.DownloadAndLaunchSetupAsync(rel, pct =>
+            {
+                if (pct - lastReported >= 15 || pct == 100)
+                {
+                    lastReported = pct;
+                    Dispatcher.BeginInvoke(() => ShowQuickToast($"Güncelleme indiriliyor ({rel.TagVersion}): %{pct}"));
+                }
+            });
+            if (!ok)
+                ShowQuickToast("Setup doğrudan başlatılamadı — GitHub sürüm sayfası açıldı.");
+        }
+    }
+
+    private void ImportChromiumBookmarks()
+    {
+        try
+        {
+            var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var sources = new (string Name, string Path)[]
+            {
+                ("Chrome", Path.Combine(localApp, "Google", "Chrome", "User Data", "Default", "Bookmarks")),
+                ("Edge", Path.Combine(localApp, "Microsoft", "Edge", "User Data", "Default", "Bookmarks")),
+                ("Brave", Path.Combine(localApp, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Bookmarks"))
+            };
+
+            var existingUrls = new HashSet<string>(
+                App.Settings.Data.Bookmarks.Select(b => b.Url ?? ""),
+                StringComparer.OrdinalIgnoreCase);
+
+            int added = 0;
+            var foundBrowsers = new List<string>();
+
+            void WalkNode(System.Text.Json.JsonElement el)
+            {
+                if (el.ValueKind != System.Text.Json.JsonValueKind.Object) return;
+                if (el.TryGetProperty("type", out var tp) && tp.GetString() == "url")
+                {
+                    var url = el.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                    var title = el.TryGetProperty("name", out var np) ? (np.GetString() ?? url) : url;
+                    if (!string.IsNullOrWhiteSpace(url) &&
+                        (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+                        existingUrls.Add(url))
+                    {
+                        App.Settings.Data.Bookmarks.Add(new BookmarkItem { Title = title, Url = url });
+                        added++;
+                    }
+                    return;
+                }
+                if (el.TryGetProperty("children", out var ch) && ch.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var child in ch.EnumerateArray()) WalkNode(child);
+                }
+            }
+
+            foreach (var src in sources)
+            {
+                if (!File.Exists(src.Path)) continue;
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(src.Path));
+                    if (doc.RootElement.TryGetProperty("roots", out var roots) && roots.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        foreach (var prop in roots.EnumerateObject())
+                            WalkNode(prop.Value);
+                        foundBrowsers.Add(src.Name);
+                    }
+                }
+                catch { }
+            }
+
+            if (added > 0)
+            {
+                App.Settings.Save();
+                RebuildBookmarksBar();
+                ShowQuickToast($"{string.Join(", ", foundBrowsers)} üzerinden {added} yeni yer imi içe aktarıldı.");
+                App.ActivityLog.Log("BOOKMARKS", "IMPORT", $"{string.Join(", ", foundBrowsers)} -> {added} yeni yer imi");
+            }
+            else if (foundBrowsers.Count > 0)
+            {
+                ShowQuickToast($"{string.Join(", ", foundBrowsers)} yer imleri zaten güncel.");
+            }
+            else
+            {
+                ShowQuickToast("Chrome, Edge veya Brave yer imi dosyası bulunamadı.");
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowQuickToast($"Yer imi içe aktarma hatası: {ex.Message}");
         }
     }
 

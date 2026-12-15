@@ -140,6 +140,9 @@
                                  GotFocus="UrlBox_GotFocus" LostFocus="UrlBox_LostFocus"
                                  PreviewMouseLeftButtonDown="UrlBox_PreviewMouseDown"/>
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ReaderModeBtn" Content="&#xE736;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}"
+                                    Height="24" MinWidth="24" Padding="4,0" Margin="0,0,2,0" FontSize="12"
+                                    ToolTip="Okuyucu Modu (F9)" Click="ReaderModeBtn_Click"/>
                             <Button x:Name="TranslateBtn" Content="&#xE8C1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}"
                                     Height="24" MinWidth="24" Padding="4,0" Margin="0,0,2,0" FontSize="12"
                                     ToolTip="Yerleşik Sayfa &amp; Metin Çevirmeni (Ctrl+Shift+Y)" Click="Translate_Click"/>

@@ -72,7 +72,12 @@ public partial class MainWindow : Window
         _downloads.Items.CollectionChanged += (_, _) => SyncDownloadsBadgeAndFilter();
         InitMediaCenterPreferences();
         _ = Task.Run(() => _downloads.RestoreInterruptedIdmDownloads());
-        Loaded += (_, _) => _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
+        Loaded += (_, _) =>
+        {
+            _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
+            if (!IsPrivate && !string.IsNullOrWhiteSpace(App.Settings.Data.GitHubUpdateRepo))
+                _ = Task.Delay(5500).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckGitHubUpdatesAsync(manual: false)));
+        };
 
         if (IsPrivate)
         {
@@ -4245,6 +4250,13 @@ public partial class MainWindow : Window
     private string GetSelectedTranslateLangCode() =>
         TranslateLangCombo.SelectedItem is TranslateLanguage lang ? lang.Code : "tr";
 
+    private async void ReaderModeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null) return;
+        await ActiveTab.ToggleReaderModeAsync();
+        ShowQuickToast("Okuyucu Modu değiştirildi (F9).");
+    }
+
     private async void Translate_Click(object sender, RoutedEventArgs e)
     {
         if (ActiveTab == null) return;
@@ -5694,6 +5706,26 @@ public partial class MainWindow : Window
                 var ver = root.TryGetProperty("value", out var vp) ? vp.GetString() : null;
                 AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings, ver), switchTo: true);
             }
+            else if (action == "save_and_check_github_update")
+            {
+                var raw = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "") : "";
+                var norm = GitHubUpdateService.NormalizeRepoSlug(raw);
+                App.Settings.Data.GitHubUpdateRepo = string.IsNullOrWhiteSpace(norm) ? raw.Trim() : norm;
+                App.Settings.Save();
+                _ = CheckGitHubUpdatesAsync(manual: true);
+            }
+            else if (action == "export_profile_backup")
+            {
+                ExportAetherProfileBackup();
+            }
+            else if (action == "import_profile_backup")
+            {
+                ImportAetherProfileBackup();
+            }
+            else if (action == "import_chromium_bookmarks")
+            {
+                ImportChromiumBookmarks();
+            }
             else if (action == "open_settings_page")
             {
                 ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
@@ -5983,6 +6015,7 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("◈", "Sekme & Kapatılan Sekme Ara (Ctrl+Shift+A)", "Açık ve son kapatılan 25 sekmede anında ara", "action", OpenTabAndClosedSearchDialog));
         items.Add(new PaletteItem("◈", "Profil Yedeği Dışa Aktar (.aetherbackup)", "Tüm ayar, yer imi, konteyner ve modları yedekle", "action", ExportAetherProfileBackup));
         items.Add(new PaletteItem("◈", "Profil Yedeği Geri Yükle (.aetherbackup)", "Yedek dosyasından tüm profili geri yükle", "action", ImportAetherProfileBackup));
+        items.Add(new PaletteItem("◈", "Chrome / Edge / Brave Yer İmlerini İçe Aktar", "Mevcut tarayıcılardan tek tıkla yer imi aktar", "action", ImportChromiumBookmarks));
         items.Add(new PaletteItem("◈", "GitHub Güncellemelerini Kontrol Et", "GitHub Releases üzerinden yeni sürüm kontrolü", "action", () => _ = CheckGitHubUpdatesAsync(manual: true)));
         items.Add(new PaletteItem("📚", "Aynı Sitedeki Sekmeleri Grupla", "Domain bazlı otomatik sekme yığınlama", "action", AutoGroupTabsByDomain));
         items.Add(new PaletteItem("🧘", "Zen Compact Modu Aç / Kapat", "Ctrl+Alt+C — Dikkat dağıtmayan tam alan", "action", ToggleCompactMode));
