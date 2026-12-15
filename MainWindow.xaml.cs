@@ -1,0 +1,7133 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using AetherV2.Core;
+using AetherV2.Engine;
+using AetherV2.UI;
+
+namespace AetherV2;
+
+public partial class MainWindow : Window
+{
+    public bool IsPrivate { get; }
+    private readonly string _profileDir;
+    private readonly List<BrowserTab> _tabs = [];
+    private readonly Stack<string> _closedTabs = new();
+    private readonly HashSet<string> _collapsedTabGroups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<BrowserTab> _selectedTabs = [];
+    private readonly DownloadService _downloads = new();
+    private readonly DispatcherTimer _sleepTimer;
+    private readonly DispatcherTimer _sessionSaveTimer;
+    private readonly DispatcherTimer _updateWatchTimer;
+    private readonly DispatcherTimer _clipboardPollTimer;
+    private string _bootCodeSignature = "";
+    private string _dismissedSignature = "";
+    private string _fsNotifiedSignature = "";
+    private string _lastDetectedSignature = "";
+    private int _updateCheckRunning;
+    private bool _isUpdating;
+    private bool _hasPendingUpdate;
+    private DispatcherTimer? _fsUpdateToastTimer;
+    private DispatcherTimer? _quickToastTimer;
+    private bool _isWebFullscreen;
+    private WindowState _preFullscreenState = WindowState.Normal;
+    private int _activeIndex = -1;
+    private bool _isLoading;
+    private bool _selectAllOnMouseUp;
+
+    private GameDetectorService? _gameDetector;
+    private string? _preAutoGameModeId;
+
+    // Tab Dragging state (reorder, single-tab window move, tear-off detach, cross-window merge)
+    private int _dragTabIndex = -1;
+    private Point _dragStartScreen;
+    private long _dragStartTick;
+    private double _dragTabOffsetX = 90;
+    private bool _isDraggingTab;
+    private bool _isSingleTabDragging;
+    private MainWindow? _highlightedDockTarget;
+    private int _currentDockGapIndex = -1;
+    private long _lastShortcutTick;
+    private string _lastShortcutKey = "";
+
+    public MainWindow(string? initialUrl = null, bool isPrivate = false, BrowserTab? adoptedTab = null)
+    {
+        InitializeComponent();
+        IsPrivate = isPrivate;
+        _profileDir = isPrivate
+            ? Path.Combine(Path.GetTempPath(), $"aether_v2_private_{Guid.NewGuid():N}")
+            : App.Settings.WebView2ProfileDir;
+
+        App.OpenWindows.Add(this);
+        DownloadsList.ItemsSource = _downloads.Items;
+        _downloads.Items.CollectionChanged += (_, _) => SyncDownloadsBadgeAndFilter();
+        InitMediaCenterPreferences();
+        Loaded += (_, _) => _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
+
+        if (IsPrivate)
+        {
+            Title = "Aether — Gizli Pencere";
+            PrivateBadge.Visibility = Visibility.Visible;
+        }
+
+        LoadBrandLogo();
+        ApplySavedLayoutState();
+        if (adoptedTab == null) RestoreSavedWindowBounds();
+        RebuildBookmarksBar();
+
+        App.Favicons.FaviconLoaded += OnFaviconLoaded;
+        SourceInitialized += OnSourceInitialized;
+        StateChanged += OnWindowStateChanged;
+        PreviewKeyDown += OnWindowKeyDown;
+        Closing += OnWindowClosing;
+        Deactivated += OnWindowDeactivated;
+        Activated += (_, _) => { CheckFocusBlockerForTab(ActiveTab); UpdateIdmVideoBadge(); };
+        ViewportHost.SizeChanged += (_, _) => { if (IdmVideoBadgePopup.IsOpen) UpdateIdmVideoBadge(); };
+
+        // Wire persistent tab-strip drag handlers on HorizontalTabsHost (never destroyed on rebuild!)
+        HorizontalTabsHost.MouseMove += HorizontalTabsHost_MouseMove;
+        HorizontalTabsHost.MouseLeftButtonUp += HorizontalTabsHost_MouseLeftButtonUp;
+        HorizontalTabsHost.LostMouseCapture += HorizontalTabsHost_LostMouseCapture;
+
+        // Brave-style Memory Saver + Scheduled Day/Night Auto-Theme check
+        _sleepTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _sleepTimer.Tick += (_, _) => { SleepIdleTabs(); WakeDueSnoozedTabs(); ApplyScheduledThemeIfEnabled(); };
+        _sleepTimer.Start();
+        Dispatcher.BeginInvoke(WakeDueSnoozedTabs, DispatcherPriority.ApplicationIdle);
+        // Load cached Brave Nightly official scriptlets (vaft-ublock-origin.js) & sync latest in background
+        ContentFilterEngine.LoadCachedBraveScriptlets(App.Settings.ProfileDir);
+        _ = Task.Run(async () =>
+        {
+            bool synced = await ContentFilterEngine.SyncBraveScriptletsAsync(App.Settings.ProfileDir, force: false);
+            if (synced)
+                Dispatcher.Invoke(() => { foreach (var tabItem in _tabs) _ = tabItem.RefreshContentFilterScriptAsync(); });
+        });
+
+        // Single combined startup War Thunder background refresh -> at most ONE RefreshOpenNewTabs() (zero flicker!)
+        _ = Task.Run(async () =>
+        {
+            var tasks = new List<Task<bool>>();
+            if (App.Settings.Data.NewTabShowWarThunderSales && WarThunderSaleService.IsStale(WarThunderSaleService.LoadCached(App.Settings.ProfileDir)))
+                tasks.Add(Task.Run(async () => (await WarThunderSaleService.RefreshAsync(App.Settings.ProfileDir, force: false)).CheckedUtc != DateTime.MinValue));
+            if (App.Settings.Data.NewTabShowWarThunderEvents && WarThunderEventService.IsStale(WarThunderEventService.LoadCached(App.Settings.ProfileDir)))
+                tasks.Add(Task.Run(async () => (await WarThunderEventService.RefreshAsync(App.Settings.ProfileDir, force: false)).CheckedUtc != DateTime.MinValue));
+            if (App.Settings.Data.NewTabShowWarThunderProfile && !string.IsNullOrWhiteSpace(App.Settings.Data.WarThunderNickname) &&
+                WarThunderProfileService.IsStale(WarThunderProfileService.LoadCached(App.Settings.ProfileDir), App.Settings.Data.WarThunderNickname))
+                tasks.Add(Task.Run(async () => (await WarThunderProfileService.RefreshAsync(App.Settings.ProfileDir, App.Settings.Data.WarThunderNickname, force: false)).CheckedUtc != DateTime.MinValue));
+            if (App.Settings.Data.NewTabShowFreeGames && FreeGamesService.GetCached().Count == 0)
+                tasks.Add(Task.Run(async () => (await FreeGamesService.RefreshAsync(force: false)).Count > 0));
+            if (tasks.Count == 0) return;
+            var results = await Task.WhenAll(tasks);
+            if (results.Any(r => r))
+                Dispatcher.Invoke(RefreshOpenNewTabs);
+        });
+
+        // Auto Game Mode Detector (only on first non-private window to avoid duplicate polling)
+        if (!IsPrivate && App.OpenWindows.Count <= 1)
+        {
+            _gameDetector = new GameDetectorService();
+            _gameDetector.GameStateChanged += OnDetectedGameChanged;
+            _gameDetector.Start();
+        }
+
+        // Zen Auto-Collapsing Vertical Sidebar hover expand/collapse
+        VerticalTabsPane.MouseEnter += (_, _) => { if (App.Settings.Data.AutoCollapseVerticalTabs) VerticalTabsPane.Width = 220; };
+        VerticalTabsPane.MouseLeave += (_, _) => { if (App.Settings.Data.AutoCollapseVerticalTabs) VerticalTabsPane.Width = 46; };
+
+        // Debounced auto-save session ("Kaldığın Yerden Devam Et" survives even sudden closes!)
+        _sessionSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _sessionSaveTimer.Tick += (_, _) => { _sessionSaveTimer.Stop(); PersistCurrentSession(); };
+
+        // Wire v1-exact Media Center live log & full-browser ActivityLog
+        _downloads.LogEmitted += (lvl, msg) => App.ActivityLog.Log("DL", lvl, msg);
+        _downloads.Items.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateDownloadsTabBadge);
+        App.ActivityLog.EntryAdded += OnActivityLogAdded;
+        foreach (var existing in App.ActivityLog.Snapshot())
+            RenderLogEntry(existing);
+
+        // Omnibox Context Menu with "Yapıştır ve Git" (Paste & Go)
+        var urlCtx = new ContextMenu();
+        var mPasteGo = new MenuItem { Header = "📋 Yapıştır ve Git" };
+        mPasteGo.Click += (_, _) =>
+        {
+            if (Clipboard.ContainsText())
+            {
+                var txt = Clipboard.GetText().Trim();
+                if (!string.IsNullOrEmpty(txt)) { ActiveTab?.Navigate(txt); UnfocusUrlBar(); }
+            }
+        };
+        var mCopyUrl = new MenuItem { Header = "📄 Adresi Kopyala" };
+        mCopyUrl.Click += (_, _) => { if (!string.IsNullOrEmpty(UrlBox.Text)) Clipboard.SetText(UrlBox.Text); };
+        var mSelAll = new MenuItem { Header = "Tümünü Seç" };
+        mSelAll.Click += (_, _) => { UrlBox.Focus(); UrlBox.SelectAll(); };
+        urlCtx.Items.Add(mPasteGo); urlCtx.Items.Add(mCopyUrl); urlCtx.Items.Add(new Separator()); urlCtx.Items.Add(mSelAll);
+        UrlBox.ContextMenu = urlCtx;
+
+        // User-controlled Live Update Watcher (checks source changes every 2.5s; never force-restarts!)
+        _bootCodeSignature = ComputeSourceSignature();
+        _updateWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _updateWatchTimer.Tick += (_, _) => CheckForAvailableUpdate();
+        _updateWatchTimer.Start();
+
+        _clipboardPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+        _clipboardPollTimer.Tick += (_, _) => App.ClipboardHistory.PollClipboard(_isBrowserLocked);
+        _clipboardPollTimer.Start();
+
+        LocationChanged += OnWindowLocationChangedForDocking;
+        System.Windows.Interop.ComponentDispatcher.ThreadPreprocessMessage += OnThreadPreprocessMessage;
+
+        // Adopt an existing live BrowserTab (zero-reload tear-off!), or restore session / open URL
+        if (adoptedTab != null)
+        {
+            AdoptLiveTab(adoptedTab, insertIndex: 0, switchTo: true);
+        }
+        else if (!string.IsNullOrEmpty(initialUrl))
+        {
+            AddNewTab(initialUrl, switchTo: true);
+        }
+        else if (!IsPrivate && (App.Settings.Data.StartupMode == "restore" || App.Settings.Data.StartupMode == "restore_home"))
+        {
+            bool openOnHome = App.Settings.Data.StartupMode == "restore_home";
+            var sess = App.Settings.LoadSession();
+            if (sess.RichTabs.Count > 0)
+            {
+                int targetIdx = Math.Clamp(sess.ActiveIndex, 0, sess.RichTabs.Count - 1);
+                for (int i = 0; i < sess.RichTabs.Count; i++)
+                {
+                    var st = sess.RichTabs[i];
+                    bool isTarget = !openOnHome && i == targetIdx;
+                    var t = AddNewTab(
+                        st.Url,
+                        switchTo: false,
+                        containerName: st.ContainerName,
+                        startSleeping: !isTarget && App.Settings.Data.SleepOnStartup,
+                        initialTitle: st.Title,
+                        suppressAutoplayOnce: true);
+                    t.IsPinned = st.IsPinned;
+                    t.GroupName = st.GroupName;
+                    t.GroupColor = st.GroupColor;
+                    t.WorkspaceId = string.IsNullOrWhiteSpace(st.WorkspaceId) ? "default" : st.WorkspaceId;
+                }
+                if (openOnHome)
+                {
+                    _activeWorkspaceId = _tabs[targetIdx].WorkspaceId;
+                    NormalizeContiguousTabGroups();
+                    UpdateWorkspaceButton();
+                    UpdateModeButton();
+                    AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+                }
+                else
+                {
+                    var targetTab = _tabs[targetIdx];
+                    _activeWorkspaceId = targetTab.WorkspaceId;
+                    NormalizeContiguousTabGroups();
+                    UpdateWorkspaceButton();
+                    UpdateModeButton();
+                    SwitchToTab(Math.Max(0, _tabs.IndexOf(targetTab)));
+                }
+            }
+            else if (sess.Tabs.Count > 0)
+            {
+                int targetIdx = Math.Clamp(sess.ActiveIndex, 0, sess.Tabs.Count - 1);
+                for (int i = 0; i < sess.Tabs.Count; i++)
+                {
+                    AddNewTab(
+                        sess.Tabs[i],
+                        switchTo: false,
+                        startSleeping: (openOnHome || i != targetIdx) && App.Settings.Data.SleepOnStartup,
+                        suppressAutoplayOnce: true);
+                }
+                if (openOnHome) AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+                else SwitchToTab(targetIdx);
+            }
+            else
+            {
+                AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+            }
+        }
+        else if (!IsPrivate && App.Settings.Data.StartupMode == "home_url")
+        {
+            AddNewTab(App.Settings.Data.HomeUrl, switchTo: true);
+        }
+        else
+        {
+            AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+        }
+
+        // Auto-open 3D What's New Slide Deck once after every version update!
+        if (!IsPrivate && !string.Equals(App.Settings.Data.LastSeenReleaseId, WhatsNewPageGenerator.CurrentReleaseId, StringComparison.Ordinal))
+        {
+            App.Settings.Data.LastSeenReleaseId = WhatsNewPageGenerator.CurrentReleaseId;
+            App.Settings.Save();
+            AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings), switchTo: true);
+        }
+
+        // Auto-Hide Top Chrome hover reveal (Arc / Zen mode)
+        PreviewMouseMove += (_, me) =>
+        {
+            if (!App.Settings.Data.AutoHideTopChrome || _isWebFullscreen) return;
+            var y = me.GetPosition(this).Y;
+            if (y <= 10 && RootGrid.RowDefinitions[1].Height.Value == 0)
+            {
+                RootGrid.RowDefinitions[1].Height = new GridLength(App.Settings.Data.UiDensity == "compact" ? 38 : (App.Settings.Data.UiDensity == "comfy" ? 48 : 44));
+            }
+            else if (y > 92 && !OmniboxBorder.IsKeyboardFocusWithin && !TranslatePopup.IsOpen && !ShieldsPopup.IsOpen && RootGrid.RowDefinitions[1].Height.Value > 0)
+            {
+                RootGrid.RowDefinitions[1].Height = new GridLength(0);
+            }
+        };
+    }
+
+    private BrowserTab? ActiveTab => (_activeIndex >= 0 && _activeIndex < _tabs.Count) ? _tabs[_activeIndex] : null;
+
+    private void LoadBrandLogo()
+    {
+        try
+        {
+            var png = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.png");
+            if (File.Exists(png))
+                BrandLogo.Source = new BitmapImage(new Uri(png));
+        }
+        catch { }
+    }
+
+    private void ApplySavedLayoutState()
+    {
+        _activeWorkspaceId = string.IsNullOrWhiteSpace(App.Settings.Data.ActiveWorkspaceId) ? "default" : App.Settings.Data.ActiveWorkspaceId;
+        UpdateWorkspaceButton();
+        UpdateModeButton();
+        BookmarksBarBorder.Visibility = App.Settings.Data.ShowBookmarksBar ? Visibility.Visible : Visibility.Collapsed;
+        SidebarRail.Visibility = App.Settings.Data.ShowSidebarRail ? Visibility.Visible : Visibility.Collapsed;
+        ApplyVerticalTabsMode(App.Settings.Data.VerticalTabs);
+        ShieldsBtn.Content = $"◈ {App.Settings.Data.TotalAdsBlocked}";
+        ApplyAestheticPreferences();
+    }
+
+    private void ApplyScheduledThemeIfEnabled()
+    {
+        var d = App.Settings.Data;
+        if (!d.AutoThemeSchedule) return;
+        int hr = DateTime.Now.Hour;
+        var target = (hr >= d.DayStartHour && hr < d.NightStartHour) ? d.DayTheme : d.NightTheme;
+        if (!string.Equals(d.Theme, target, StringComparison.OrdinalIgnoreCase))
+        {
+            d.Theme = target;
+            App.Settings.Save();
+            App.ApplyTheme(target);
+            ApplyAestheticPreferences();
+        }
+    }
+
+    public void ApplyAestheticPreferences()
+    {
+        var d = App.Settings.Data;
+        OmniboxBorder.CornerRadius = new CornerRadius(Math.Clamp(d.OmniboxRadius, 4, 17));
+        if (d.OmniboxAlign == "center")
+        {
+            OmniboxBorder.HorizontalAlignment = HorizontalAlignment.Center;
+            OmniboxBorder.MaxWidth = 680;
+            OmniboxBorder.MinWidth = 420;
+        }
+        else
+        {
+            OmniboxBorder.HorizontalAlignment = HorizontalAlignment.Stretch;
+            OmniboxBorder.MaxWidth = double.PositiveInfinity;
+            OmniboxBorder.MinWidth = 0;
+        }
+
+        BookmarksBarBorder.Visibility = d.ShowBookmarksBar ? Visibility.Visible : Visibility.Collapsed;
+        SidebarRail.Visibility = d.ShowSidebarRail ? Visibility.Visible : Visibility.Collapsed;
+        BackBtn.Visibility = d.ShowBackForwardBtns ? Visibility.Visible : Visibility.Collapsed;
+        ForwardBtn.Visibility = d.ShowBackForwardBtns ? Visibility.Visible : Visibility.Collapsed;
+        ReloadBtn.Visibility = d.ShowReloadBtn ? Visibility.Visible : Visibility.Collapsed;
+        HomeBtn.Visibility = d.ShowHomeBtn ? Visibility.Visible : Visibility.Collapsed;
+        TranslateBtn.Visibility = d.ShowTranslateBtn ? Visibility.Visible : Visibility.Collapsed;
+        StarBtn.Visibility = d.ShowStarBtn ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceBtn.Visibility = d.ShowWorkspaceBtn ? Visibility.Visible : Visibility.Collapsed;
+        ShieldsBtn.Visibility = d.ShowShieldsBtn ? Visibility.Visible : Visibility.Collapsed;
+        MediaCtrlBtn.Visibility = d.ShowMediaCtrlBtn ? Visibility.Visible : Visibility.Collapsed;
+        VolumeBtn.Visibility = d.ShowVolumeBtn ? Visibility.Visible : Visibility.Collapsed;
+        MediaPanelBtn.Visibility = d.ShowMediaPanelBtn ? Visibility.Visible : Visibility.Collapsed;
+
+        UrlBox.FontSize = Math.Clamp(d.UiFontSize, 11.0, 15.0);
+        try { if (!string.IsNullOrWhiteSpace(d.FontFamily)) FontFamily = new FontFamily(d.FontFamily); } catch { }
+        ApplyChromeIconStyle(d.IconStyle);
+
+        // Custom Brand Logo
+        try
+        {
+            var logoPath = !string.IsNullOrWhiteSpace(d.CustomLogoPath) && File.Exists(d.CustomLogoPath)
+                ? d.CustomLogoPath
+                : Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.png");
+            if (File.Exists(logoPath)) BrandLogo.Source = new BitmapImage(new Uri(logoPath));
+        }
+        catch { }
+
+        // Tab Bar Position & Auto-Collapse Vertical Sidebar
+        int vWidth = Math.Clamp(d.VerticalTabsWidth, 160, 320);
+        if (d.TabBarPosition == "left" || d.TabBarPosition == "right")
+        {
+            ApplyVerticalTabsMode(true);
+            VerticalTabsPane.Width = d.AutoCollapseVerticalTabs ? 46 : vWidth;
+        }
+        else
+        {
+            ApplyVerticalTabsMode(d.VerticalTabs);
+            VerticalTabsPane.Width = d.AutoCollapseVerticalTabs ? 46 : vWidth;
+        }
+
+        // Win11 Native Backdrop (Mica / Acrylic / MicaAlt) + Accent Window Border
+        var th = SettingsService.GetTheme(d.Theme);
+        var borderHex = d.AccentWindowBorder ? (!string.IsNullOrWhiteSpace(d.CustomAccent) ? d.CustomAccent : th.AccentBright) : null;
+        Win11Dwm.ApplyWin11Frame(this, WindowState == WindowState.Maximized, d.BackdropMode, borderHex);
+
+        // UI Density (top bar & nav bar heights)
+        if (RootGrid.RowDefinitions.Count >= 2)
+        {
+            if (d.UiDensity == "compact")
+            {
+                RootGrid.RowDefinitions[0].Height = new GridLength(34);
+                RootGrid.RowDefinitions[1].Height = new GridLength(d.AutoHideTopChrome ? 0 : 38);
+                OmniboxBorder.Height = 29;
+            }
+            else if (d.UiDensity == "comfy")
+            {
+                RootGrid.RowDefinitions[0].Height = new GridLength(42);
+                RootGrid.RowDefinitions[1].Height = new GridLength(d.AutoHideTopChrome ? 0 : 48);
+                OmniboxBorder.Height = 36;
+            }
+            else
+            {
+                RootGrid.RowDefinitions[0].Height = new GridLength(38);
+                RootGrid.RowDefinitions[1].Height = new GridLength(d.AutoHideTopChrome ? 0 : 44);
+                OmniboxBorder.Height = 33;
+            }
+        }
+        RebuildTabStrips();
+    }
+
+    private void ApplyChromeIconStyle(string style)
+    {
+        var fluentFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        var uiFont = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
+
+        if (style == "fluent")
+        {
+            foreach (var b in new[] { BackBtn, ForwardBtn, ReloadBtn, HomeBtn, AddTabBtn, TabSearchBtn, MediaCtrlBtn, SidebarToggleBtn, SettingsBtn })
+                b.FontFamily = fluentFont;
+
+            BackBtn.Content = "\uE72B";
+            ForwardBtn.Content = "\uE72A";
+            ReloadBtn.Content = "\uE72C";
+            HomeBtn.Content = "\uE80F";
+            AddTabBtn.Content = "\uE710";
+            TabSearchBtn.Content = "\uE70D";
+            MediaCtrlBtn.Content = "\uE768";
+            SidebarToggleBtn.Content = "\uE8A0";
+            SettingsBtn.Content = "\uE713";
+            if (ActiveTab == null || !ActiveTab.IsTranslated)
+            {
+                TranslateBtn.FontFamily = fluentFont;
+                TranslateBtn.Content = "\uE8C1";
+            }
+            StarBtn.FontFamily = fluentFont;
+            StarBtn.Content = StarBtn.Content?.ToString() == "★" || StarBtn.Content?.ToString() == "\uE735" ? "\uE735" : "\uE734";
+        }
+        else if (style == "minimal")
+        {
+            foreach (var b in new[] { BackBtn, ForwardBtn, ReloadBtn, HomeBtn, AddTabBtn, TabSearchBtn, TranslateBtn, StarBtn, MediaCtrlBtn, SidebarToggleBtn, SettingsBtn })
+                b.FontFamily = uiFont;
+
+            BackBtn.Content = "←";
+            ForwardBtn.Content = "→";
+            ReloadBtn.Content = "↻";
+            HomeBtn.Content = "⌂";
+            AddTabBtn.Content = "+";
+            TabSearchBtn.Content = "⌄";
+            if (ActiveTab == null || !ActiveTab.IsTranslated) TranslateBtn.Content = "文";
+            StarBtn.Content = "☆";
+            MediaCtrlBtn.Content = "▷";
+            SidebarToggleBtn.Content = "◨";
+            SettingsBtn.Content = "⚙";
+        }
+        else
+        {
+            foreach (var b in new[] { BackBtn, ForwardBtn, ReloadBtn, HomeBtn, AddTabBtn, TabSearchBtn, TranslateBtn, StarBtn, MediaCtrlBtn, SidebarToggleBtn, SettingsBtn })
+                b.FontFamily = uiFont;
+
+            BackBtn.Content = "◀";
+            ForwardBtn.Content = "▶";
+            ReloadBtn.Content = "⟳";
+            HomeBtn.Content = "🏠";
+            AddTabBtn.Content = "+";
+            TabSearchBtn.Content = "⌄";
+            if (ActiveTab == null || !ActiveTab.IsTranslated) TranslateBtn.Content = "🌐";
+            StarBtn.Content = "☆";
+            MediaCtrlBtn.Content = "⏯";
+            SidebarToggleBtn.Content = "◨";
+            SettingsBtn.Content = "⚙";
+        }
+        UpdateStarButton();
+        UpdateTranslateButton();
+        UpdateReloadButtonGlyph(_isLoading);
+        if (ActiveTab != null) UpdateOmniboxForTab(ActiveTab);
+    }
+
+    private void RestoreSavedWindowBounds()
+    {
+        try
+        {
+            var d = App.Settings.Data;
+            double vLeft = SystemParameters.VirtualScreenLeft;
+            double vTop = SystemParameters.VirtualScreenTop;
+            double vW = SystemParameters.VirtualScreenWidth;
+            double vH = SystemParameters.VirtualScreenHeight;
+
+            if (d.WindowWidth >= MinWidth && d.WindowWidth <= vW + 200)
+                Width = d.WindowWidth;
+            if (d.WindowHeight >= MinHeight && d.WindowHeight <= vH + 200)
+                Height = d.WindowHeight;
+
+            if (d.WindowLeft.HasValue && d.WindowTop.HasValue)
+            {
+                double l = d.WindowLeft.Value;
+                double t = d.WindowTop.Value;
+                bool visibleOnScreen = l + 120 > vLeft && l < vLeft + vW - 80 &&
+                                       t + 60 > vTop && t < vTop + vH - 60;
+                if (visibleOnScreen)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    Left = l;
+                    Top = t;
+                }
+            }
+
+            if (d.WindowMaximized)
+            {
+                WindowState = WindowState.Maximized;
+                MaxBtn.Content = "\uE923";
+            }
+        }
+        catch { }
+    }
+
+    private void CaptureWindowBoundsToSettings()
+    {
+        if (IsPrivate || _isWebFullscreen || _isBrowserLocked) return;
+        if (WindowState == WindowState.Minimized) return;
+        try
+        {
+            var d = App.Settings.Data;
+            bool isMax = WindowState == WindowState.Maximized;
+            d.WindowMaximized = isMax;
+            var rect = isMax ? RestoreBounds : new Rect(Left, Top, Width, Height);
+            if (!rect.IsEmpty && rect.Width >= MinWidth && rect.Height >= MinHeight &&
+                !double.IsNaN(rect.Left) && !double.IsNaN(rect.Top))
+            {
+                d.WindowWidth = Math.Round(rect.Width);
+                d.WindowHeight = Math.Round(rect.Height);
+                d.WindowLeft = Math.Round(rect.Left);
+                d.WindowTop = Math.Round(rect.Top);
+            }
+        }
+        catch { }
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        UpdateWindowChromeForState();
+        Win11Dwm.AttachNativeWindowHooks(this, IsScreenPointOverMaxButton, () => MaxBtn_Click(this, new RoutedEventArgs()), () => _isWebFullscreen || _isBrowserLocked);
+    }
+
+    private string _activeWindowThemeKey = "";
+
+    public void ApplyEffectiveThemeForActiveTab(bool force = false)
+    {
+        var tab = ActiveTab;
+        string containerTheme = "";
+        if (tab != null && !string.IsNullOrWhiteSpace(tab.ContainerName))
+        {
+            var cDef = App.Settings.GetContainerDef(tab.ContainerName);
+            if (!string.IsNullOrWhiteSpace(cDef.Theme) && SettingsService.Themes.ContainsKey(cDef.Theme))
+                containerTheme = cDef.Theme;
+        }
+
+        bool isContainerOverride = !string.IsNullOrEmpty(containerTheme);
+        string targetTheme = isContainerOverride ? containerTheme : App.Settings.Data.Theme;
+        string stateKey = $"{targetTheme}|{(isContainerOverride ? "C" : "G")}|{(isContainerOverride ? "" : App.Settings.Data.CustomAccent)}";
+        if (!force && string.Equals(_activeWindowThemeKey, stateKey, StringComparison.Ordinal)) return;
+        _activeWindowThemeKey = stateKey;
+
+        var t = SettingsService.GetTheme(targetTheme);
+        var customAccent = isContainerOverride ? "" : (App.Settings.Data.CustomAccent ?? "");
+        var a1 = string.IsNullOrWhiteSpace(customAccent) ? t.Accent1 : customAccent;
+        var ab = string.IsNullOrWhiteSpace(customAccent) ? t.AccentBright : customAccent;
+
+        static SolidColorBrush Frozen(string hex, string fallback = "#0E1014")
+        {
+            Color c;
+            try { c = (Color)ColorConverter.ConvertFromString(hex); }
+            catch { c = (Color)ColorConverter.ConvertFromString(fallback); }
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        Resources["BgBrush"] = Frozen(t.Bg);
+        Resources["SurfaceBrush"] = Frozen(t.Surface);
+        Resources["CardBrush"] = Frozen(t.Card);
+        Resources["LineBrush"] = Frozen(t.Border);
+        Resources["Accent1Brush"] = Frozen(a1);
+        Resources["Accent2Brush"] = Frozen(t.Accent2);
+        Resources["AccentBrightBrush"] = Frozen(ab);
+        Resources["HighlightBrush"] = Frozen(t.Highlight);
+
+        UpdateWindowChromeForState();
+    }
+
+    private void UpdateWindowChromeForState()
+    {
+        bool max = WindowState == WindowState.Maximized;
+        // Zero out ResizeBorderThickness when maximized/fullscreen so no 6px border strip bleeds behind the taskbar!
+        MainWindowChrome.ResizeBorderThickness = (max || _isWebFullscreen) ? new Thickness(0) : new Thickness(6);
+        MainWindowChrome.CaptionHeight = _isWebFullscreen ? 0 : 38;
+        RootGrid.Margin = new Thickness(0);
+
+        var d = App.Settings.Data;
+        var activeTab = ActiveTab;
+        string effectiveThemeName = d.Theme;
+        bool isContainerOverride = false;
+        if (activeTab != null && !string.IsNullOrWhiteSpace(activeTab.ContainerName))
+        {
+            var cDef = App.Settings.GetContainerDef(activeTab.ContainerName);
+            if (!string.IsNullOrWhiteSpace(cDef.Theme) && SettingsService.Themes.ContainsKey(cDef.Theme))
+            {
+                effectiveThemeName = cDef.Theme;
+                isContainerOverride = true;
+            }
+        }
+        var th = SettingsService.GetTheme(effectiveThemeName);
+        var borderHex = d.AccentWindowBorder
+            ? (!isContainerOverride && !string.IsNullOrWhiteSpace(d.CustomAccent) ? d.CustomAccent : th.AccentBright)
+            : null;
+        Win11Dwm.ApplyWin11Frame(this, max || _isWebFullscreen, d.BackdropMode, borderHex);
+    }
+
+    private bool IsScreenPointOverMaxButton(Point screenPx)
+    {
+        try
+        {
+            if (!MaxBtn.IsLoaded || MaxBtn.ActualWidth <= 0) return false;
+            var local = MaxBtn.PointFromScreen(screenPx);
+            return local.X >= 0 && local.Y >= 0 && local.X <= MaxBtn.ActualWidth && local.Y <= MaxBtn.ActualHeight;
+        }
+        catch { return false; }
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        bool max = WindowState == WindowState.Maximized;
+        MaxBtn.Content = max ? "\uE923" : "\uE922";
+        UpdateWindowChromeForState();
+        if (WindowState == WindowState.Minimized)
+        {
+            HoverUrlPopup.IsOpen = false;
+            TabPreviewPopup.IsOpen = false;
+            FocusBlockPopup.IsOpen = false;
+            QuickToastPopup.IsOpen = false;
+            IdmVideoBadgePopup.IsOpen = false;
+            if (App.Settings.Data.SuspendOnMinimize || App.Settings.Data.EcoMode)
+            {
+                foreach (var t in _tabs)
+                {
+                    if (!t.IsSleeping && !t.IsAudible)
+                        _ = t.SuspendTabAsync();
+                }
+                if (_splitTab != null && !_splitTab.IsAudible)
+                    _ = _splitTab.SuspendTabAsync();
+                GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+            }
+            return;
+        }
+        ActiveTab?.ResumeTab();
+        _splitTab?.ResumeTab();
+        ActiveTab?.SyncViewportBounds();
+        if (IsLoaded)
+        {
+            CaptureWindowBoundsToSettings();
+            App.Settings.Save();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Tab Management (Horizontal + Vertical + Pinned + Groups + Favicons)
+    // ------------------------------------------------------------------
+    private void WireTabEvents(BrowserTab tab)
+    {
+        tab.TitleChanged += OnTabTitleChanged;
+        tab.UrlChanged += OnTabUrlChanged;
+        tab.LoadingChanged += OnTabLoadingChanged;
+        tab.NewTabRequested += OnTabNewTabRequested;
+        tab.LinkHovered += OnTabLinkHovered;
+        tab.GestureTriggered += OnTabGesture;
+        tab.WebViewFocused += OnTabWebViewFocused;
+        tab.AdBlocked += OnTabAdBlocked;
+        tab.MediaDetected += OnTabMediaDetected;
+        tab.FullscreenRequested += OnTabFullscreenRequested;
+        tab.NativeDownloadStarted += OnTabNativeDownloadStarted;
+        tab.SettingsActionReceived += OnTabSettingsAction;
+        tab.PeekLinkRequested += OnTabPeekLinkRequested;
+        tab.TranslationStateChanged += OnTabTranslationStateChanged;
+        tab.SelectionActionRequested += OnTabSelectionActionRequested;
+        tab.AetherDmDownloadRequested += OnTabAetherDmDownloadRequested;
+        tab.AudioStateChanged += OnTabAudioStateChanged;
+        tab.AutoReloadChanged += OnTabAutoReloadChanged;
+        tab.ContextActionRequested += OnTabContextActionRequested;
+        tab.ShortcutIntercepted += OnTabShortcutIntercepted;
+        tab.EngineCrashed += OnTabEngineCrashed;
+    }
+
+    private void UnwireTabEvents(BrowserTab tab)
+    {
+        tab.TitleChanged -= OnTabTitleChanged;
+        tab.UrlChanged -= OnTabUrlChanged;
+        tab.LoadingChanged -= OnTabLoadingChanged;
+        tab.NewTabRequested -= OnTabNewTabRequested;
+        tab.LinkHovered -= OnTabLinkHovered;
+        tab.GestureTriggered -= OnTabGesture;
+        tab.WebViewFocused -= OnTabWebViewFocused;
+        tab.AdBlocked -= OnTabAdBlocked;
+        tab.MediaDetected -= OnTabMediaDetected;
+        tab.FullscreenRequested -= OnTabFullscreenRequested;
+        tab.NativeDownloadStarted -= OnTabNativeDownloadStarted;
+        tab.SettingsActionReceived -= OnTabSettingsAction;
+        tab.PeekLinkRequested -= OnTabPeekLinkRequested;
+        tab.TranslationStateChanged -= OnTabTranslationStateChanged;
+        tab.SelectionActionRequested -= OnTabSelectionActionRequested;
+        tab.AetherDmDownloadRequested -= OnTabAetherDmDownloadRequested;
+        tab.AudioStateChanged -= OnTabAudioStateChanged;
+        tab.AutoReloadChanged -= OnTabAutoReloadChanged;
+        tab.ContextActionRequested -= OnTabContextActionRequested;
+        tab.ShortcutIntercepted -= OnTabShortcutIntercepted;
+        tab.EngineCrashed -= OnTabEngineCrashed;
+    }
+
+    private static DateTime _lastBrowserProcessRecoveryUtc = DateTime.MinValue;
+
+    private void OnTabEngineCrashed(BrowserTab tab, Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind kind)
+    {
+        if (kind == Microsoft.Web.WebView2.Core.CoreWebView2ProcessFailedKind.BrowserProcessExited)
+        {
+            // BrowserProcessExited fires for every live WebView2 simultaneously — debounce to run once cleanly.
+            var now = DateTime.UtcNow;
+            if ((now - _lastBrowserProcessRecoveryUtc).TotalMilliseconds < 1500)
+                return;
+            _lastBrowserProcessRecoveryUtc = now;
+
+            App.ActivityLog.Log("ERR", "WARN", "WebView2 ana tarayıcı süreci kapandı — tüm sekmeler otomatik kurtarılıyor.");
+            BrowserTab.InvalidateEnvironmentCache();
+
+            foreach (var win in App.OpenWindows.ToList())
+            {
+                win.Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        var active = win.ActiveTab;
+                        foreach (var t in win._tabs)
+                        {
+                            if (t == active)
+                                t.RecreateWebViewAfterCrash(clearEnvCache: false);
+                            else if (!t.IsSleeping)
+                                t.SleepTab();
+                        }
+                        win._splitTab?.RecreateWebViewAfterCrash(clearEnvCache: false);
+                        win.RebuildTabStrips();
+                    }
+                    catch (Exception ex)
+                    {
+                        App.LogError("MainWindow.BrowserProcessRecovery", ex);
+                    }
+                });
+            }
+            return;
+        }
+
+        // Single-tab render crash / unresponsive recovery
+        App.ActivityLog.Log("ERR", "WARN", $"Sekme oluşturma süreci kurtarılıyor ({kind}): {tab.CurrentUrl}");
+        tab.RecreateWebViewAfterCrash(clearEnvCache: false);
+    }
+
+    private void ScheduleSessionSave()
+    {
+        if (IsPrivate) return;
+        _sessionSaveTimer.Stop();
+        _sessionSaveTimer.Start();
+    }
+
+    private void PersistCurrentSession()
+    {
+        if (IsPrivate) return;
+        var states = _tabs
+            .Where(t => t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .Select(t => new SavedTabState
+            {
+                Url = t.CurrentUrl,
+                Title = t.CurrentTitle,
+                IsPinned = t.IsPinned,
+                GroupName = t.GroupName,
+                GroupColor = t.GroupColor,
+                WorkspaceId = t.WorkspaceId,
+                ContainerName = t.ContainerName
+            })
+            .ToList();
+        App.Settings.SaveSession(states, _activeIndex);
+    }
+
+    private void ExitWebFullscreenIfActive(BrowserTab? tabToExit = null)
+    {
+        (tabToExit ?? ActiveTab)?.ExitHtmlFullscreen();
+        if (!_isWebFullscreen) return;
+        _isWebFullscreen = false;
+        ApplyAestheticPreferences();
+        ApplyVerticalTabsMode(App.Settings.Data.VerticalTabs);
+        if (WindowState == WindowState.Maximized && _preFullscreenState == WindowState.Maximized)
+        {
+            // Force WM_GETMINMAXINFO recalculation back from full monitor to work area (above taskbar)
+            WindowState = WindowState.Normal;
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            WindowState = _preFullscreenState;
+        }
+        UpdateWindowChromeForState();
+        HideFullscreenUpdateToast();
+        if (_hasPendingUpdate)
+        {
+            UpdatePillBtn.Visibility = Visibility.Visible;
+            UpdateBanner.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnTabFullscreenRequested(BrowserTab tab, bool enterFullscreen)
+    {
+        if (tab != ActiveTab) return;
+        if (enterFullscreen)
+        {
+            _isWebFullscreen = true;
+            _preFullscreenState = WindowState;
+            RootGrid.RowDefinitions[0].Height = new GridLength(0);
+            RootGrid.RowDefinitions[1].Height = new GridLength(0);
+            BookmarksBarBorder.Visibility = Visibility.Collapsed;
+            UpdateBanner.Visibility = Visibility.Collapsed;
+            VerticalTabsPane.Visibility = Visibility.Collapsed;
+            MediaCenterPane.Visibility = Visibility.Collapsed;
+            SidebarRail.Visibility = Visibility.Collapsed;
+            if (WindowState == WindowState.Maximized)
+            {
+                // Force WM_GETMINMAXINFO recalculation so fullscreen covers full monitor (including taskbar)
+                WindowState = WindowState.Normal;
+            }
+            WindowState = WindowState.Maximized;
+            UpdateWindowChromeForState();
+        }
+        else
+        {
+            ExitWebFullscreenIfActive();
+        }
+        tab.SyncViewportBounds();
+        _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() => tab.SyncViewportBounds()));
+    }
+
+    private void OnTabNativeDownloadStarted(BrowserTab tab, Microsoft.Web.WebView2.Core.CoreWebView2DownloadOperation op)
+    {
+        var fileName = Path.GetFileName(op.ResultFilePath);
+        var item = new DownloadItem
+        {
+            Title = fileName,
+            Kind = DownloadService.CategorizeByExtension(fileName),
+            OutputPath = op.ResultFilePath,
+            Status = "İndiriliyor..."
+        };
+        item.Cts.Token.Register(() => Dispatcher.BeginInvoke(() => { try { op.Cancel(); } catch { } }));
+        _downloads.Items.Insert(0, item);
+        if (App.Settings.Data.MediaCenterAutoOpenOnDownload)
+        {
+            MediaCenterPane.Visibility = Visibility.Visible;
+            ActiveTab?.SyncViewportBounds();
+        }
+
+        op.BytesReceivedChanged += (_, _) =>
+        {
+            long rec = op.BytesReceived;
+            ulong tot = op.TotalBytesToReceive ?? 0;
+            if (tot > 0)
+            {
+                int pct = (int)Math.Clamp((double)rec / tot * 100.0, 0, 100);
+                item.Percent = pct;
+                item.Status = $"İndiriliyor %{pct} ({rec / (1024.0 * 1024.0):F1} / {tot / (1024.0 * 1024.0):F1} MB)";
+            }
+            else
+            {
+                item.Status = $"İndiriliyor ({rec / (1024.0 * 1024.0):F1} MB)";
+            }
+        };
+        op.StateChanged += (_, _) =>
+        {
+            if (op.State == Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Completed)
+            {
+                item.Percent = 100;
+                item.IsDone = true;
+                item.Status = "✓ Tamamlandı";
+            }
+            else if (op.State == Microsoft.Web.WebView2.Core.CoreWebView2DownloadState.Interrupted)
+            {
+                item.IsError = true;
+                item.Status = $"Kesildi ({op.InterruptReason})";
+            }
+        };
+    }
+
+    private void OnTabNewTabRequested(BrowserTab sourceTab, string targetUrl, bool switchTo)
+    {
+        var newTab = AddNewTab(targetUrl, switchTo: false, containerName: sourceTab.ContainerName);
+        if (!string.IsNullOrEmpty(sourceTab.GroupName))
+        {
+            newTab.GroupName = sourceTab.GroupName;
+            newTab.GroupColor = sourceTab.GroupColor;
+        }
+        // Position the newly opened tab right after sourceTab (or at the end of its group) so groups stay contiguous
+        int srcIdx = _tabs.IndexOf(sourceTab);
+        int newIdx = _tabs.IndexOf(newTab);
+        if (srcIdx >= 0 && newIdx >= 0 && newIdx != srcIdx + 1)
+        {
+            int insertPos = srcIdx + 1;
+            if (!string.IsNullOrEmpty(sourceTab.GroupName))
+            {
+                while (insertPos < _tabs.Count &&
+                       _tabs[insertPos] != newTab &&
+                       _tabs[insertPos].WorkspaceId == sourceTab.WorkspaceId &&
+                       _tabs[insertPos].GroupName.Equals(sourceTab.GroupName, StringComparison.OrdinalIgnoreCase))
+                {
+                    insertPos++;
+                }
+            }
+            _tabs.RemoveAt(newIdx);
+            if (newIdx < insertPos) insertPos--;
+            insertPos = Math.Clamp(insertPos, 0, _tabs.Count);
+            _tabs.Insert(insertPos, newTab);
+        }
+
+        if (switchTo) SwitchToTab(_tabs.IndexOf(newTab));
+        else RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+    private void OnTabWebViewFocused(BrowserTab _) => UnfocusUrlBar();
+    private void OnTabAdBlocked(BrowserTab _, string blockedUrl)
+    {
+        App.Settings.Data.TotalAdsBlocked++;
+        ShieldsBtn.Content = $"◈ {App.Settings.Data.TotalAdsBlocked}";
+        if (Uri.TryCreate(blockedUrl, UriKind.Absolute, out var bu))
+            App.ActivityLog.Log("SHIELD", "INFO", $"Reklam/izleyici engellendi: {bu.Host}");
+    }
+
+    public BrowserTab AddNewTab(
+        string url,
+        bool switchTo = true,
+        string containerName = "",
+        bool startSleeping = false,
+        string? initialTitle = null,
+        bool suppressAutoplayOnce = false)
+    {
+        var tab = new BrowserTab(
+            _profileDir,
+            url,
+            _activeWorkspaceId,
+            containerName,
+            startSleeping: startSleeping,
+            initialTitle: initialTitle,
+            suppressAutoplayOnce: suppressAutoplayOnce);
+        WireTabEvents(tab);
+
+        _tabs.Add(tab);
+        tab.Visibility = Visibility.Collapsed;
+        TabContentHost.Children.Add(tab);
+        if (!startSleeping) UiSoundService.Play("tab_open");
+        App.ActivityLog.Log("TAB", "INFO", $"Yeni sekme açıldı{(startSleeping ? " [Uyku]" : "")}{(string.IsNullOrEmpty(containerName) ? "" : $" [Konteyner: {containerName}]")}: {(url.EndsWith("newtab.html") ? "Hızlı Başlangıç" : url)}");
+
+        if (switchTo) SwitchToTab(_tabs.Count - 1);
+        else RebuildTabStrips();
+        return tab;
+    }
+
+    /// <summary>
+    /// Live-adopt an existing BrowserTab from another Aether v2 window with ZERO page reload!
+    /// </summary>
+    public void AdoptLiveTab(BrowserTab tab, int insertIndex = -1, bool switchTo = true)
+    {
+        WireTabEvents(tab);
+        if (insertIndex < 0 || insertIndex > _tabs.Count)
+            insertIndex = _tabs.Count;
+        _tabs.Insert(insertIndex, tab);
+        tab.Visibility = Visibility.Collapsed;
+        TabContentHost.Children.Add(tab);
+
+        if (switchTo) SwitchToTab(insertIndex);
+        else RebuildTabStrips();
+
+        // Smooth Chrome/Brave-style slide-in animation when a tab is re-attached from another window!
+        Dispatcher.BeginInvoke(() =>
+        {
+            int childIdx = FindHorizontalChildIndexForTab(insertIndex);
+            if (childIdx >= 0 && childIdx < HorizontalTabsHost.Children.Count &&
+                HorizontalTabsHost.Children[childIdx] is FrameworkElement fe)
+            {
+                var tt = new TranslateTransform(-16, 6);
+                fe.RenderTransform = tt;
+                fe.Opacity = 0.55;
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                tt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(-16, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+                tt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+                fe.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+            }
+        });
+    }
+
+    /// <summary>
+    /// Remove a live BrowserTab from this window WITHOUT disposing its WebView2 engine.
+    /// </summary>
+    private BrowserTab? ReleaseLiveTab(int index)
+    {
+        if (index < 0 || index >= _tabs.Count) return null;
+        var tab = _tabs[index];
+        UnwireTabEvents(tab);
+        TabContentHost.Children.Remove(tab);
+        _tabs.RemoveAt(index);
+
+        if (_tabs.Count > 0)
+            SwitchToTab(Math.Min(index, _tabs.Count - 1));
+        else
+            _activeIndex = -1;
+        return tab;
+    }
+
+    public void SwitchToTab(int index)
+    {
+        if (index < 0 || index >= _tabs.Count) return;
+        HideTabPreview();
+        var prevTab = ActiveTab;
+        if (prevTab != null && prevTab != _tabs[index] && (_isWebFullscreen || prevTab.IsHtmlFullscreen))
+            ExitWebFullscreenIfActive(prevTab);
+
+        var targetTab = _tabs[index];
+        if (!_isWebFullscreen && targetTab.IsHtmlFullscreen)
+        {
+            targetTab.ExitHtmlFullscreen();
+            _ = Task.Delay(100).ContinueWith(_ => Dispatcher.BeginInvoke(() => targetTab.SyncViewportBounds()));
+        }
+        bool deferHidePrevForAutoPip = false;
+        if (prevTab != null && prevTab != _tabs[index] && !prevTab.IsSleeping)
+        {
+            _ = prevTab.CaptureThumbnailAsync();
+            if (App.Settings.Data.AutoPipOnTabSwitch && prevTab.IsAudible)
+            {
+                deferHidePrevForAutoPip = true;
+                var tabToPip = prevTab;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var pipTask = Dispatcher.InvokeAsync(() => tabToPip.TogglePictureInPictureAsync(enterOnly: true)).Task.Unwrap();
+                        await Task.WhenAny(pipTask, Task.Delay(250));
+                    }
+                    catch { }
+                    Dispatcher.Invoke(() =>
+                    {
+                        if (ActiveTab != tabToPip)
+                            tabToPip.Visibility = Visibility.Collapsed;
+                    });
+                });
+            }
+        }
+
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            if (deferHidePrevForAutoPip && _tabs[i] == prevTab) continue;
+            _tabs[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        _activeIndex = index;
+        var tab = _tabs[index];
+        if (App.Settings.Data.AutoPipOnTabSwitch && !tab.IsSleeping)
+            _ = tab.ExitPictureInPictureAsync();
+        if (tab.WorkspaceId != _activeWorkspaceId)
+        {
+            _activeWorkspaceId = tab.WorkspaceId;
+            UpdateWorkspaceButton();
+        UpdateModeButton();
+        }
+        if (tab.IsSleeping) tab.WakeTab();
+        tab.ResumeTab();
+        tab.LastActiveUtc = DateTime.UtcNow;
+
+        if (prevTab != null && prevTab != tab && !prevTab.IsSleeping &&
+            (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode))
+        {
+            var tabToFreeze = prevTab;
+            _ = Task.Delay(2500).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                if (tabToFreeze != ActiveTab && !tabToFreeze.IsSleeping && !tabToFreeze.IsAudible)
+                    _ = tabToFreeze.SuspendTabAsync();
+            }));
+        }
+
+        UpdateOmniboxForTab(tab);
+        ApplyEffectiveThemeForActiveTab();
+        CheckFocusBlockerForTab(tab);
+        UpdateStoreInstallButton(tab.CurrentUrl);
+        UpdateStarButton();
+        UpdateTranslateButton();
+        UpdateShieldsButton();
+        UpdateVolumeButton();
+        UpdateZoomPill();
+        RefreshCapturedMediaList();
+        UpdateIdmVideoBadge();
+        RebuildTabStrips();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            int ci = FindHorizontalChildIndexForTab(index);
+            if (ci >= 0 && ci < HorizontalTabsHost.Children.Count && HorizontalTabsHost.Children[ci] is FrameworkElement fe)
+                fe.BringIntoView();
+        });
+        ScheduleSessionSave();
+    }
+
+    public void CloseTab(int index)
+    {
+        if (index < 0 || index >= _tabs.Count) return;
+        var tab = _tabs[index];
+        if (tab.IsPinned) return;
+        if (tab == ActiveTab && _isWebFullscreen)
+            ExitWebFullscreenIfActive();
+
+        if (tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            _closedTabs.Push(tab.CurrentUrl);
+
+        if (_tabs.Count == 1)
+        {
+            tab.Navigate(App.Settings.WriteSpeedDialHtml());
+            return;
+        }
+
+        var closedWs = tab.WorkspaceId;
+        var prevActive = ActiveTab;
+        bool closedWasActive = ReferenceEquals(prevActive, tab);
+
+        UiSoundService.Play("tab_close");
+        App.ActivityLog.Log("TAB", "INFO", $"Sekme kapatıldı: {tab.CurrentTitle}");
+        tab.CloseEngine();
+        TabContentHost.Children.Remove(tab);
+        _tabs.RemoveAt(index);
+
+        // If a background tab was closed (e.g. middle-click), stay on the currently active tab!
+        if (!closedWasActive && prevActive != null)
+        {
+            int keptIdx = _tabs.IndexOf(prevActive);
+            if (keptIdx >= 0)
+            {
+                _activeIndex = keptIdx;
+                RebuildTabStrips();
+                ScheduleSessionSave();
+                return;
+            }
+        }
+
+        // Active tab was closed -> follow user's TabCloseBehavior (mru | right | left)!
+        int next = -1;
+        DateTime bestUtc = DateTime.MinValue;
+        var closeBehavior = App.Settings.Data.TabCloseBehavior;
+        if (closeBehavior == "right")
+        {
+            next = Math.Clamp(index, 0, _tabs.Count - 1);
+        }
+        else if (closeBehavior == "left")
+        {
+            next = Math.Clamp(index - 1, 0, _tabs.Count - 1);
+        }
+        else
+        {
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                if (_tabs[i].WorkspaceId == closedWs && _tabs[i].LastActiveUtc > bestUtc)
+                {
+                    bestUtc = _tabs[i].LastActiveUtc;
+                    next = i;
+                }
+            }
+        }
+        // Fallback 1: nearest adjacent tab in the same workspace
+        if (next < 0)
+        {
+            int bestDist = int.MaxValue;
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                if (_tabs[i].WorkspaceId == closedWs)
+                {
+                    int dist = Math.Abs(i - Math.Min(index, _tabs.Count - 1));
+                    if (dist < bestDist) { bestDist = dist; next = i; }
+                }
+            }
+        }
+        // Fallback 2: MRU tab across any workspace, then adjacent
+        if (next < 0)
+        {
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                if (_tabs[i].LastActiveUtc > bestUtc)
+                {
+                    bestUtc = _tabs[i].LastActiveUtc;
+                    next = i;
+                }
+            }
+        }
+        if (next < 0) next = Math.Min(index, _tabs.Count - 1);
+        SwitchToTab(next);
+    }
+
+    private void HorizontalTabsHost_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_dragTabIndex >= 0)
+        {
+            ResetDraggedTabVisual(animate: true);
+            _dragTabIndex = -1;
+            _isDraggingTab = false;
+        }
+    }
+
+    private void HorizontalTabsHost_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_dragTabIndex < 0 || _dragTabIndex >= _tabs.Count) return;
+
+        // Check BOTH WPF button state AND real Win32 hardware button state to prevent stale-click accidental drags!
+        if (e.LeftButton != MouseButtonState.Pressed || !Win11Dwm.IsLeftMouseButtonDown())
+        {
+            ResetDraggedTabVisual(animate: true);
+            if (HorizontalTabsHost.IsMouseCaptured) HorizontalTabsHost.ReleaseMouseCapture();
+            _dragTabIndex = -1;
+            _isDraggingTab = false;
+            return;
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double scaleX = Math.Max(0.5, dpi.DpiScaleX);
+        double scaleY = Math.Max(0.5, dpi.DpiScaleY);
+
+        var curScreen = Win11Dwm.GetCursorScreenPixels();
+        double dxDip = (curScreen.X - _dragStartScreen.X) / scaleX;
+        double dyDip = (curScreen.Y - _dragStartScreen.Y) / scaleY;
+
+        if (!_isDraggingTab && Math.Sqrt(dxDip * dxDip + dyDip * dyDip) < 8.0) return;
+        _isDraggingTab = true;
+
+        long heldMs = Environment.TickCount64 - _dragStartTick;
+        var posInStrip = e.GetPosition(HorizontalTabsHost);
+        double stripH = Math.Max(28.0, HorizontalTabsHost.ActualHeight);
+        double outsideStripY = posInStrip.Y < 0
+            ? -posInStrip.Y
+            : (posInStrip.Y > stripH ? posInStrip.Y - stripH : 0.0);
+
+        // CASE A: Single-tab window -> only start live DragMove if deliberately dragged (never on quick click!)
+        if (_tabs.Count == 1)
+        {
+            if (heldMs < 80 && Math.Sqrt(dxDip * dxDip + dyDip * dyDip) < 16.0) return;
+
+            if (HorizontalTabsHost.IsMouseCaptured) HorizontalTabsHost.ReleaseMouseCapture();
+            _dragTabIndex = -1;
+            _isDraggingTab = false;
+
+            if (WindowState == WindowState.Maximized)
+            {
+                double dipCurX = curScreen.X / scaleX;
+                double dipCurY = curScreen.Y / scaleY;
+                var relX = e.GetPosition(this).X / Math.Max(1, ActualWidth);
+                WindowState = WindowState.Normal;
+                Left = dipCurX - Width * Math.Clamp(relX, 0.1, 0.9);
+                Top = Math.Max(0, dipCurY - 18);
+            }
+
+            RunSingleTabLiveDrag();
+            return;
+        }
+
+        // CASE B: Multi-tab window deliberately pulled clearly out of the tab strip -> smooth Chrome/Brave tear-off!
+        // Requires >=110ms hold AND >=46 DIPs outside the tab bar AND >=58 DIPs vertical travel (prevents ALL accidental click tear-offs!)
+        if (heldMs >= 110 && outsideStripY >= 46.0 && Math.Abs(dyDip) >= 58.0 && Win11Dwm.IsLeftMouseButtonDown())
+        {
+            ResetDraggedTabVisual(animate: false);
+            int dragIdx = _dragTabIndex;
+            if (HorizontalTabsHost.IsMouseCaptured) HorizontalTabsHost.ReleaseMouseCapture();
+            _dragTabIndex = -1;
+            _isDraggingTab = false;
+
+            DetachTabToNewWindow(dragIdx, curScreen, startLiveDrag: true, tabOffsetX: _dragTabOffsetX);
+            return;
+        }
+
+        // Smooth 1:1 horizontal tracking + subtle vertical pull-tension feedback before tear-off
+        int visualChildIdx = FindHorizontalChildIndexForTab(_dragTabIndex);
+        if (visualChildIdx >= 0 && visualChildIdx < HorizontalTabsHost.Children.Count &&
+            HorizontalTabsHost.Children[visualChildIdx] is FrameworkElement draggedFe)
+        {
+            Panel.SetZIndex(draggedFe, 99);
+            double clampedX = Math.Clamp(dxDip, -160.0, 160.0);
+            double pullY = outsideStripY > 6.0
+                ? Math.Sign(dyDip) * Math.Min(10.0, (outsideStripY - 6.0) * 0.25)
+                : 0.0;
+            draggedFe.RenderTransform = new TranslateTransform(clampedX, pullY);
+            draggedFe.Opacity = outsideStripY > 18.0 ? 0.84 : 0.96;
+        }
+
+        // CASE C: Multi-tab horizontal live reorder inside the tab strip (with Chrome/Brave neighbor slide animation!)
+        if (outsideStripY <= 36.0)
+        {
+            for (int target = 0; target < HorizontalTabsHost.Children.Count; target++)
+            {
+                if (target == visualChildIdx) continue;
+                if (HorizontalTabsHost.Children[target] is FrameworkElement fe && fe.Tag is int targetTabIdx)
+                {
+                    if (targetTabIdx < 0 || targetTabIdx >= _tabs.Count || targetTabIdx == _dragTabIndex) continue;
+                    var origin = fe.TranslatePoint(new Point(0, 0), HorizontalTabsHost);
+                    double midX = origin.X + fe.ActualWidth * 0.5;
+                    bool movingRight = targetTabIdx > _dragTabIndex && posInStrip.X >= midX;
+                    bool movingLeft = targetTabIdx < _dragTabIndex && posInStrip.X <= midX;
+                    if (!movingRight && !movingLeft) continue;
+
+                    double swapWidthPx = fe.ActualWidth * scaleX;
+                    int oldDragIdx = _dragTabIndex;
+                    var moved = _tabs[_dragTabIndex];
+                    var targetNeighbor = _tabs[targetTabIdx];
+                    _tabs.RemoveAt(_dragTabIndex);
+                    _tabs.Insert(targetTabIdx, moved);
+                    _activeIndex = targetTabIdx;
+                    _dragTabIndex = targetTabIdx;
+
+                    // Sync tab group membership smoothly on horizontal drag (Chrome/Brave feel!)
+                    var leftNb = targetTabIdx > 0 && _tabs[targetTabIdx - 1].WorkspaceId == _activeWorkspaceId ? _tabs[targetTabIdx - 1] : null;
+                    var rightNb = targetTabIdx + 1 < _tabs.Count && _tabs[targetTabIdx + 1].WorkspaceId == _activeWorkspaceId ? _tabs[targetTabIdx + 1] : null;
+                    if (!string.IsNullOrEmpty(targetNeighbor.GroupName) &&
+                        !moved.GroupName.Equals(targetNeighbor.GroupName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        moved.GroupName = targetNeighbor.GroupName;
+                        moved.GroupColor = targetNeighbor.GroupColor;
+                    }
+                    else if (leftNb != null && rightNb != null &&
+                             !string.IsNullOrEmpty(leftNb.GroupName) &&
+                             leftNb.GroupName.Equals(rightNb.GroupName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        moved.GroupName = leftNb.GroupName;
+                        moved.GroupColor = leftNb.GroupColor;
+                    }
+                    else if (!string.IsNullOrEmpty(moved.GroupName))
+                    {
+                        bool adjacentSame =
+                            (leftNb != null && leftNb.GroupName.Equals(moved.GroupName, StringComparison.OrdinalIgnoreCase)) ||
+                            (rightNb != null && rightNb.GroupName.Equals(moved.GroupName, StringComparison.OrdinalIgnoreCase));
+                        bool othersExist = _tabs.Any(x => x != moved && x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(moved.GroupName, StringComparison.OrdinalIgnoreCase));
+                        if (!adjacentSame && othersExist)
+                        {
+                            moved.GroupName = "";
+                            moved.GroupColor = "";
+                        }
+                    }
+
+                    // Shift anchor by exact swapped tab width so dragged tab stays glued 1:1 under cursor!
+                    _dragStartScreen = new Point(
+                        _dragStartScreen.X + (movingRight ? swapWidthPx : -swapWidthPx),
+                        _dragStartScreen.Y);
+                    RebuildTabStrips();
+                    ScheduleSessionSave();
+
+                    // Animate the displaced neighbor sliding smoothly into its new position (Chrome/Brave signature feel!)
+                    int displacedChildIdx = FindHorizontalChildIndexForTab(oldDragIdx);
+                    if (displacedChildIdx >= 0 && displacedChildIdx < HorizontalTabsHost.Children.Count &&
+                        HorizontalTabsHost.Children[displacedChildIdx] is FrameworkElement displacedFe)
+                    {
+                        double fromX = movingRight ? fe.ActualWidth * 0.7 : -fe.ActualWidth * 0.7;
+                        var slide = new TranslateTransform(fromX, 0);
+                        displacedFe.RenderTransform = slide;
+                        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                        slide.BeginAnimation(TranslateTransform.XProperty,
+                            new System.Windows.Media.Animation.DoubleAnimation(fromX, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    private int FindHorizontalChildIndexForTab(int tabIndex)
+    {
+        for (int i = 0; i < HorizontalTabsHost.Children.Count; i++)
+            if (HorizontalTabsHost.Children[i] is FrameworkElement fe && fe.Tag is int ti && ti == tabIndex)
+                return i;
+        return -1;
+    }
+
+    private void ResetDraggedTabVisual(bool animate)
+    {
+        int childIdx = FindHorizontalChildIndexForTab(_dragTabIndex);
+        if (childIdx < 0 || childIdx >= HorizontalTabsHost.Children.Count) return;
+        if (HorizontalTabsHost.Children[childIdx] is not FrameworkElement fe) return;
+        Panel.SetZIndex(fe, 0);
+        if (!animate)
+        {
+            fe.RenderTransform = Transform.Identity;
+            fe.Opacity = 1.0;
+            return;
+        }
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        fe.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+        if (fe.RenderTransform is TranslateTransform directTt)
+        {
+            directTt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+            directTt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        }
+        else if (fe.RenderTransform is TransformGroup tg)
+        {
+            foreach (var child in tg.Children)
+            {
+                if (child is TranslateTransform tt)
+                {
+                    tt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+                    tt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+                }
+                else if (child is ScaleTransform st)
+                {
+                    st.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+                    st.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+                }
+            }
+        }
+        else
+        {
+            fe.RenderTransform = Transform.Identity;
+        }
+    }
+
+    private void HorizontalTabsHost_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        ResetDraggedTabVisual(animate: true);
+        if (HorizontalTabsHost.IsMouseCaptured) HorizontalTabsHost.ReleaseMouseCapture();
+        _dragTabIndex = -1;
+        _isDraggingTab = false;
+    }
+
+    private (MainWindow Target, int InsertIndex)? FindTargetWindowForDrop(Point screenPx)
+    {
+        foreach (var other in App.OpenWindows.ToList())
+        {
+            if (other == this || !other.IsVisible || other.IsPrivate != IsPrivate) continue;
+            try
+            {
+                var pInOther = other.PointFromScreen(screenPx);
+                if (pInOther.X >= -24 && pInOther.X <= other.ActualWidth + 24 && pInOther.Y >= -30 && pInOther.Y <= 84)
+                {
+                    // Compute exact insertion tab index based on cursor X over target's tab bar
+                    int insertIdx = other._tabs.Count;
+                    var pInStrip = other.HorizontalTabsHost.PointFromScreen(screenPx);
+                    for (int i = 0; i < other.HorizontalTabsHost.Children.Count; i++)
+                    {
+                        if (other.HorizontalTabsHost.Children[i] is FrameworkElement fe && fe.Tag is int ti)
+                        {
+                            var origin = fe.TranslatePoint(new Point(0, 0), other.HorizontalTabsHost);
+                            if (pInStrip.X < origin.X + fe.ActualWidth * 0.5)
+                            {
+                                insertIdx = ti;
+                                break;
+                            }
+                        }
+                    }
+                    return (other, insertIdx);
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private void ShowTabDockIndicator(int insertIdx)
+    {
+        try
+        {
+            double x = 140;
+            if (HorizontalTabsHost.Children.Count > 0)
+            {
+                int visualIdx = FindHorizontalChildIndexForTab(insertIdx);
+                if (visualIdx >= 0 && visualIdx < HorizontalTabsHost.Children.Count && HorizontalTabsHost.Children[visualIdx] is FrameworkElement fe)
+                    x = fe.TranslatePoint(new Point(0, 0), RootGrid).X - 2;
+                else if (HorizontalTabsHost.Children[^1] is FrameworkElement lastFe)
+                    x = lastFe.TranslatePoint(new Point(lastFe.ActualWidth, 0), RootGrid).X + 2;
+            }
+
+            double barX = Math.Max(8, x);
+            double pillX = Math.Clamp(x + 8, 12, Math.Max(12, ActualWidth - 260));
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+
+            if (TabDockOverlay.Visibility != Visibility.Visible)
+            {
+                Canvas.SetLeft(TabInsertBar, barX);
+                Canvas.SetLeft(TabDockPill, pillX);
+                TabDockOverlay.Opacity = 0;
+                TabDockOverlay.Visibility = Visibility.Visible;
+                TabDockOverlay.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1.0, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
+            }
+            else
+            {
+                TabInsertBar.BeginAnimation(Canvas.LeftProperty, new System.Windows.Media.Animation.DoubleAnimation(barX, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
+                TabDockPill.BeginAnimation(Canvas.LeftProperty, new System.Windows.Media.Animation.DoubleAnimation(pillX, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
+            }
+
+            // Brave/Chrome-style live animated tab-strip gap: slide tabs at >= insertIdx smoothly right!
+            if (_currentDockGapIndex != insertIdx)
+            {
+                _currentDockGapIndex = insertIdx;
+                for (int i = 0; i < HorizontalTabsHost.Children.Count; i++)
+                {
+                    if (HorizontalTabsHost.Children[i] is not FrameworkElement childFe) continue;
+                    bool shiftRight = childFe.Tag is int ti && ti >= insertIdx;
+                    double targetX = shiftRight ? 34.0 : 0.0;
+                    if (childFe.RenderTransform is not TranslateTransform tt)
+                    {
+                        tt = new TranslateTransform(0, 0);
+                        childFe.RenderTransform = tt;
+                    }
+                    tt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(targetX, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void HideTabDockIndicator()
+    {
+        TabDockOverlay.Visibility = Visibility.Collapsed;
+        if (_currentDockGapIndex != -1)
+        {
+            _currentDockGapIndex = -1;
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            for (int i = 0; i < HorizontalTabsHost.Children.Count; i++)
+            {
+                if (HorizontalTabsHost.Children[i] is FrameworkElement childFe && childFe.RenderTransform is TranslateTransform tt)
+                    tt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
+            }
+        }
+    }
+
+    private void ClearAllDockIndicators()
+    {
+        if (_highlightedDockTarget != null)
+        {
+            _highlightedDockTarget.HideTabDockIndicator();
+            _highlightedDockTarget = null;
+        }
+    }
+
+    private void OnWindowLocationChangedForDocking(object? sender, EventArgs e)
+    {
+        if (!_isSingleTabDragging || _tabs.Count != 1) return;
+        var curPt = Win11Dwm.GetCursorScreenPixels();
+        var hit = FindTargetWindowForDrop(curPt);
+        if (hit != null)
+        {
+            if (_highlightedDockTarget != null && _highlightedDockTarget != hit.Value.Target)
+                _highlightedDockTarget.HideTabDockIndicator();
+            _highlightedDockTarget = hit.Value.Target;
+            _highlightedDockTarget.ShowTabDockIndicator(hit.Value.InsertIndex);
+        }
+        else
+        {
+            ClearAllDockIndicators();
+        }
+    }
+
+    private void RunSingleTabLiveDrag()
+    {
+        _isSingleTabDragging = true;
+        try
+        {
+            DragMove();
+        }
+        catch { }
+        finally
+        {
+            _isSingleTabDragging = false;
+            ClearAllDockIndicators();
+        }
+        var dropPt = Win11Dwm.GetCursorScreenPixels();
+        TryMergeSingleTabAtScreenPoint(dropPt);
+    }
+
+    private void TryMergeSingleTabAtScreenPoint(Point screenPx)
+    {
+        if (_tabs.Count != 1) return;
+        ClearAllDockIndicators();
+        var hit = FindTargetWindowForDrop(screenPx);
+        if (hit == null) return;
+
+        var liveTab = ReleaseLiveTab(0);
+        if (liveTab == null) return;
+        hit.Value.Target.HideTabDockIndicator();
+        hit.Value.Target.AdoptLiveTab(liveTab, hit.Value.InsertIndex, switchTo: true);
+        hit.Value.Target.Activate();
+        Close();
+    }
+
+    private void DetachTabToNewWindow(int index, Point cursorScreenPx, bool startLiveDrag = false, double tabOffsetX = 90)
+    {
+        if (index < 0 || index >= _tabs.Count || _tabs.Count <= 1) return;
+        var liveTab = ReleaseLiveTab(index);
+        if (liveTab == null) return;
+
+        var win = new MainWindow(isPrivate: IsPrivate, adoptedTab: liveTab);
+        win.WindowStartupLocation = WindowStartupLocation.Manual;
+        win.Width = Math.Min(1200, Math.Max(840, ActualWidth * 0.82));
+        win.Height = Math.Min(780, Math.Max(560, ActualHeight * 0.82));
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double dipX = cursorScreenPx.X / Math.Max(0.5, dpi.DpiScaleX);
+        double dipY = cursorScreenPx.Y / Math.Max(0.5, dpi.DpiScaleY);
+        // Position the detached window so the tab stays glued to the exact pixel under the cursor!
+        double clampedOffset = Math.Clamp(tabOffsetX, 40, 220);
+        win.Left = dipX - (54 + clampedOffset);
+        win.Top = Math.Max(0, dipY - 18);
+        win.Opacity = 0.82;
+
+        win.Show();
+        win.Activate();
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        win.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.82, 1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+
+        if (startLiveDrag && Win11Dwm.IsLeftMouseButtonDown())
+        {
+            win.Dispatcher.BeginInvoke(() =>
+            {
+                if (Win11Dwm.IsLeftMouseButtonDown())
+                    win.RunSingleTabLiveDrag();
+            });
+        }
+    }
+
+    private void RebuildTabStrips()
+    {
+        HorizontalTabsHost.Children.Clear();
+        VerticalTabsList.SelectionChanged -= VerticalTabsList_SelectionChanged;
+        VerticalTabsList.Items.Clear();
+
+        var renderedGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var renderedVerticalGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static Color ParseHexOrDefault(string? hex, Color fallback)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return fallback;
+            try { return (Color)ColorConverter.ConvertFromString(hex); }
+            catch { return fallback; }
+        }
+
+        ContextMenu BuildGroupContextMenu(string grpName, string curColorHex, bool isCollapsed)
+        {
+            var grpMenu = new ContextMenu();
+            var mAddTab = new MenuItem { Header = "Gruba Yeni Sekme Ekle" };
+            mAddTab.Click += (_, _) =>
+            {
+                var nt = AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: false);
+                AssignTabToGroup(nt, grpName, curColorHex);
+                _collapsedTabGroups.Remove(grpName);
+                SwitchToTab(_tabs.IndexOf(nt));
+            };
+            grpMenu.Items.Add(mAddTab);
+
+            var mEditGrp = new MenuItem { Header = "Grup Rengi ve Adını Düzenle..." };
+            mEditGrp.Click += (_, _) => OpenCustomGroupDialog(grpName, curColorHex, singleTab: null);
+            grpMenu.Items.Add(mEditGrp);
+
+            var mMoveLeft = new MenuItem { Header = "Grubu Sola Taşı" };
+            mMoveLeft.Click += (_, _) => MoveTabGroupByOffset(grpName, -1);
+            grpMenu.Items.Add(mMoveLeft);
+
+            var mMoveRight = new MenuItem { Header = "Grubu Sağa Taşı" };
+            mMoveRight.Click += (_, _) => MoveTabGroupByOffset(grpName, +1);
+            grpMenu.Items.Add(mMoveRight);
+
+            var mToggleCol = new MenuItem { Header = isCollapsed ? "Grubu Aç" : "Grubu Katla" };
+            mToggleCol.Click += (_, _) =>
+            {
+                if (_collapsedTabGroups.Contains(grpName)) _collapsedTabGroups.Remove(grpName);
+                else _collapsedTabGroups.Add(grpName);
+                RebuildTabStrips();
+            };
+            grpMenu.Items.Add(mToggleCol);
+            grpMenu.Items.Add(new Separator());
+
+            var mUngrp = new MenuItem { Header = "Grubu Dağıt (Sekmeleri Kapatma)" };
+            mUngrp.Click += (_, _) =>
+            {
+                foreach (var x in _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(grpName, StringComparison.OrdinalIgnoreCase)))
+                { x.GroupName = ""; x.GroupColor = ""; }
+                _collapsedTabGroups.Remove(grpName);
+                RebuildTabStrips();
+                ScheduleSessionSave();
+            };
+            grpMenu.Items.Add(mUngrp);
+
+            var mCloseGrp = new MenuItem { Header = "Grubu ve Sekmelerini Kapat" };
+            mCloseGrp.Click += (_, _) =>
+            {
+                var toClose = _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(grpName, StringComparison.OrdinalIgnoreCase) && !x.IsPinned).ToList();
+                _collapsedTabGroups.Remove(grpName);
+                foreach (var x in toClose)
+                {
+                    int ti = _tabs.IndexOf(x);
+                    if (ti >= 0) CloseTab(ti);
+                }
+                ScheduleSessionSave();
+            };
+            grpMenu.Items.Add(mCloseGrp);
+            return grpMenu;
+        }
+
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            int idx = i;
+            var t = _tabs[i];
+            if (t.WorkspaceId != _activeWorkspaceId) continue;
+            bool active = i == _activeIndex;
+
+            // Collapsible Tab Group Header Pill (1-click collapse/expand!)
+            if (!string.IsNullOrEmpty(t.GroupName))
+            {
+                bool isCollapsed = _collapsedTabGroups.Contains(t.GroupName);
+                var grpName = t.GroupName;
+                var curColorHex = string.IsNullOrWhiteSpace(t.GroupColor) ? "#8F95F7" : t.GroupColor;
+                var gc = ParseHexOrDefault(curColorHex, Color.FromRgb(143, 149, 247));
+                var grpColor = new SolidColorBrush(gc);
+                var grpTintBg = new SolidColorBrush(Color.FromArgb(44, gc.R, gc.G, gc.B));
+
+                if (renderedGroups.Add(t.GroupName))
+                {
+                    int grpCount = _tabs.Count(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(t.GroupName, StringComparison.OrdinalIgnoreCase));
+                    var grpBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["PillButton"],
+                        Content = isCollapsed ? $"▸ {grpName} ({grpCount})" : $"▾ {grpName}",
+                        Height = 24,
+                        Padding = new Thickness(9, 0, 9, 0),
+                        Margin = new Thickness(4, 0, 4, 4),
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Background = grpTintBg,
+                        Foreground = grpColor,
+                        BorderBrush = grpColor,
+                        BorderThickness = new Thickness(1),
+                        FontSize = 11,
+                        FontWeight = FontWeights.SemiBold,
+                        Cursor = Cursors.Hand,
+                        AllowDrop = true,
+                        Tag = grpName,
+                        ToolTip = isCollapsed
+                            ? $"'{grpName}' grubunu aç ({grpCount} sekme) • Sürükleyerek sırala • Sağ tık: Seçenekler"
+                            : $"'{grpName}' grubunu katla • Sürükleyerek sırala • Sağ tık: Seçenekler"
+                    };
+                    Point grpDragStart = default;
+                    bool grpDragged = false;
+                    grpBtn.PreviewMouseLeftButtonDown += (_, me) => { grpDragStart = me.GetPosition(null); grpDragged = false; };
+                    grpBtn.PreviewMouseMove += (_, me) =>
+                    {
+                        if (me.LeftButton != MouseButtonState.Pressed) return;
+                        var cur = me.GetPosition(null);
+                        if (Math.Abs(cur.X - grpDragStart.X) > 10)
+                        {
+                            grpDragged = true;
+                            DragDrop.DoDragDrop(grpBtn, "AETHER_GROUP:" + grpName, DragDropEffects.Move);
+                        }
+                    };
+                    grpBtn.DragOver += (_, de) =>
+                    {
+                        if (de.Data.GetDataPresent(DataFormats.StringFormat) &&
+                            (de.Data.GetData(DataFormats.StringFormat) as string)?.StartsWith("AETHER_GROUP:") == true)
+                        {
+                            de.Effects = DragDropEffects.Move;
+                            de.Handled = true;
+                        }
+                    };
+                    grpBtn.Drop += (_, de) =>
+                    {
+                        if (de.Data.GetDataPresent(DataFormats.StringFormat) &&
+                            de.Data.GetData(DataFormats.StringFormat) is string payload &&
+                            payload.StartsWith("AETHER_GROUP:"))
+                        {
+                            var srcGroup = payload["AETHER_GROUP:".Length..];
+                            MoveTabGroupBefore(srcGroup, grpName);
+                            de.Handled = true;
+                        }
+                    };
+                    grpBtn.Click += (_, _) =>
+                    {
+                        if (grpDragged) { grpDragged = false; return; }
+                        if (_collapsedTabGroups.Contains(grpName)) _collapsedTabGroups.Remove(grpName);
+                        else _collapsedTabGroups.Add(grpName);
+                        RebuildTabStrips();
+                    };
+                    grpBtn.ContextMenu = BuildGroupContextMenu(grpName, curColorHex, isCollapsed);
+                    HorizontalTabsHost.Children.Add(grpBtn);
+                }
+
+                // Vertical Tab Group Header Row
+                if (renderedVerticalGroups.Add(t.GroupName))
+                {
+                    int grpCount = _tabs.Count(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(t.GroupName, StringComparison.OrdinalIgnoreCase));
+                    var vGrpBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["PillButton"],
+                        Content = isCollapsed ? $"▸ {grpName} ({grpCount})" : $"▾ {grpName} ({grpCount})",
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Left,
+                        Height = 26,
+                        Padding = new Thickness(8, 0, 8, 0),
+                        Background = grpTintBg,
+                        Foreground = grpColor,
+                        BorderBrush = grpColor,
+                        BorderThickness = new Thickness(1),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Cursor = Cursors.Hand,
+                        ContextMenu = BuildGroupContextMenu(grpName, curColorHex, isCollapsed)
+                    };
+                    vGrpBtn.Click += (_, _) =>
+                    {
+                        if (_collapsedTabGroups.Contains(grpName)) _collapsedTabGroups.Remove(grpName);
+                        else _collapsedTabGroups.Add(grpName);
+                        RebuildTabStrips();
+                    };
+                    var vGrpItem = new ListBoxItem
+                    {
+                        Content = vGrpBtn,
+                        Tag = -1,
+                        Padding = new Thickness(2, 4, 2, 2),
+                        Focusable = false,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch
+                    };
+                    VerticalTabsList.Items.Add(vGrpItem);
+                }
+
+                if (isCollapsed && !active) continue;
+            }
+
+            // Prefix badges (monochrome dark-fantasy glyphs, no cartoon emojis)
+            var prefix = (t.IsPinned ? "• " : "") +
+                         (t.IsSleeping ? "⏾ " : "") +
+                         (t.IsMuted ? "⊘ " : (t.VolumePercent > 100 ? $"◉{t.VolumePercent}% " : ""));
+            var title = t.CurrentTitle ?? "Yeni Sekme";
+            int maxChars = App.Settings.Data.TabMaxWidth switch { <= 160 => 13, >= 250 => 28, _ => 20 };
+            var shortTitle = title.Length > (t.IsPinned ? 10 : maxChars) ? title[..(t.IsPinned ? 10 : maxChars)] + "…" : title;
+
+            // Horizontal Tab Pill (respects TabStyle: brave | pill | minimal)
+            var tabStyle = App.Settings.Data.TabStyle;
+            CornerRadius tabCorner;
+            Thickness tabBorderThick;
+            Thickness tabMargin;
+            double tabHeight;
+            Brush tabBg;
+            Brush tabBorderBrush;
+
+            if (tabStyle == "pill")
+            {
+                tabCorner = new CornerRadius(10);
+                tabBorderThick = active ? new Thickness(1) : new Thickness(0);
+                tabMargin = new Thickness(0, 4, 4, 4);
+                tabHeight = 29;
+                tabBg = active ? (Brush)Application.Current.Resources["CardBrush"] : Brushes.Transparent;
+                tabBorderBrush = active ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.Transparent;
+            }
+            else if (tabStyle == "minimal")
+            {
+                tabCorner = new CornerRadius(4, 4, 0, 0);
+                tabBorderThick = active ? new Thickness(0, 0, 0, 2) : new Thickness(0);
+                tabMargin = new Thickness(0, 0, 3, 0);
+                tabHeight = 34;
+                tabBg = Brushes.Transparent;
+                tabBorderBrush = active ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.Transparent;
+            }
+            else if (tabStyle == "gx")
+            {
+                tabCorner = new CornerRadius(3, 3, 0, 0);
+                tabBorderThick = active ? new Thickness(0, 2.5, 0, 0) : new Thickness(0);
+                tabMargin = new Thickness(0, 0, 3, 0);
+                tabHeight = 35;
+                tabBg = active ? (Brush)Application.Current.Resources["CardBrush"] : Brushes.Transparent;
+                tabBorderBrush = active ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.Transparent;
+            }
+            else
+            {
+                tabCorner = new CornerRadius(10, 10, 0, 0);
+                tabBorderThick = active ? new Thickness(0, 2, 0, 0) : new Thickness(0);
+                tabMargin = new Thickness(0, 0, 2, 0);
+                tabHeight = 35;
+                tabBg = active ? (Brush)Application.Current.Resources["SurfaceBrush"] : Brushes.Transparent;
+                tabBorderBrush = active ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.Transparent;
+            }
+
+            bool isMultiSel = _selectedTabs.Contains(t);
+            bool hasContainer = !string.IsNullOrWhiteSpace(t.ContainerName);
+            var containerDef = hasContainer ? App.Settings.GetContainerDef(t.ContainerName) : null;
+            Color? containerCol = hasContainer ? ParseHexOrDefault(containerDef!.Color, Color.FromRgb(56, 189, 248)) : null;
+            Color? groupCol = !string.IsNullOrWhiteSpace(t.GroupName) ? ParseHexOrDefault(t.GroupColor, Color.FromRgb(143, 149, 247)) : null;
+
+            // Give grouped or container tabs a subtle color-coded top/bottom indicator
+            if (!isMultiSel)
+            {
+                if (groupCol.HasValue)
+                {
+                    tabBorderBrush = new SolidColorBrush(groupCol.Value);
+                    tabBorderThick = active ? new Thickness(0, 2.5, 0, 0) : new Thickness(0, 2, 0, 0);
+                }
+                else if (containerCol.HasValue)
+                {
+                    tabBorderBrush = new SolidColorBrush(containerCol.Value);
+                    tabBorderThick = active ? new Thickness(0, 0, 0, 2.5) : new Thickness(0, 0, 0, 2);
+                }
+            }
+
+            var tabBorder = new Border
+            {
+                Tag = idx,
+                Background = tabBg,
+                BorderBrush = isMultiSel ? (Brush)Application.Current.Resources["AccentBrightBrush"] : tabBorderBrush,
+                BorderThickness = isMultiSel ? new Thickness(1.5) : tabBorderThick,
+                CornerRadius = tabCorner,
+                Padding = new Thickness(10, 0, 8, 0),
+                Height = tabHeight,
+                Margin = tabMargin,
+                Cursor = Cursors.Hand,
+                AllowDrop = true,
+                Opacity = (t.IsSleeping && !active && App.Settings.Data.SleepFadeVisual) ? 0.56 : 1.0,
+                ToolTip = (hasContainer ? $"[{containerDef!.Icon} {containerDef.Name} Konteyneri] " : "") +
+                          (!string.IsNullOrEmpty(t.GroupName) ? $"[Grup: {t.GroupName}] " : "") +
+                          (t.IsSleeping ? $"💤 Uyku Modunda (RAM tasarrufu) — {title}" : title)
+            };
+            tabBorder.DragOver += (_, de) =>
+            {
+                if (de.Data.GetDataPresent(DataFormats.StringFormat) &&
+                    (de.Data.GetData(DataFormats.StringFormat) as string)?.StartsWith("AETHER_GROUP:") == true)
+                {
+                    de.Effects = DragDropEffects.Move;
+                    tabBorder.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+                    tabBorder.BorderThickness = new Thickness(2, 0, 0, 0);
+                }
+                else if (HasSupportedDropPayload(de.Data))
+                {
+                    de.Effects = DragDropEffects.Copy;
+                    tabBorder.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+                    tabBorder.BorderThickness = new Thickness(1.5);
+                }
+                else de.Effects = DragDropEffects.None;
+                de.Handled = true;
+            };
+            tabBorder.DragLeave += (_, _) =>
+            {
+                tabBorder.BorderBrush = tabBorderBrush;
+                tabBorder.BorderThickness = tabBorderThick;
+            };
+            tabBorder.Drop += (_, de) =>
+            {
+                tabBorder.BorderBrush = tabBorderBrush;
+                tabBorder.BorderThickness = tabBorderThick;
+                if (de.Data.GetDataPresent(DataFormats.StringFormat) &&
+                    de.Data.GetData(DataFormats.StringFormat) is string payload &&
+                    payload.StartsWith("AETHER_GROUP:"))
+                {
+                    var srcGroup = payload["AETHER_GROUP:".Length..];
+                    MoveTabGroupBeforeTabIndex(srcGroup, idx);
+                    de.Handled = true;
+                    return;
+                }
+                if (HandleDropPayload(de.Data, targetTabIndex: idx))
+                    de.Handled = true;
+            };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (hasContainer && containerCol.HasValue)
+            {
+                row.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(46, containerCol.Value.R, containerCol.Value.G, containerCol.Value.B)),
+                    BorderBrush = new SolidColorBrush(containerCol.Value),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(4, 0, 4, 0),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = $"{containerDef!.Icon} {containerDef.Name}",
+                        Foreground = new SolidColorBrush(containerCol.Value),
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                });
+            }
+            if (t.Favicon != null)
+                row.Children.Add(new Image { Source = t.Favicon, Width = 14, Height = 14, Margin = new Thickness(0, 0, 6, 0) });
+
+            // Live Animated 3-Bar Audio Wave Indicator (click to mute/unmute!)
+            if (t.IsAudible && !t.IsMuted)
+                row.Children.Add(BuildLiveAudioWave(t));
+
+            var fg = groupCol.HasValue
+                ? new SolidColorBrush(groupCol.Value)
+                : (active ? Brushes.White : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")));
+
+            row.Children.Add(new TextBlock
+            {
+                Text = prefix + shortTitle,
+                Foreground = fg,
+                FontSize = 12,
+                FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            if (t.AutoReloadSeconds > 0)
+            {
+                row.Children.Add(new TextBlock
+                {
+                    Text = $" ↻{t.AutoReloadRemaining}s",
+                    Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 0, 0)
+                });
+            }
+
+            var closeMode = App.Settings.Data.TabCloseMode;
+            bool showClose = !t.IsPinned && (closeMode == "always" || (closeMode == "active_only" && active));
+            if (showClose)
+            {
+                var closeBtn = new Button
+                {
+                    Content = "×",
+                    Background = Brushes.Transparent,
+                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")),
+                    BorderThickness = new Thickness(0),
+                    FontSize = 14,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Padding = new Thickness(3, 0, 3, 0),
+                    Cursor = Cursors.Hand
+                };
+                closeBtn.Click += (_, e) => { e.Handled = true; CloseTab(idx); };
+                row.Children.Add(closeBtn);
+            }
+
+            tabBorder.Child = row;
+            tabBorder.MouseEnter += (_, _) => { if (App.Settings.Data.ShowTabHoverPreview) ShowTabPreview(tabBorder, t); };
+            tabBorder.MouseLeave += (_, _) => HideTabPreview();
+            tabBorder.MouseLeftButtonDown += (s, e) =>
+            {
+                HideTabPreview();
+                if (e.ClickCount >= 2) { e.Handled = true; return; }
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+                {
+                    if (!_selectedTabs.Add(t)) _selectedTabs.Remove(t);
+                    RebuildTabStrips();
+                    e.Handled = true;
+                    return;
+                }
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && _activeIndex >= 0)
+                {
+                    int a = Math.Min(_activeIndex, idx), b = Math.Max(_activeIndex, idx);
+                    for (int k = a; k <= b; k++) _selectedTabs.Add(_tabs[k]);
+                    RebuildTabStrips();
+                    e.Handled = true;
+                    return;
+                }
+                if (_selectedTabs.Count > 0) _selectedTabs.Clear();
+                var downPt = Win11Dwm.GetCursorScreenPixels();
+                var downOffset = e.GetPosition(tabBorder).X;
+                if (idx != _activeIndex) SwitchToTab(idx);
+                // Only arm drag + capture mouse if the physical left button is STILL held after SwitchToTab()!
+                // Prevents fast clicks + downward wrist movement from ever accidentally tearing off a tab!
+                if (Win11Dwm.IsLeftMouseButtonDown())
+                {
+                    _dragTabIndex = idx;
+                    _dragStartScreen = downPt;
+                    _dragStartTick = Environment.TickCount64;
+                    _dragTabOffsetX = downOffset;
+                    _isDraggingTab = false;
+                    HorizontalTabsHost.CaptureMouse();
+                }
+                else
+                {
+                    _dragTabIndex = -1;
+                    _isDraggingTab = false;
+                }
+                e.Handled = true;
+            };
+            tabBorder.MouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(idx); e.Handled = true; } };
+            // Lazy ContextMenu: only allocate 18+ MenuItems when user actually right-clicks (cuts RebuildTabStrips GC by ~80%!)
+            tabBorder.ContextMenu = new ContextMenu();
+            tabBorder.ContextMenuOpening += (s, _) =>
+            {
+                if (s is Border b && idx >= 0 && idx < _tabs.Count)
+                    b.ContextMenu = BuildTabContextMenu(idx);
+            };
+            HorizontalTabsHost.Children.Add(tabBorder);
+
+            // Vertical Tab Item (stores real _tabs index in Tag so Workspaces never mismatch!)
+            var vRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (hasContainer && containerCol.HasValue)
+            {
+                vRow.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(46, containerCol.Value.R, containerCol.Value.G, containerCol.Value.B)),
+                    BorderBrush = new SolidColorBrush(containerCol.Value),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(3, 0, 3, 0),
+                    Margin = new Thickness(0, 0, 5, 0),
+                    Child = new TextBlock { Text = containerDef!.Icon, FontSize = 10, Foreground = new SolidColorBrush(containerCol.Value) }
+                });
+            }
+            if (t.Favicon != null)
+                vRow.Children.Add(new Image { Source = t.Favicon, Width = 14, Height = 14, Margin = new Thickness(0, 0, 6, 0) });
+            vRow.Children.Add(new TextBlock { Text = prefix + title, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis, Width = groupCol.HasValue ? 148 : 162 });
+            var vItem = new ListBoxItem
+            {
+                Content = vRow,
+                Tag = idx,
+                Padding = new Thickness(groupCol.HasValue ? 14 : 6, 6, 6, 6),
+                BorderBrush = groupCol.HasValue ? new SolidColorBrush(groupCol.Value) : (containerCol.HasValue ? new SolidColorBrush(containerCol.Value) : Brushes.Transparent),
+                BorderThickness = (groupCol.HasValue || containerCol.HasValue) ? new Thickness(2.5, 0, 0, 0) : new Thickness(0),
+                ContextMenu = new ContextMenu()
+            };
+            vItem.ContextMenuOpening += (s, _) =>
+            {
+                if (s is ListBoxItem li && idx >= 0 && idx < _tabs.Count)
+                    li.ContextMenu = BuildTabContextMenu(idx);
+            };
+            vItem.PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { CloseTab(idx); e.Handled = true; } };
+            VerticalTabsList.Items.Add(vItem);
+            if (active) VerticalTabsList.SelectedItem = vItem;
+        }
+
+        VerticalTabsList.SelectionChanged += VerticalTabsList_SelectionChanged;
+    }
+
+    private ContextMenu BuildTabContextMenu(int idx)
+    {
+        var tab = _tabs[idx];
+        var m = new ContextMenu();
+        if (_selectedTabs.Count > 1)
+        {
+            var selSnap = _selectedTabs.ToList();
+            var mSelSleep = new MenuItem { Header = $"Seçili {selSnap.Count} Sekmeyi Uyut" };
+            mSelSleep.Click += (_, _) => { foreach (var st in selSnap) if (st != ActiveTab && !st.IsPinned) st.SleepTab(); _selectedTabs.Clear(); RebuildTabStrips(); };
+            var mSelClose = new MenuItem { Header = $"Seçili {selSnap.Count} Sekmeyi Kapat" };
+            mSelClose.Click += (_, _) => { foreach (var st in selSnap) { int ti = _tabs.IndexOf(st); if (ti >= 0 && !st.IsPinned) CloseTab(ti); } _selectedTabs.Clear(); };
+            var mSelClear = new MenuItem { Header = "Seçimi Temizle" };
+            mSelClear.Click += (_, _) => { _selectedTabs.Clear(); RebuildTabStrips(); };
+            m.Items.Add(mSelSleep); m.Items.Add(mSelClose); m.Items.Add(mSelClear);
+            m.Items.Add(new Separator());
+        }
+
+        var mPin = new MenuItem { Header = tab.IsPinned ? "Sabitlemeyi Kaldır" : "Sekmeyi Sabitle" };
+        mPin.Click += (_, _) =>
+        {
+            tab.IsPinned = !tab.IsPinned;
+            if (tab.IsPinned)
+            {
+                _tabs.RemoveAt(idx);
+                int pos = _tabs.Count(x => x.IsPinned);
+                _tabs.Insert(pos, tab);
+                _activeIndex = _tabs.IndexOf(ActiveTab ?? tab);
+            }
+            RebuildTabStrips();
+        };
+        m.Items.Add(mPin);
+
+        var mDup = new MenuItem { Header = "Sekmeyi Çoğalt" };
+        mDup.Click += (_, _) =>
+        {
+            var dup = AddNewTab(tab.CurrentUrl, switchTo: false, containerName: tab.ContainerName);
+            if (!string.IsNullOrEmpty(tab.GroupName))
+            {
+                AssignTabToGroup(dup, tab.GroupName, tab.GroupColor);
+            }
+            else
+            {
+                int srcI = _tabs.IndexOf(tab);
+                int dupI = _tabs.IndexOf(dup);
+                if (srcI >= 0 && dupI >= 0 && dupI != srcI + 1)
+                {
+                    _tabs.RemoveAt(dupI);
+                    _tabs.Insert(Math.Min(_tabs.Count, srcI + 1), dup);
+                }
+            }
+            SwitchToTab(_tabs.IndexOf(dup));
+            ScheduleSessionSave();
+        };
+        m.Items.Add(mDup);
+
+        var mMute = new MenuItem { Header = tab.IsMuted ? "Sekmenin Sesini Aç" : "Sekmeyi Sessize Al" };
+        mMute.Click += (_, _) => { tab.SetVolume(tab.VolumePercent, !tab.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); };
+        m.Items.Add(mMute);
+
+        var mSplit = new MenuItem { Header = "Bölünmüş Ekranda Aç" };
+        mSplit.Click += (_, _) => OpenInSplitView(tab.CurrentUrl);
+        m.Items.Add(mSplit);
+
+        var mNewWin = new MenuItem { Header = "Yeni Pencereye Taşı", IsEnabled = _tabs.Count > 1 };
+        mNewWin.Click += (_, _) => DetachTabToNewWindow(idx);
+        m.Items.Add(mNewWin);
+
+        m.Items.Add(new Separator());
+
+        var mGrp = new MenuItem { Header = "Sekme Grubu" };
+        // List existing custom groups in current workspace first so user can quickly join them
+        var existingGroups = _tabs
+            .Where(x => x.WorkspaceId == _activeWorkspaceId && !string.IsNullOrWhiteSpace(x.GroupName))
+            .GroupBy(x => x.GroupName, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Name: g.Key, Color: g.First().GroupColor))
+            .ToList();
+        if (existingGroups.Count > 0)
+        {
+            foreach (var eg in existingGroups)
+            {
+                var n = eg.Name; var c = string.IsNullOrWhiteSpace(eg.Color) ? "#8F95F7" : eg.Color;
+                bool isCurrent = tab.GroupName.Equals(n, StringComparison.OrdinalIgnoreCase);
+                var gItem = new MenuItem { Header = (isCurrent ? "✓ " : "● ") + n };
+                gItem.Click += (_, _) => AssignTabToGroup(tab, n, c);
+                mGrp.Items.Add(gItem);
+            }
+            mGrp.Items.Add(new Separator());
+        }
+        foreach (var (name, color) in new[]
+        {
+            ("Çalışma", "#C084FC"), ("Medya", "#38BDF8"), ("Okuma", "#34D399"),
+            ("Alışveriş", "#FB923C"), ("Önemli", "#F87171")
+        })
+        {
+            if (existingGroups.Any(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+            var gItem = new MenuItem { Header = name };
+            var n = name; var c = color;
+            gItem.Click += (_, _) => AssignTabToGroup(tab, n, c);
+            mGrp.Items.Add(gItem);
+        }
+        if (!string.IsNullOrWhiteSpace(tab.GroupName))
+        {
+            var mLeave = new MenuItem { Header = "✕ Gruptan Çıkar" };
+            mLeave.Click += (_, _) => AssignTabToGroup(tab, "", "");
+            mGrp.Items.Add(mLeave);
+        }
+        mGrp.Items.Add(new Separator());
+        var mCustomGrp = new MenuItem { Header = "Özel Grup Adı ve Renk..." };
+        mCustomGrp.Click += (_, _) => OpenCustomGroupDialog(tab.GroupName, tab.GroupColor, singleTab: tab);
+        mGrp.Items.Add(mCustomGrp);
+        var mAutoGrp = new MenuItem { Header = "Aynı Sitedeki Sekmeleri Grupla" };
+        mAutoGrp.Click += (_, _) => AutoGroupTabsByDomain();
+        mGrp.Items.Add(mAutoGrp);
+        m.Items.Add(mGrp);
+
+        var mReopenContainer = new MenuItem { Header = "Konteynerde Yeniden Aç" };
+        foreach (var cDef in App.Settings.Data.Containers)
+        {
+            var cn = cDef.Name;
+            bool isSame = tab.ContainerName.Equals(cn, StringComparison.OrdinalIgnoreCase);
+            var ci = new MenuItem { Header = $"{(isSame ? "✓ " : "")}{cDef.Icon} {cn}" };
+            ci.Click += (_, _) =>
+            {
+                var nt = AddNewTab(tab.CurrentUrl, switchTo: false, containerName: cn);
+                if (!string.IsNullOrEmpty(tab.GroupName)) AssignTabToGroup(nt, tab.GroupName, tab.GroupColor);
+                SwitchToTab(_tabs.IndexOf(nt));
+                ScheduleSessionSave();
+            };
+            mReopenContainer.Items.Add(ci);
+        }
+        if (!string.IsNullOrWhiteSpace(tab.ContainerName))
+        {
+            mReopenContainer.Items.Add(new Separator());
+            var cDefault = new MenuItem { Header = "Varsayılan Profilde Aç (Konteynersiz)" };
+            cDefault.Click += (_, _) =>
+            {
+                var nt = AddNewTab(tab.CurrentUrl, switchTo: true, containerName: "");
+                ScheduleSessionSave();
+            };
+            mReopenContainer.Items.Add(cDefault);
+        }
+        mReopenContainer.Items.Add(new Separator());
+        var cManage = new MenuItem { Header = "Konteynerleri Yönet..." };
+        cManage.Click += (_, _) => OpenContainersManagerDialog();
+        mReopenContainer.Items.Add(cManage);
+        m.Items.Add(mReopenContainer);
+
+        var mReload = new MenuItem { Header = tab.AutoReloadSeconds > 0 ? $"Otomatik Yenile ({tab.AutoReloadRemaining}s)" : "Otomatik Yenile" };
+        foreach (var (rLbl, rSec) in new[] { ("Kapalı", 0), ("Her 15 saniye", 15), ("Her 30 saniye", 30), ("Her 1 dakika", 60), ("Her 5 dakika", 300), ("Her 10 dakika", 600) })
+        {
+            var ri = new MenuItem { Header = tab.AutoReloadSeconds == rSec && rSec > 0 ? $"✓ {rLbl}" : rLbl };
+            int sec = rSec;
+            ri.Click += (_, _) => { tab.SetAutoReload(sec); RebuildTabStrips(); };
+            mReload.Items.Add(ri);
+        }
+        m.Items.Add(mReload);
+
+        var mSnooze = new MenuItem { Header = "Sekmeyi Ertele" };
+        foreach (var (lbl, mins) in new[] { ("1 Saat Sonra", 60), ("2 Saat Sonra", 120), ("Yarın 09:00", -1) })
+        {
+            var sm = new MenuItem { Header = lbl };
+            int mVal = mins;
+            sm.Click += (_, _) => SnoozeTab(idx, mVal);
+            mSnooze.Items.Add(sm);
+        }
+        m.Items.Add(mSnooze);
+
+        var mSleep = new MenuItem { Header = tab.IsSleeping ? "Sekmeyi Uyandır" : "Sekmeyi Uyut", IsEnabled = idx != _activeIndex };
+        mSleep.Click += (_, _) => { if (tab.IsSleeping) tab.WakeTab(); else tab.SleepTab(); RebuildTabStrips(); };
+        m.Items.Add(mSleep);
+
+        if (Uri.TryCreate(tab.CurrentUrl, UriKind.Absolute, out var tabUri) && tabUri.Scheme.StartsWith("http"))
+        {
+            var host = tabUri.Host;
+            bool isProtected = App.Settings.Data.NeverSleepDomains.Any(d => host.Equals(d, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
+            var mNoSleep = new MenuItem { Header = isProtected ? $"Uyku Korumasını Kaldır ({host})" : $"Bu Siteyi Uyutma ({host})" };
+            mNoSleep.Click += (_, _) =>
+            {
+                var list = App.Settings.Data.NeverSleepDomains;
+                if (isProtected) list.RemoveAll(d => host.Equals(d, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
+                else list.Add(host);
+                App.Settings.Save();
+                App.ActivityLog.Log("PERF", "INFO", isProtected ? $"Uyku korumasından çıkarıldı: {host}" : $"Asla uyutulmayacaklara eklendi: {host}");
+            };
+            m.Items.Add(mNoSleep);
+        }
+
+        m.Items.Add(new Separator());
+
+        var mTools = new MenuItem { Header = "Site ve Araçlar" };
+        var mSiteProf = new MenuItem { Header = "Site Profili (Zoom, Ses, İzinler)" };
+        mSiteProf.Click += (_, _) => { SwitchToTab(idx); OpenSiteProfileForActiveTab(); };
+        mTools.Items.Add(mSiteProf);
+
+        var mDark = new MenuItem { Header = "Karanlık Modu Zorla" };
+        mDark.Click += (_, _) => { SwitchToTab(idx); ToggleForceDarkForActiveSite(); };
+        mTools.Items.Add(mDark);
+
+        var mCleanCopy = new MenuItem { Header = "Temiz Bağlantıyı Kopyala" };
+        mCleanCopy.Click += (_, _) => Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(tab.CurrentUrl));
+        mTools.Items.Add(mCleanCopy);
+
+        var mFrame = new MenuItem { Header = "Videodan Kare Yakala (PNG)" };
+        mFrame.Click += async (_, _) => { SwitchToTab(idx); await CaptureActiveVideoFrameAsync(); };
+        mTools.Items.Add(mFrame);
+
+        var mOffline = new MenuItem { Header = "Çevrimdışı Kaydet (.mhtml)" };
+        mOffline.Click += async (_, _) => { SwitchToTab(idx); await SaveActivePageOfflineAsync(); };
+        mTools.Items.Add(mOffline);
+
+        mTools.Items.Add(new Separator());
+
+        var mQr = new MenuItem { Header = "QR Kod ile Paylaş" };
+        mQr.Click += (_, _) => { if (tab.CurrentUrl.StartsWith("http")) new QrShareWindow(tab.CurrentUrl) { Owner = this }.ShowDialog(); };
+        mTools.Items.Add(mQr);
+
+        var mLan = new MenuItem { Header = "Yerel Ağ (LAN) Paylaşımı" };
+        mLan.Click += (_, _) => OpenLanShareWindow();
+        mTools.Items.Add(mLan);
+
+        var mPdf = new MenuItem { Header = "PDF Not Alma Stüdyosu" };
+        mPdf.Click += (_, _) => OpenPdfAnnotator(tab.CurrentUrl.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? tab.CurrentUrl : null);
+        mTools.Items.Add(mPdf);
+
+        var mTaskMgr = new MenuItem { Header = "Görev Yöneticisi (Shift+Esc)" };
+        mTaskMgr.Click += (_, _) => OpenTaskManager();
+        mTools.Items.Add(mTaskMgr);
+
+        mTools.Items.Add(new Separator());
+        var mBurn = new MenuItem { Header = "Bu Sitenin Verilerini Temizle" };
+        mBurn.Click += async (_, _) => await tab.BurnCurrentSiteDataAsync();
+        mTools.Items.Add(mBurn);
+        m.Items.Add(mTools);
+
+        m.Items.Add(new Separator());
+        var mCloseRight = new MenuItem { Header = "Sağdaki Sekmeleri Kapat", IsEnabled = idx < _tabs.Count - 1 };
+        mCloseRight.Click += (_, _) =>
+        {
+            for (int k = _tabs.Count - 1; k > idx; k--)
+                if (!_tabs[k].IsPinned) CloseTab(k);
+        };
+        m.Items.Add(mCloseRight);
+
+        var mCloseOthers = new MenuItem { Header = "Diğer Sekmeleri Kapat", IsEnabled = _tabs.Count > 1 };
+        mCloseOthers.Click += (_, _) =>
+        {
+            var keep = tab;
+            for (int k = _tabs.Count - 1; k >= 0; k--)
+                if (_tabs[k] != keep && !_tabs[k].IsPinned) CloseTab(k);
+        };
+        m.Items.Add(mCloseOthers);
+
+        var mClose = new MenuItem { Header = "Sekmeyi Kapat", IsEnabled = !tab.IsPinned };
+        mClose.Click += (_, _) => CloseTab(idx);
+        m.Items.Add(mClose);
+
+        return m;
+    }
+
+    private bool IsTabProtectedFromSleep(BrowserTab tab, bool respectWorkspaceRule)
+    {
+        var d = App.Settings.Data;
+        if (tab == ActiveTab) return true;
+        if (d.SleepProtectPinnedTabs && tab.IsPinned) return true;
+        if (d.SleepProtectAudioTabs && tab.IsAudible) return true;
+        if (respectWorkspaceRule && d.SleepProtectActiveWorkspace && tab.WorkspaceId == _activeWorkspaceId) return true;
+        if (Uri.TryCreate(tab.CurrentUrl, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http"))
+        {
+            var host = u.Host;
+            if (d.NeverSleepDomains.Any(dom => host.Equals(dom, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + dom, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
+    }
+
+    private void SleepIdleTabs()
+    {
+        var d = App.Settings.Data;
+        var now = DateTime.UtcNow;
+        int slept = 0;
+
+        // 1. Time-based idle sleep (respects AutoSleepMinutes)
+        if (d.AutoSleepMinutes > 0)
+        {
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                var t = _tabs[i];
+                if (t.IsSleeping || IsTabProtectedFromSleep(t, respectWorkspaceRule: true)) continue;
+                var last = t.LastActiveUtc == DateTime.MinValue ? now.AddMinutes(-d.AutoSleepMinutes - 1) : t.LastActiveUtc;
+                if ((now - last).TotalMinutes >= d.AutoSleepMinutes)
+                {
+                    t.SleepTab();
+                    slept++;
+                }
+            }
+        }
+
+        // 2. Max-awake-tabs cap (sleeps oldest idle tabs when live count exceeds SleepMaxAwakeTabs)
+        if (d.SleepMaxAwakeTabs > 0)
+        {
+            var awake = _tabs.Where(t => !t.IsSleeping).ToList();
+            if (awake.Count > d.SleepMaxAwakeTabs)
+            {
+                int excess = awake.Count - d.SleepMaxAwakeTabs;
+                var candidates = awake
+                    .Where(t => !IsTabProtectedFromSleep(t, respectWorkspaceRule: true))
+                    .OrderBy(t => t.LastActiveUtc)
+                    .Take(excess)
+                    .ToList();
+                foreach (var c in candidates)
+                {
+                    c.SleepTab();
+                    slept++;
+                }
+            }
+        }
+
+        if (slept > 0)
+        {
+            App.ActivityLog.Log("PERF", "INFO", $"💤 Akıllı RAM Uykusu: {slept} boşta sekme uyutuldu.");
+            RebuildTabStrips();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Tab Events & Omnibox
+    // ------------------------------------------------------------------
+    private void OnTabTitleChanged(BrowserTab tab, string title)
+    {
+        if (!IsPrivate)
+        {
+            var curUrl = tab.CurrentUrl;
+            _ = Task.Run(() => { try { App.History.UpdateTitle(curUrl, title); } catch { } });
+        }
+        RebuildTabStrips();
+    }
+
+    private void OnTabUrlChanged(BrowserTab tab, string url)
+    {
+        if (!IsPrivate)
+        {
+            var curTitle = tab.CurrentTitle;
+            _ = Task.Run(() => { try { App.History.RecordVisit(url, curTitle); } catch { } });
+        }
+        var ico = App.Favicons.GetIcon(url);
+        if (ico != null) tab.Favicon = ico;
+
+        if (tab == ActiveTab)
+        {
+            UpdateOmniboxForTab(tab);
+            UpdateStoreInstallButton(url);
+            UpdateStarButton();
+            UpdateShieldsButton();
+            CheckFocusBlockerForTab(tab);
+            UpdateIdmVideoBadge();
+            if (!url.EndsWith("newtab.html")) UnfocusUrlBar();
+        }
+        RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+
+    private void UpdateReloadButtonGlyph(bool loading)
+    {
+        var style = App.Settings.Data.IconStyle;
+        if (style == "fluent")
+        {
+            ReloadBtn.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+            ReloadBtn.Content = loading ? "\uE711" : "\uE72C";
+        }
+        else if (style == "minimal")
+        {
+            ReloadBtn.Content = loading ? "✕" : "↻";
+        }
+        else
+        {
+            ReloadBtn.Content = loading ? "✕" : "⟳";
+        }
+        ReloadBtn.ToolTip = loading ? "Yüklemeyi Durdur (Esc)" : "Yenile (F5 • Orta tık: Sekmeyi çoğalt)";
+    }
+
+    private void OnTabLoadingChanged(BrowserTab tab, bool loading)
+    {
+        if (tab != ActiveTab) return;
+        _isLoading = loading;
+        UpdateReloadButtonGlyph(loading);
+    }
+
+    private void OnTabLinkHovered(BrowserTab tab, string url)
+    {
+        if (tab != ActiveTab) return;
+        if (string.IsNullOrEmpty(url) || _isBrowserLocked || !IsActive)
+        {
+            HoverUrlPopup.IsOpen = false;
+        }
+        else
+        {
+            HoverUrlText.Text = url;
+            HoverUrlPopup.HorizontalOffset = 0;
+            HoverUrlPopup.VerticalOffset = Math.Max(0, ViewportHost.ActualHeight - 25);
+            HoverUrlPopup.IsOpen = true;
+        }
+    }
+
+    private void OnTabGesture(BrowserTab tab, string action)
+    {
+        if (tab != ActiveTab) return;
+        var d = App.Settings.Data;
+        string mapped = action switch
+        {
+            "nav_back" => d.GestureLeft,
+            "nav_forward" => d.GestureRight,
+            "new_tab" => d.GestureDown,
+            "scroll_top" => d.GestureUp,
+            _ => action
+        };
+        if (mapped == "nav_back") tab.GoBack();
+        else if (mapped == "nav_forward") tab.GoForward();
+        else if (mapped == "new_tab") AddNewTab(App.Settings.WriteSpeedDialHtml(), true);
+        else if (mapped == "close_tab") CloseTab(_activeIndex);
+        else if (mapped == "reload") tab.Reload();
+        else if (mapped == "split_view") ToggleSplitView_Click(this, new RoutedEventArgs());
+        else if (mapped == "scroll_top") _ = tab.SafeCore?.ExecuteScriptAsync("window.scrollTo({top:0,behavior:'smooth'})");
+    }
+
+    private void OnTabMediaDetected(BrowserTab tab, CapturedMediaItem item)
+    {
+        if (tab == ActiveTab)
+        {
+            RefreshCapturedMediaList();
+            UpdateIdmVideoBadge();
+        }
+    }
+
+    private void OnFaviconLoaded(string domain, BitmapImage img)
+    {
+        bool changed = false;
+        foreach (var t in _tabs)
+        {
+            if (FaviconService.DomainForUrl(t.CurrentUrl) == domain) { t.Favicon = img; changed = true; }
+        }
+        if (changed) RebuildTabStrips();
+        RebuildBookmarksBar();
+        if (WebPanelPane.Visibility == Visibility.Visible) RebuildWebPanelSwitcher();
+    }
+
+    private void UpdateOmniboxForTab(BrowserTab tab)
+    {
+        bool isNewTab = string.IsNullOrEmpty(tab.CurrentUrl) || tab.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase);
+        bool isSettings = tab.CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase);
+        bool isWhatsNew = tab.CurrentUrl.EndsWith("whatsnew.html", StringComparison.OrdinalIgnoreCase);
+        UrlBox.Text = isNewTab ? "" : (isSettings ? "aether://settings" : (isWhatsNew ? "aether://whatsnew" : tab.CurrentUrl));
+
+        if (App.Settings.Data.IconStyle == "fluent")
+        {
+            SecurityIcon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+            SecurityIcon.Text = isNewTab ? "\uE721" : (isSettings ? "\uE713" : (isWhatsNew ? "\uE734" : (tab.CurrentUrl.StartsWith("https://") ? "\uE72E" : "\uE7BA")));
+        }
+        else
+        {
+            SecurityIcon.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
+            SecurityIcon.Text = isNewTab ? "⌕" : (isSettings ? "⚙" : (isWhatsNew ? "★" : (tab.CurrentUrl.StartsWith("https://") ? "🔒" : "⚠")));
+        }
+
+        if (!string.IsNullOrWhiteSpace(tab.ContainerName))
+        {
+            var cDef = App.Settings.GetContainerDef(tab.ContainerName);
+            Color cc;
+            try { cc = (Color)ColorConverter.ConvertFromString(cDef.Color); }
+            catch { cc = Color.FromRgb(56, 189, 248); }
+            ContainerPillBtn.Content = $"{cDef.Icon} {cDef.Name}";
+            ContainerPillBtn.Foreground = new SolidColorBrush(cc);
+            ContainerPillBtn.BorderBrush = new SolidColorBrush(cc);
+            ContainerPillBtn.Background = new SolidColorBrush(Color.FromArgb(44, cc.R, cc.G, cc.B));
+            ContainerPillBtn.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ContainerPillBtn.Visibility = Visibility.Collapsed;
+        }
+
+        if (isNewTab)
+        {
+            Dispatcher.BeginInvoke(() => { UrlBox.Focus(); UrlBox.SelectAll(); });
+        }
+        else
+        {
+            UnfocusUrlBar();
+        }
+    }
+
+    private void ContainerPillBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab == null || string.IsNullOrWhiteSpace(tab.ContainerName)) return;
+        var cDef = App.Settings.GetContainerDef(tab.ContainerName);
+        var menu = new ContextMenu();
+
+        var mNewIn = new MenuItem { Header = $"'{cDef.Name}' Konteynerinde Yeni Sekme Aç" };
+        mNewIn.Click += (_, _) => AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true, containerName: cDef.Name);
+        menu.Items.Add(mNewIn);
+
+        var mClear = new MenuItem { Header = $"'{cDef.Name}' Çerez ve Oturumunu Temizle" };
+        mClear.Click += async (_, _) =>
+        {
+            bool ok = await tab.ClearContainerBrowsingDataAsync();
+            if (ok)
+            {
+                tab.Reload();
+                ShowQuickToast($"'{cDef.Name}' konteyner verileri temizlendi.");
+            }
+        };
+        menu.Items.Add(mClear);
+
+        var mTheme = new MenuItem { Header = string.IsNullOrWhiteSpace(cDef.Theme) ? "Konteyner Teması (Varsayılan)" : $"Konteyner Teması ({cDef.Theme})" };
+        var mDefaultTheme = new MenuItem { Header = string.IsNullOrWhiteSpace(cDef.Theme) ? "✓ Tarayıcı Varsayılanı" : "Tarayıcı Varsayılanı" };
+        mDefaultTheme.Click += (_, _) =>
+        {
+            var def = App.Settings.Data.Containers.FirstOrDefault(x => x.Name.Equals(cDef.Name, StringComparison.OrdinalIgnoreCase));
+            if (def != null) { def.Theme = ""; App.Settings.Save(); }
+            foreach (var w in App.OpenWindows) { w.ApplyEffectiveThemeForActiveTab(force: true); w.RebuildTabStrips(); }
+        };
+        mTheme.Items.Add(mDefaultTheme);
+        mTheme.Items.Add(new Separator());
+        foreach (var themeKey in SettingsService.Themes.Keys)
+        {
+            var tk = themeKey;
+            bool sel = cDef.Theme.Equals(tk, StringComparison.OrdinalIgnoreCase);
+            var ti = new MenuItem { Header = sel ? $"✓ {tk}" : tk };
+            ti.Click += (_, _) =>
+            {
+                var def = App.Settings.Data.Containers.FirstOrDefault(x => x.Name.Equals(cDef.Name, StringComparison.OrdinalIgnoreCase));
+                if (def != null) { def.Theme = tk; App.Settings.Save(); }
+                foreach (var w in App.OpenWindows) { w.ApplyEffectiveThemeForActiveTab(force: true); w.RebuildTabStrips(); }
+                ShowQuickToast($"🎨 '{cDef.Name}' konteyner teması: {tk}");
+            };
+            mTheme.Items.Add(ti);
+        }
+        menu.Items.Add(mTheme);
+
+        menu.Items.Add(new Separator());
+        var mManage = new MenuItem { Header = "Konteynerleri Yönet..." };
+        mManage.Click += (_, _) => OpenContainersManagerDialog();
+        menu.Items.Add(mManage);
+
+        menu.PlacementTarget = ContainerPillBtn;
+        menu.IsOpen = true;
+    }
+
+    private void UnfocusUrlBar()
+    {
+        OmniboxPopup.IsOpen = false;
+        UrlBox.Select(0, 0);
+        if (UrlBox.IsKeyboardFocusWithin || UrlBox.IsFocused)
+        {
+            Keyboard.ClearFocus();
+            FocusManager.SetFocusedElement(this, ViewportHost);
+        }
+        OmniboxBorder.Opacity = 0.84;
+        OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
+        OmniboxBorder.BorderThickness = new Thickness(1);
+        UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+    }
+
+    private void UrlBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        OmniboxBorder.Opacity = 1.0;
+        OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        OmniboxBorder.BorderThickness = new Thickness(1.5);
+        UrlBox.Foreground = Brushes.White;
+    }
+
+    private void UrlBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        // Keep popup open if the user is clicking an item inside OmniboxSuggestList!
+        if (OmniboxPopup.IsMouseOver || OmniboxSuggestList.IsMouseOver || OmniboxSuggestList.IsKeyboardFocusWithin)
+            return;
+        OmniboxBorder.Opacity = 0.84;
+        OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
+        OmniboxBorder.BorderThickness = new Thickness(1);
+        UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+        OmniboxPopup.IsOpen = false;
+    }
+
+    private void UrlBox_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!UrlBox.IsKeyboardFocusWithin)
+        {
+            e.Handled = true;
+            UrlBox.Focus();
+            UrlBox.SelectAll();
+            _selectAllOnMouseUp = true;
+        }
+        else if (_selectAllOnMouseUp)
+        {
+            _selectAllOnMouseUp = false;
+        }
+    }
+
+    private CancellationTokenSource? _suggestCts;
+    private bool _suppressUrlTextChanged;
+    private string _lastTypedOmniboxQuery = "";
+
+    private void UrlBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressUrlTextChanged || !UrlBox.IsKeyboardFocusWithin) return;
+        var q = UrlBox.Text.Trim();
+        _lastTypedOmniboxQuery = q;
+        _suggestCts?.Cancel();
+        if (string.IsNullOrEmpty(q)) { OmniboxPopup.IsOpen = false; return; }
+
+        PopulateOmniboxSuggestions(q, liveSuggestions: null);
+
+        // Fetch Chrome/Brave/Edge-style live search suggestions (debounced 120ms)
+        var cts = new CancellationTokenSource();
+        _suggestCts = cts;
+        var engine = App.Settings.Data.SearchEngine;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(120, cts.Token);
+                var live = await SearchSuggestService.GetSuggestionsAsync(q, engine, cts.Token);
+                if (cts.IsCancellationRequested || live.Count == 0) return;
+                Dispatcher.Invoke(() =>
+                {
+                    if (!cts.IsCancellationRequested && UrlBox.IsKeyboardFocusWithin && _lastTypedOmniboxQuery == q)
+                        PopulateOmniboxSuggestions(q, live);
+                });
+            }
+            catch { }
+        }, cts.Token);
+    }
+
+    private void PopulateOmniboxSuggestions(string q, List<string>? liveSuggestions)
+    {
+        int prevSel = OmniboxSuggestList.SelectedIndex;
+        OmniboxSuggestList.Items.Clear();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Exact typed query / URL at index 0
+        bool looksLikeUrl = q.Contains("://") || (q.Contains('.') && !q.Contains(' '));
+        OmniboxSuggestList.Items.Add(new ListBoxItem
+        {
+            Content = looksLikeUrl ? $"🌐  {q} adresine git" : $"🔍  \"{q}\" için {App.Settings.Data.SearchEngine} araması yap",
+            Tag = q,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#C084FC"))
+        });
+
+        // 1b. Instant Offline Math & Unit Calculator (Chrome/Brave Omnibox style)
+        var calcResult = AssistantPowerTools.TryEvaluateMathOrUnit(q);
+        if (!string.IsNullOrWhiteSpace(calcResult))
+        {
+            OmniboxSuggestList.Items.Add(new ListBoxItem
+            {
+                Content = $"=  {calcResult}  —  Kopyalamak için Enter / tıkla",
+                Tag = "calc:" + calcResult,
+                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"))
+            });
+        }
+
+        // 1c. Switch-to-Open-Tab suggestion (prevents duplicate tabs!)
+        int matchedTabs = 0;
+        for (int ti = 0; ti < _tabs.Count && matchedTabs < 2; ti++)
+        {
+            if (ti == _activeIndex) continue;
+            var t = _tabs[ti];
+            if (t.CurrentTitle.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                t.CurrentUrl.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                OmniboxSuggestList.Items.Add(new ListBoxItem
+                {
+                    Content = $"⇄  Sekmeye geç: {t.CurrentTitle}",
+                    Tag = "tab:" + ti,
+                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"))
+                });
+                seen.Add(t.CurrentUrl);
+                matchedTabs++;
+            }
+        }
+
+        // 2. Live search engine autocomplete suggestions (Google / DuckDuckGo / Bing)
+        if (liveSuggestions != null)
+        {
+            foreach (var sug in liveSuggestions.Take(5))
+            {
+                if (seen.Add("q:" + sug))
+                {
+                    OmniboxSuggestList.Items.Add(new ListBoxItem
+                    {
+                        Content = $"🔍  {sug}",
+                        Tag = sug,
+                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E2E8F0"))
+                    });
+                }
+            }
+        }
+
+        // 3. Matching Bookmarks
+        foreach (var bm in App.Settings.Data.Bookmarks.Where(b =>
+                     b.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                     b.Url.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(3))
+        {
+            if (seen.Add(bm.Url))
+                OmniboxSuggestList.Items.Add(new ListBoxItem { Content = $"★  {bm.Title}  —  {bm.Url}", Tag = bm.Url, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FDE68A")) });
+        }
+
+        // 4. Matching History (top 5)
+        foreach (var h in App.History.Search(q, "all", 5))
+        {
+            if (seen.Add(h.Url))
+                OmniboxSuggestList.Items.Add(new ListBoxItem { Content = $"🕘  {h.Title}  —  {h.Domain}", Tag = h.Url, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")) });
+        }
+
+        OmniboxSuggestList.SelectedIndex = prevSel >= 0 && prevSel < OmniboxSuggestList.Items.Count ? prevSel : -1;
+        OmniboxPopup.IsOpen = true;
+    }
+
+    private void NavigateOmniboxTarget(string target)
+    {
+        _suggestCts?.Cancel();
+        OmniboxPopup.IsOpen = false;
+        if (target.StartsWith("calc:", StringComparison.Ordinal))
+        {
+            var val = target[5..].Trim();
+            try { Clipboard.SetText(val); } catch { }
+            ShowQuickToast($"Kopyalandı: {val}");
+            UnfocusUrlBar();
+            return;
+        }
+        if (target.StartsWith("tab:", StringComparison.Ordinal) && int.TryParse(target[4..], out int tabIdx) && tabIdx >= 0 && tabIdx < _tabs.Count)
+        {
+            var t = _tabs[tabIdx];
+            if (t.WorkspaceId != _activeWorkspaceId) SwitchWorkspace(t.WorkspaceId);
+            SwitchToTab(tabIdx);
+            UnfocusUrlBar();
+            return;
+        }
+        if (target.Equals("aether://settings", StringComparison.OrdinalIgnoreCase))
+            OpenSettingsTab();
+        else if (target.Equals("aether://whatsnew", StringComparison.OrdinalIgnoreCase))
+            ActiveTab?.Navigate(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings));
+        else
+            ActiveTab?.Navigate(target);
+        UnfocusUrlBar();
+    }
+
+    private void ShowQuickToast(string message, int durationMs = 2000)
+    {
+        try
+        {
+            QuickToastText.Text = message;
+            double hostW = Math.Max(320, ViewportHost.ActualWidth);
+            QuickToastPopup.HorizontalOffset = Math.Max(16, (hostW - 260) / 2.0);
+            QuickToastPopup.VerticalOffset = 14;
+            QuickToastPopup.IsOpen = true;
+            _quickToastTimer?.Stop();
+            _quickToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(durationMs) };
+            _quickToastTimer.Tick += (_, _) =>
+            {
+                _quickToastTimer?.Stop();
+                QuickToastPopup.IsOpen = false;
+            };
+            _quickToastTimer.Start();
+        }
+        catch { }
+    }
+
+    private void PreviewSelectedOmniboxItem()
+    {
+        if (OmniboxSuggestList.SelectedItem is ListBoxItem li && li.Tag is string target)
+        {
+            if (target.StartsWith("calc:", StringComparison.Ordinal) || target.StartsWith("tab:", StringComparison.Ordinal))
+                return;
+            _suppressUrlTextChanged = true;
+            UrlBox.Text = target;
+            UrlBox.CaretIndex = target.Length;
+            _suppressUrlTextChanged = false;
+        }
+    }
+
+    private void UrlBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Down && OmniboxPopup.IsOpen)
+        {
+            int c = Math.Max(1, OmniboxSuggestList.Items.Count);
+            OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex < 0 ? 0 : (OmniboxSuggestList.SelectedIndex + 1) % c;
+            PreviewSelectedOmniboxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up && OmniboxPopup.IsOpen)
+        {
+            int c = Math.Max(1, OmniboxSuggestList.Items.Count);
+            OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex < 0 ? c - 1 : (OmniboxSuggestList.SelectedIndex - 1 + c) % c;
+            PreviewSelectedOmniboxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Tab && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 1)
+        {
+            int nextIdx = OmniboxSuggestList.SelectedIndex < 0 ? 1 : (OmniboxSuggestList.SelectedIndex + 1) % OmniboxSuggestList.Items.Count;
+            OmniboxSuggestList.SelectedIndex = nextIdx;
+            PreviewSelectedOmniboxItem();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            _suggestCts?.Cancel();
+            UnfocusUrlBar();
+        }
+        else if (e.Key == Key.Enter)
+        {
+            string target = UrlBox.Text.Trim();
+            if (OmniboxPopup.IsOpen && OmniboxSuggestList.SelectedIndex >= 0 && OmniboxSuggestList.SelectedItem is ListBoxItem li && li.Tag is string s)
+                target = s;
+            NavigateOmniboxTarget(target);
+            e.Handled = true;
+        }
+    }
+
+    private void OmniboxSuggestList_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null && dep is not ListBoxItem) dep = VisualTreeHelper.GetParent(dep);
+        if (dep is not ListBoxItem li || li.Tag is not string target) return;
+
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            e.Handled = true;
+            NavigateOmniboxTarget(target);
+        }
+        else if (e.ChangedButton == MouseButton.Middle)
+        {
+            e.Handled = true;
+            var navUrl = target.Contains("://") ? target : (target.Contains('.') && !target.Contains(' ') ? "https://" + target : App.Settings.BuildSearchUrl(target));
+            AddNewTab(navUrl, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            _suggestCts?.Cancel();
+            OmniboxPopup.IsOpen = false;
+            UnfocusUrlBar();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Bookmarks, Navigation & Right-Click Tab History
+    // ------------------------------------------------------------------
+    private void RebuildBookmarksBar()
+    {
+        BookmarksPanel.Children.Clear();
+        foreach (var bm in App.Settings.Data.Bookmarks)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            var ico = App.Favicons.GetIcon(bm.Url);
+            if (ico != null) sp.Children.Add(new Image { Source = ico, Width = 14, Height = 14, Margin = new Thickness(0, 0, 5, 0) });
+            else sp.Children.Add(new TextBlock { Text = "★ ", Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FBBF24")) });
+            sp.Children.Add(new TextBlock { Text = bm.Title.Length > 20 ? bm.Title[..20] + "…" : bm.Title, FontSize = 12, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#CBD5E1")) });
+
+            var btn = new Button
+            {
+                Content = sp,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(7, 3, 7, 3),
+                Margin = new Thickness(0, 0, 4, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = bm.Url
+            };
+            var url = bm.Url;
+            btn.Click += (_, _) => ActiveTab?.Navigate(url);
+            btn.PreviewMouseDown += (_, e) =>
+            {
+                if (e.ChangedButton == MouseButton.Middle)
+                {
+                    AddNewTab(url, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+                    e.Handled = true;
+                }
+            };
+            var bCtx = new ContextMenu();
+            var bmNew = new MenuItem { Header = "🌐 Yeni Sekmede Aç" };
+            bmNew.Click += (_, _) => AddNewTab(url, switchTo: true);
+            var bmCopy = new MenuItem { Header = "📋 Adresi Kopyala" };
+            bmCopy.Click += (_, _) => Clipboard.SetText(url);
+            var bmDel = new MenuItem { Header = "🗑 Yer İmini Kaldır" };
+            bmDel.Click += (_, _) => { App.Settings.ToggleBookmark(bm.Title, url); RebuildBookmarksBar(); UpdateStarButton(); };
+            bCtx.Items.Add(bmNew); bCtx.Items.Add(bmCopy); bCtx.Items.Add(new Separator()); bCtx.Items.Add(bmDel);
+            btn.ContextMenu = bCtx;
+            BookmarksPanel.Children.Add(btn);
+        }
+    }
+
+    private void UpdateStarButton()
+    {
+        var u = ActiveTab?.CurrentUrl ?? "";
+        bool saved = u.StartsWith("http") && App.Settings.IsBookmarked(u);
+        if (App.Settings.Data.IconStyle == "fluent")
+        {
+            StarBtn.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+            StarBtn.Content = saved ? "\uE735" : "\uE734";
+        }
+        else
+        {
+            StarBtn.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
+            StarBtn.Content = saved ? "★" : "☆";
+        }
+        StarBtn.Foreground = saved ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FBBF24")) : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+    }
+
+    private void StarBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab == null || !tab.CurrentUrl.StartsWith("http")) return;
+        App.Settings.ToggleBookmark(tab.CurrentTitle, tab.CurrentUrl);
+        UpdateStarButton();
+        RebuildBookmarksBar();
+    }
+
+    private void BackBtn_Click(object sender, RoutedEventArgs e) => ActiveTab?.GoBack();
+    private void ForwardBtn_Click(object sender, RoutedEventArgs e) => ActiveTab?.GoForward();
+    private void ReloadBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading)
+        {
+            ActiveTab?.Stop();
+            return;
+        }
+        if (ActiveTab == null) return;
+        if (ActiveTab.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveTab.Navigate(App.Settings.WriteSpeedDialHtml());
+            return;
+        }
+        if (ActiveTab.CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase))
+        {
+            ActiveTab.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            return;
+        }
+        ActiveTab.Reload();
+    }
+    private void HomeBtn_Click(object sender, RoutedEventArgs e) => ActiveTab?.Navigate(App.Settings.WriteSpeedDialHtml());
+
+    private void BackBtn_RightClick(object sender, MouseButtonEventArgs e) => ShowNavHistoryMenu(BackBtn, true);
+    private void ForwardBtn_RightClick(object sender, MouseButtonEventArgs e) => ShowNavHistoryMenu(ForwardBtn, false);
+
+    private void ShowNavHistoryMenu(UIElement anchor, bool back)
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        var entries = back ? tab.GetBackHistory() : tab.GetForwardHistory();
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        if (entries.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = back ? "Bu sekmede önceki sayfa yok" : "Bu sekmede ileri sayfa yok", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var (idx, item) in entries.Take(15))
+            {
+                var mi = new MenuItem { Header = item.Title.Length > 52 ? item.Title[..49] + "…" : item.Title, ToolTip = item.Url };
+                int targetIdx = idx;
+                mi.Click += (_, _) => tab.JumpToHistoryIndex(targetIdx);
+                menu.Items.Add(mi);
+            }
+        }
+        menu.Items.Add(new Separator());
+        var all = new MenuItem { Header = "🕘 Tüm Geçmişi Göster (Ctrl+H)" };
+        all.Click += (_, _) => OpenHistoryWindow();
+        menu.Items.Add(all);
+        menu.IsOpen = true;
+    }
+
+    // ------------------------------------------------------------------
+    // Volume Mixer (0-300%), Universal Media/PiP, Find, Zoom, Translate, Command Palette
+    // ------------------------------------------------------------------
+    private void UpdateVolumeButton()
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        VolumeBtn.Content = tab.IsMuted ? "⊘ %0" : $"◉ %{tab.VolumePercent}";
+    }
+
+    private void VolumeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        var pop = new Popup { PlacementTarget = VolumeBtn, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
+        var box = new StackPanel { Width = 275 };
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var lbl = new TextBlock { Text = tab.IsMuted ? "🔇 Sekme Sessiz (%0)" : $"🔊 Sekme Sesi: %{tab.VolumePercent}", FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        var muteBtn = new Button { Content = tab.IsMuted ? "🔊 Sesi Aç" : "🔇 Sustur", Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
+        DockPanel.SetDock(muteBtn, Dock.Right);
+        hdr.Children.Add(muteBtn);
+        hdr.Children.Add(lbl);
+
+        var sl = new Slider { Minimum = 0, Maximum = 300, Value = tab.IsMuted ? 0 : tab.VolumePercent, TickFrequency = 10, IsSnapToTickEnabled = false };
+        sl.ValueChanged += (_, args) =>
+        {
+            int v = (int)Math.Round(args.NewValue);
+            tab.SetVolume(v, v == 0);
+            lbl.Text = v == 0 ? "🔇 Sekme Sessiz (%0)" : $"🔊 Sekme Sesi: %{v}";
+            muteBtn.Content = v == 0 ? "🔊 Sesi Aç" : "🔇 Sustur";
+            UpdateVolumeButton();
+        };
+        muteBtn.Click += (_, _) =>
+        {
+            if (tab.IsMuted || sl.Value == 0)
+            {
+                int restore = tab.VolumePercent > 0 ? tab.VolumePercent : 100;
+                sl.Value = restore;
+            }
+            else
+            {
+                sl.Value = 0;
+            }
+        };
+        pop.Closed += (_, _) => RebuildTabStrips();
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+        foreach (var preset in new[] { 0, 25, 50, 100, 200, 300 })
+        {
+            var b = new Button { Content = preset == 0 ? "🔇" : $"%{preset}", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 4, 0), Padding = new Thickness(6, 2, 6, 2), FontSize = 11 };
+            int pv = preset;
+            b.Click += (_, _) => sl.Value = pv;
+            row.Children.Add(b);
+        }
+        box.Children.Add(hdr); box.Children.Add(sl); box.Children.Add(row);
+
+        // #18 Video Playback Speed (0.5x - 3.0x) & Audio EQ Presets
+        box.Children.Add(new TextBlock { Text = $"⏩ Oynatma Hızı: {tab.PlaybackSpeed:0.##}x", FontWeight = FontWeights.SemiBold, FontSize = 11.5, Margin = new Thickness(0, 10, 0, 4) });
+        var spdRow = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var sp in new[] { 0.5, 1.0, 1.25, 1.5, 2.0, 3.0 })
+        {
+            var sv = sp;
+            var sb = new Button { Content = $"{sv:0.##}x", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 4, 0), Padding = new Thickness(6, 2, 6, 2), FontSize = 10.5 };
+            sb.Click += (_, _) => tab.SetPlaybackSpeed(sv);
+            spdRow.Children.Add(sb);
+        }
+        box.Children.Add(spdRow);
+
+        box.Children.Add(new TextBlock { Text = "🎚 Ses Ekolayzeri (EQ)", FontWeight = FontWeights.SemiBold, FontSize = 11.5, Margin = new Thickness(0, 8, 0, 4) });
+        var eqRow = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (en, b, m, t) in new[] { ("Düz", 0.0, 0.0, 0.0), ("Bass+", 8.0, 0.0, 1.0), ("Vokal", -2.0, 6.0, 3.0), ("Sinema", 6.0, 2.0, 5.0) })
+        {
+            double bv = b, mv = m, tv = t;
+            var eb = new Button { Content = en, Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 4, 0), Padding = new Thickness(6, 2, 6, 2), FontSize = 10.5 };
+            eb.Click += (_, _) => tab.SetAudioEq(bv, mv, tv);
+            eqRow.Children.Add(eb);
+        }
+        box.Children.Add(eqRow);
+
+        pop.Child = new Border { Background = (Brush)Application.Current.Resources["SurfaceBrush"], BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"], BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(12), Child = box };
+        pop.IsOpen = true;
+    }
+
+    private void MediaCtrlBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var pop = new Popup { PlacementTarget = MediaCtrlBtn, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
+        var stack = new StackPanel { Width = 330 };
+        stack.Children.Add(new TextBlock { Text = "⏯ Evrensel Medya & Yüzen Video (PiP)", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            var t = _tabs[i];
+            if (t.IsSleeping || !t.CurrentUrl.StartsWith("http")) continue;
+            var card = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+            card.Children.Add(new TextBlock { Text = t.CurrentTitle, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 4) });
+            var btns = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var (lbl, act) in new[] { ("⏪ -10s", "back"), ("⏯ Oynat", "toggle"), ("⏩ +10s", "fwd"), ("📺 PiP", "pip") })
+            {
+                var b = new Button { Content = lbl, Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 4, 0), FontSize = 11 };
+                var a = act;
+                b.Click += async (_, _) =>
+                {
+                    if (a == "pip")
+                    {
+                        bool ok = await t.TogglePictureInPictureAsync();
+                        if (!ok)
+                        {
+                            b.Content = "⚠ Video Yok";
+                            _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.Invoke(() => b.Content = "📺 PiP"));
+                        }
+                    }
+                    else t.ControlMedia(a);
+                };
+                btns.Children.Add(b);
+            }
+            card.Children.Add(btns);
+            stack.Children.Add(card);
+        }
+
+        // Cinema Video Filters + Frame Capture for Active Tab
+        if (ActiveTab != null && !ActiveTab.IsSleeping && ActiveTab.CurrentUrl.StartsWith("http"))
+        {
+            var active = ActiveTab;
+            var capFrameBtn = new Button
+            {
+                Content = "📸 Videodan Anlık Kare Yakala (PNG + Pano • Ctrl+Shift+F)",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 2, 0, 8),
+                FontSize = 11.5,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            capFrameBtn.Click += async (_, _) =>
+            {
+                capFrameBtn.Content = "⏳ Kare yakalanıyor...";
+                var (ok, msg) = await CaptureActiveVideoFrameAsync();
+                capFrameBtn.Content = ok ? $"✓ {msg} (Panoya kopyalandı)" : $"⚠ {msg}";
+            };
+            stack.Children.Add(capFrameBtn);
+
+            stack.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["LineBrush"], Margin = new Thickness(0, 4, 0, 8) });
+            stack.Children.Add(new TextBlock { Text = "🎬 Sinema Video Filtreleri (Aktif Sekme)", FontWeight = FontWeights.Bold, FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+
+            var brightSlider = new Slider { Minimum = 50, Maximum = 180, Value = 100, Width = 175, VerticalAlignment = VerticalAlignment.Center };
+            var contSlider = new Slider { Minimum = 50, Maximum = 180, Value = 100, Width = 175, VerticalAlignment = VerticalAlignment.Center };
+            var satSlider = new Slider { Minimum = 0, Maximum = 200, Value = 100, Width = 175, VerticalAlignment = VerticalAlignment.Center };
+            var cropChk = new CheckBox { Content = "21:9 UltraWide Kırpma (Siyah Barları Kaldır)", Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"], FontSize = 11, Margin = new Thickness(0, 6, 0, 6) };
+
+            void ApplyCinema() => active.ApplyCinemaVideoFilter(brightSlider.Value / 100.0, contSlider.Value / 100.0, satSlider.Value / 100.0, cropChk.IsChecked == true);
+            brightSlider.ValueChanged += (_, _) => ApplyCinema();
+            contSlider.ValueChanged += (_, _) => ApplyCinema();
+            satSlider.ValueChanged += (_, _) => ApplyCinema();
+            cropChk.Checked += (_, _) => ApplyCinema();
+            cropChk.Unchecked += (_, _) => ApplyCinema();
+
+            void AddRow(string label, Slider sl)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                var lbl = new TextBlock { Text = label, Width = 110, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] };
+                DockPanel.SetDock(lbl, Dock.Left);
+                row.Children.Add(lbl);
+                row.Children.Add(sl);
+                stack.Children.Add(row);
+            }
+
+            AddRow("☀ Parlaklık", brightSlider);
+            AddRow("◐ Kontrast", contSlider);
+            AddRow("🎨 Doygunluk", satSlider);
+            stack.Children.Add(cropChk);
+
+            var resetBtn = new Button { Content = "↺ Filtreleri Sıfırla", Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(10, 3, 10, 3), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right };
+            resetBtn.Click += (_, _) =>
+            {
+                brightSlider.Value = 100; contSlider.Value = 100; satSlider.Value = 100; cropChk.IsChecked = false;
+                ApplyCinema();
+            };
+            stack.Children.Add(resetBtn);
+        }
+
+        var popBorder = new Border
+        {
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12),
+            Child = stack
+        };
+        // Prevent inheriting Segoe Fluent Icons from MediaCtrlBtn (fixes □□□□ tofu boxes!)
+        System.Windows.Documents.TextElement.SetFontFamily(popBorder, new FontFamily("Segoe UI Variable, Segoe UI"));
+        System.Windows.Documents.TextElement.SetForeground(popBorder, (Brush)Application.Current.Resources["TextPrimaryBrush"]);
+        pop.Child = popBorder;
+        pop.IsOpen = true;
+    }
+
+    private void UpdateShieldsButton()
+    {
+        var curHost = Uri.TryCreate(ActiveTab?.CurrentUrl ?? "", UriKind.Absolute, out var u) ? u.Host : "";
+        bool enabled = App.Settings.IsShieldsEnabledForHost(curHost);
+        if (enabled)
+        {
+            ShieldsBtn.Content = $"◈ {App.Settings.Data.TotalAdsBlocked}";
+            ShieldsBtn.Foreground = (Brush)Application.Current.Resources["HighlightBrush"];
+            ShieldsBtn.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        }
+        else
+        {
+            ShieldsBtn.Content = "◇ KAPALI";
+            ShieldsBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FDA4AF"));
+            ShieldsBtn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9F1239"));
+        }
+    }
+
+    private void ShieldsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshShieldsPopup();
+        ShieldsPopup.IsOpen = !ShieldsPopup.IsOpen;
+    }
+
+    private void RefreshShieldsPopup()
+    {
+        var tab = ActiveTab;
+        var curHost = Uri.TryCreate(tab?.CurrentUrl ?? "", UriKind.Absolute, out var u) && u.Scheme.StartsWith("http")
+            ? u.Host.ToLowerInvariant()
+            : "";
+        if (curHost.StartsWith("www.")) curHost = curHost[4..];
+        bool siteOn = App.Settings.IsShieldsEnabledForHost(curHost);
+
+        ShieldsHostLbl.Text = string.IsNullOrEmpty(curHost) ? "Genel Koruma" : curHost;
+        ShieldsSiteToggleBtn.IsEnabled = !string.IsNullOrEmpty(curHost);
+        if (siteOn)
+        {
+            ShieldsSiteToggleBtn.Content = "Kalkan AÇIK";
+            ShieldsSiteToggleBtn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#10B981"));
+            ShieldsSiteToggleBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#052E16"));
+        }
+        else
+        {
+            ShieldsSiteToggleBtn.Content = "KAPALI (Aç)";
+            ShieldsSiteToggleBtn.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#EF4444"));
+            ShieldsSiteToggleBtn.Foreground = Brushes.White;
+        }
+
+        ShieldsPageAdsLbl.Text = (tab?.BlockedAdsOnPage ?? 0).ToString();
+        ShieldsPagePopupsLbl.Text = (tab?.BlockedPopupsOnPage ?? 0).ToString();
+        ShieldsRulesTotalLbl.Text = ShieldsService.TotalRulesCount.ToString("N0");
+
+        var d = App.Settings.Data;
+        ShAdBlockChk.IsChecked = d.ShieldsAdBlock;
+        ShPopupChk.IsChecked = d.ShieldsPopups;
+        ShAggPopupChk.IsChecked = d.ShieldsAggressivePopups;
+        ShCookieChk.IsChecked = d.CookieBannerBlocker;
+        ShSponsorBlockChk.IsChecked = d.SponsorBlockEnabled;
+        ShAutoGameModeChk.IsChecked = d.AutoGameModeEnabled;
+        ShHttpsChk.IsChecked = d.ShieldsHttpsOnly;
+
+        ShieldsBlockedList.Items.Clear();
+        if (tab != null && tab.BlockedItemsLog.Count > 0)
+        {
+            foreach (var item in tab.BlockedItemsLog.Take(20))
+                ShieldsBlockedList.Items.Add(item);
+        }
+        else
+        {
+            ShieldsBlockedList.Items.Add("Bu sayfada henüz engellenen öğe yok.");
+        }
+    }
+
+    private void ShieldsSiteToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var curHost = Uri.TryCreate(ActiveTab?.CurrentUrl ?? "", UriKind.Absolute, out var u) && u.Scheme.StartsWith("http")
+            ? u.Host.ToLowerInvariant()
+            : "";
+        if (curHost.StartsWith("www.")) curHost = curHost[4..];
+        if (string.IsNullOrEmpty(curHost)) return;
+        App.Settings.ToggleShieldsForHost(curHost);
+        UpdateShieldsButton();
+        RefreshShieldsPopup();
+        ActiveTab?.Reload();
+    }
+
+    private void ShieldsQuickCheck_Click(object sender, RoutedEventArgs e)
+    {
+        var d = App.Settings.Data;
+        d.ShieldsAdBlock = ShAdBlockChk.IsChecked == true;
+        d.ShieldsPopups = ShPopupChk.IsChecked == true;
+        d.ShieldsAggressivePopups = ShAggPopupChk.IsChecked == true;
+        d.CookieBannerBlocker = ShCookieChk.IsChecked == true;
+        d.SponsorBlockEnabled = ShSponsorBlockChk.IsChecked == true;
+        d.AutoGameModeEnabled = ShAutoGameModeChk.IsChecked == true;
+        d.ShieldsHttpsOnly = ShHttpsChk.IsChecked == true;
+        App.Settings.Save();
+        UpdateShieldsButton();
+        RefreshShieldsPopup();
+    }
+
+    private async void ShieldsUpdateLists_Click(object sender, RoutedEventArgs e)
+    {
+        ShieldsUpdateListsBtn.IsEnabled = false;
+        ShieldsSyncStatusLbl.Text = "⏳ Resmi uBlock & Türkçe listeler indiriliyor...";
+        try
+        {
+            var report = await ShieldsService.SyncOfficialListsAsync(forceRefresh: true, msg =>
+                Dispatcher.BeginInvoke(() => ShieldsSyncStatusLbl.Text = msg));
+            ShieldsSyncStatusLbl.Text = report.Summary;
+            ShieldsRulesTotalLbl.Text = report.TotalRules.ToString("N0");
+            UpdateShieldsButton();
+        }
+        catch (Exception ex)
+        {
+            ShieldsSyncStatusLbl.Text = $"⚠ Güncelleme hatası: {ex.Message}";
+        }
+        finally
+        {
+            ShieldsUpdateListsBtn.IsEnabled = true;
+        }
+    }
+
+    private void ShieldsOpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        ShieldsPopup.IsOpen = false;
+        SettingsBtn_Click(sender, e);
+    }
+
+    private void UpdateStoreInstallButton(string? url)
+    {
+        bool show = ExtensionService.IsStoreExtensionPage(url, out _);
+        InstallStoreExtBtn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void InstallStoreExtBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab == null || !ExtensionService.IsStoreExtensionPage(tab.CurrentUrl, out var extId) || string.IsNullOrEmpty(extId))
+            return;
+
+        InstallStoreExtBtn.IsEnabled = false;
+        var prevContent = InstallStoreExtBtn.Content;
+        InstallStoreExtBtn.Content = "⏳ Kuruluyor...";
+        try
+        {
+            var (ok, msg) = await tab.LoadExtensionFromStoreAsync(tab.CurrentUrl);
+            ShowQuickToast(ok ? $"✓ {msg}" : $"⚠ {msg}", 3200);
+            if (ok) await RefreshExtensionsToolbarAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowQuickToast($"⚠ Kurulum hatası: {ex.Message}", 3200);
+        }
+        finally
+        {
+            InstallStoreExtBtn.Content = prevContent;
+            InstallStoreExtBtn.IsEnabled = true;
+        }
+    }
+
+    public bool OpenExtensionUiById(string extId, string extName, bool preferPopup = true, UIElement? anchorEl = null)
+    {
+        ExtensionManifestInfo? matched = null;
+        foreach (var p in App.Settings.Data.InstalledExtensionPaths)
+        {
+            if (!Directory.Exists(p)) continue;
+            var info = ExtensionService.ReadManifestInfo(p);
+            if (info.Name.Equals(extName, StringComparison.OrdinalIgnoreCase))
+            {
+                matched = info;
+                break;
+            }
+        }
+        var page = preferPopup
+            ? (matched?.PopupPath ?? matched?.OptionsPath)
+            : (matched?.OptionsPath ?? matched?.PopupPath);
+        if (string.IsNullOrWhiteSpace(page)) return false;
+
+        var url = $"chrome-extension://{extId}/{page.TrimStart('/')}";
+        if (preferPopup && !string.IsNullOrWhiteSpace(matched?.PopupPath) && page == matched.PopupPath)
+        {
+            Point anchorDip = new(Left + ActualWidth - 180, Top + 86);
+            try
+            {
+                if (anchorEl != null)
+                {
+                    var ptPx = anchorEl.PointToScreen(new Point(0, 26));
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    anchorDip = new Point(ptPx.X / Math.Max(0.5, dpi.DpiScaleX), ptPx.Y / Math.Max(0.5, dpi.DpiScaleY));
+                }
+            }
+            catch { }
+            new ExtensionPopupWindow(_profileDir, extName, url, anchorDip, OnTabAetherDmDownloadRequested, OnTabNativeDownloadStarted) { Owner = this }.Show();
+        }
+        else
+        {
+            AddNewTab(url, switchTo: true);
+        }
+        return true;
+    }
+
+    public async Task RefreshExtensionsToolbarAsync()
+    {
+        try
+        {
+            ExtensionsToolbarHost.Children.Clear();
+            var tab = ActiveTab;
+            if (tab == null) return;
+            var exts = await tab.GetExtensionsAsync();
+            if (exts.Count == 0) return;
+
+            var manifestMap = new Dictionary<string, ExtensionManifestInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in App.Settings.Data.InstalledExtensionPaths)
+            {
+                if (!Directory.Exists(p)) continue;
+                var mi = ExtensionService.ReadManifestInfo(p);
+                if (!string.IsNullOrWhiteSpace(mi.Name)) manifestMap[mi.Name] = mi;
+            }
+
+            foreach (var ext in exts.Where(x => x.IsEnabled).Take(8))
+            {
+                var captured = ext;
+                manifestMap.TryGetValue(ext.Name, out var info);
+                object btnContent = string.IsNullOrWhiteSpace(ext.Name) ? "🧩" : ext.Name[..1].ToUpperInvariant();
+                if (!string.IsNullOrEmpty(info?.IconPath) && File.Exists(info.IconPath))
+                {
+                    try
+                    {
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.DecodePixelWidth = 20;
+                        bmp.UriSource = new Uri(info.IconPath);
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        btnContent = new Image { Source = bmp, Width = 15, Height = 15 };
+                    }
+                    catch { }
+                }
+
+                var btn = new Button
+                {
+                    Content = btnContent,
+                    Style = (Style)Application.Current.Resources["NavIconButton"],
+                    Width = 26,
+                    Height = 26,
+                    Margin = new Thickness(0, 0, 2, 0),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    ToolTip = $"{captured.Name} (Sol tık: Popup • Sağ tık: Seçenekler)"
+                };
+                btn.Click += (_, _) =>
+                {
+                    if (!OpenExtensionUiById(captured.Id, captured.Name, preferPopup: true, anchorEl: btn))
+                        ShowQuickToast($"{captured.Name} arka planda aktif çalışıyor");
+                };
+
+                var cm = new ContextMenu();
+                var mPop = new MenuItem { Header = "Popup Arayüzünü Aç" };
+                mPop.Click += (_, _) => OpenExtensionUiById(captured.Id, captured.Name, preferPopup: true, anchorEl: btn);
+                cm.Items.Add(mPop);
+
+                var mOpt = new MenuItem { Header = "Ayarlar Sayfasını Aç" };
+                mOpt.Click += (_, _) => OpenExtensionUiById(captured.Id, captured.Name, preferPopup: false);
+                cm.Items.Add(mOpt);
+
+                cm.Items.Add(new Separator());
+                var mMgr = new MenuItem { Header = "Eklenti Merkezini Aç" };
+                mMgr.Click += (_, _) => OpenExtensions_Click(this, new RoutedEventArgs());
+                cm.Items.Add(mMgr);
+
+                var mRem = new MenuItem { Header = "Eklentiyi Kaldır" };
+                mRem.Click += async (_, _) =>
+                {
+                    var (_, msg) = await tab.RemoveExtensionAsync(captured);
+                    ShowQuickToast(msg);
+                    await RefreshExtensionsToolbarAsync();
+                };
+                cm.Items.Add(mRem);
+                btn.ContextMenu = cm;
+
+                ExtensionsToolbarHost.Children.Add(btn);
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateZoomPill()
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        int pct = (int)Math.Round(tab.ZoomFactor * 100);
+        ZoomPillBtn.Visibility = pct == 100 ? Visibility.Collapsed : Visibility.Visible;
+        ZoomPillBtn.Content = $"%{pct}";
+    }
+
+    private void TabStripScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && _tabs.Count > 1)
+        {
+            int next = e.Delta < 0
+                ? (_activeIndex + 1) % _tabs.Count
+                : (_activeIndex - 1 + _tabs.Count) % _tabs.Count;
+            SwitchToTab(next);
+            e.Handled = true;
+            return;
+        }
+        if (TabStripScroll.ScrollableWidth > 0)
+        {
+            TabStripScroll.ScrollToHorizontalOffset(TabStripScroll.HorizontalOffset - e.Delta * 0.65);
+            e.Handled = true;
+        }
+    }
+
+    private void SetActiveTabZoom(double factor)
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        tab.SetZoom(factor);
+        UpdateZoomPill();
+        if (!IsPrivate && Uri.TryCreate(tab.CurrentUrl, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http"))
+        {
+            var host = u.Host.ToLowerInvariant();
+            int pct = (int)Math.Round(tab.ZoomFactor * 100);
+            if (pct == 100)
+            {
+                if (App.Settings.Data.SiteProfiles.TryGetValue(host, out var sp))
+                {
+                    sp.ZoomPercent = null;
+                    if (sp.IsDefault()) App.Settings.Data.SiteProfiles.Remove(host);
+                    App.Settings.Save();
+                }
+            }
+            else
+            {
+                if (!App.Settings.Data.SiteProfiles.TryGetValue(host, out var sp))
+                {
+                    sp = new SiteProfileRule();
+                    App.Settings.Data.SiteProfiles[host] = sp;
+                }
+                sp.ZoomPercent = Math.Clamp(pct, 50, 200);
+                App.Settings.Save();
+            }
+        }
+    }
+
+    private void ZoomPillBtn_Click(object sender, RoutedEventArgs e) => SetActiveTabZoom(1.0);
+
+    private void OpenFindBar() { FindBarBorder.Visibility = Visibility.Visible; FindBox.Focus(); FindBox.SelectAll(); }
+
+    private void UpdateFindStatusLabel(string query, (bool Found, int Current, int Total) res)
+    {
+        if (string.IsNullOrWhiteSpace(query)) FindStatusLbl.Text = "";
+        else if (res.Found) FindStatusLbl.Text = $"{res.Current} / {res.Total}";
+        else FindStatusLbl.Text = "Bulunamadı";
+    }
+
+    private async void FindBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        try
+        {
+            if (ActiveTab == null) return;
+            var res = await ActiveTab.FindInPageAsync(FindBox.Text, false);
+            UpdateFindStatusLabel(FindBox.Text, res);
+        }
+        catch { }
+    }
+    private async void FindNext_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (ActiveTab == null) return;
+            var res = await ActiveTab.FindInPageAsync(FindBox.Text, false);
+            UpdateFindStatusLabel(FindBox.Text, res);
+        }
+        catch { }
+    }
+    private async void FindPrev_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (ActiveTab == null) return;
+            var res = await ActiveTab.FindInPageAsync(FindBox.Text, true);
+            UpdateFindStatusLabel(FindBox.Text, res);
+        }
+        catch { }
+    }
+    private void FindClose_Click(object sender, RoutedEventArgs e) { FindBarBorder.Visibility = Visibility.Collapsed; FindStatusLbl.Text = ""; }
+    private async void FindBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        try
+        {
+            if (e.Key == Key.Escape) FindClose_Click(sender, e);
+            else if (e.Key == Key.Enter && ActiveTab != null)
+            {
+                var res = await ActiveTab.FindInPageAsync(FindBox.Text, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+                UpdateFindStatusLabel(FindBox.Text, res);
+            }
+        }
+        catch { }
+    }
+
+    private bool _translateLangInit;
+
+    private void OnTabTranslationStateChanged(BrowserTab tab)
+    {
+        if (tab == ActiveTab) UpdateTranslateButton();
+    }
+
+    private void OnTabAudioStateChanged(BrowserTab tab)
+    {
+        RebuildTabStrips();
+        PushMediaStateToNewTabs();
+    }
+
+    private void OnTabAutoReloadChanged(BrowserTab tab) => RebuildTabStrips();
+
+    private void SecurityIcon_Click(object sender, MouseButtonEventArgs e) => OpenSiteProfileForActiveTab();
+
+    private void OpenSiteProfileForActiveTab()
+    {
+        if (ActiveTab == null || !Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u) ||
+            !u.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            return;
+        var win = new SiteProfileWindow(u.Host, u.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase), ActiveTab, () =>
+        {
+            UpdateZoomPill();
+            UpdateVolumeButton();
+        }) { Owner = this };
+        win.ShowDialog();
+    }
+
+    private void DetachTabToNewWindow(int idx)
+    {
+        if (idx < 0 || idx >= _tabs.Count || _tabs.Count <= 1) return;
+        var liveTab = ReleaseLiveTab(idx);
+        if (liveTab == null) return;
+        var win = new MainWindow(isPrivate: IsPrivate, adoptedTab: liveTab);
+        win.Show();
+    }
+
+    private async void OnTabContextActionRequested(BrowserTab tab, string action, string payload)
+    {
+        try
+        {
+            if (action.StartsWith("open_in_container|", StringComparison.Ordinal))
+            {
+                var cName = action["open_in_container|".Length..];
+                if (!string.IsNullOrWhiteSpace(payload))
+                {
+                    AddNewTab(payload, switchTo: true, containerName: cName);
+                    ScheduleSessionSave();
+                }
+                return;
+            }
+            switch (action)
+            {
+                case "split": OpenInSplitView(payload); break;
+                case "qr":
+                    if (!string.IsNullOrWhiteSpace(payload) && payload.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        new QrShareWindow(payload) { Owner = this }.ShowDialog();
+                    break;
+                case "translate_page": Translate_Click(this, new RoutedEventArgs()); break;
+                case "save_note":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        App.Vault.SaveNote($"Web Notu ({tab.CurrentTitle})", payload, tab.CurrentUrl);
+                        App.ActivityLog.Log("UI", "SUCCESS", "Seçili metin Notlar kasasına kaydedildi.");
+                    }
+                    break;
+                case "pin_clip":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        App.ClipboardHistory.AddEntry(payload);
+                        var entry = App.ClipboardHistory.Items.FirstOrDefault(x => x.Text == payload);
+                        if (entry != null && !entry.Pinned) App.ClipboardHistory.TogglePin(entry.Id);
+                        try { Clipboard.SetText(payload); } catch { }
+                    }
+                    break;
+                case "frame_capture": await CaptureActiveVideoFrameAsync(); break;
+                case "full_screenshot": FullPageScreenshot_Click(this, new RoutedEventArgs()); break;
+                case "snip": await OpenSnipAnnotateAsync(); break;
+                case "site_profile": OpenSiteProfileForActiveTab(); break;
+                case "force_dark": ToggleForceDarkForActiveSite(); break;
+                case "clipboard_history": OpenClipboardHistory(); break;
+                case "task_manager": OpenTaskManager(); break;
+                case "save_offline": await SaveActivePageOfflineAsync(); break;
+                case "download_image":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        var ext = payload.Contains(".png", StringComparison.OrdinalIgnoreCase) ? ".png"
+                                : payload.Contains(".webp", StringComparison.OrdinalIgnoreCase) ? ".webp"
+                                : payload.Contains(".gif", StringComparison.OrdinalIgnoreCase) ? ".gif" : ".jpg";
+                        _downloads.StartDirectFileDownload(payload, $"Gorsel_{DateTime.Now:HHmmss}", "Görsel", tab.CurrentUrl, App.Settings.Data.DownloadsDir);
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex) { App.LogError("ContextAction", ex); }
+    }
+
+    private void ExecuteAgentCommand(BrowserAgentCommand cmd)
+    {
+        try
+        {
+            var dummy = new RoutedEventArgs();
+            switch (cmd.Action)
+            {
+                case "open_url":
+                    if (!string.IsNullOrWhiteSpace(cmd.Target))
+                        AddNewTab(cmd.Target, switchTo: true);
+                    break;
+                case "search":
+                    if (!string.IsNullOrWhiteSpace(cmd.Target))
+                        AddNewTab(App.Settings.BuildSearchUrl(cmd.Target), switchTo: true);
+                    break;
+                case "open_extension":
+                    OpenExtensionByVoice(cmd.Target);
+                    break;
+                case "summarize_page":
+                    OpenAiSidePanelWithSummary();
+                    break;
+                case "set_timer":
+                    {
+                        var parts = cmd.Target.Split('|', 2);
+                        if (parts.Length >= 1 && int.TryParse(parts[0], out int secs) && secs > 0)
+                        {
+                            string lbl = parts.Length > 1 ? parts[1] : "Zamanlayıcı";
+                            AssistantPowerTools.ScheduleReminder(TimeSpan.FromSeconds(secs), lbl, msg =>
+                            {
+                                Dispatcher.BeginInvoke(() =>
+                                    MessageBox.Show(this, $"Süre doldu: {msg}", "Aether Hatırlatıcı", MessageBoxButton.OK, MessageBoxImage.Information));
+                            });
+                        }
+                    }
+                    break;
+                case "tab_list":
+                    {
+                        var lines = _tabs.Select((t, i) => $"{i + 1}. {(string.IsNullOrWhiteSpace(t.CurrentTitle) ? t.CurrentUrl : t.CurrentTitle)}");
+                        MessageBox.Show(this, string.Join("\n", lines), $"Açık Sekmeler ({_tabs.Count})");
+                    }
+                    break;
+                case "tab_focus":
+                    {
+                        int idx = _tabs.FindIndex(t =>
+                            (t.CurrentTitle?.Contains(cmd.Target, StringComparison.OrdinalIgnoreCase) == true) ||
+                            (t.CurrentUrl?.Contains(cmd.Target, StringComparison.OrdinalIgnoreCase) == true));
+                        if (idx >= 0) SwitchToTab(idx);
+                    }
+                    break;
+                case "tab_close":
+                    {
+                        int idx = _tabs.FindIndex(t =>
+                            !t.IsPinned &&
+                            ((t.CurrentTitle?.Contains(cmd.Target, StringComparison.OrdinalIgnoreCase) == true) ||
+                             (t.CurrentUrl?.Contains(cmd.Target, StringComparison.OrdinalIgnoreCase) == true)));
+                        if (idx >= 0) CloseTab(idx);
+                    }
+                    break;
+                case "tab_mute":
+                    {
+                        var mt = _tabs.FirstOrDefault(t =>
+                            (t.CurrentTitle?.Contains(cmd.Target, StringComparison.OrdinalIgnoreCase) == true) ||
+                            (t.CurrentUrl?.Contains(cmd.Target, StringComparison.OrdinalIgnoreCase) == true));
+                        if (mt != null) { mt.SetVolume(mt.VolumePercent, !mt.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); }
+                    }
+                    break;
+                case "set_volume":
+                    if (ActiveTab != null && int.TryParse(cmd.Target, out int vPct))
+                    {
+                        ActiveTab.SetVolume(Math.Clamp(vPct, 0, 300), vPct == 0);
+                        UpdateVolumeButton();
+                    }
+                    break;
+                case "media_toggle":
+                    (FindBestMediaTab() ?? ActiveTab)?.ControlMedia("toggle");
+                    break;
+                case "media_seek":
+                    if (int.TryParse(cmd.Target, out int deltaSec))
+                    {
+                        var mt = FindBestMediaTab() ?? ActiveTab;
+                        var mCore = mt?.SafeCore;
+                        if (mCore != null)
+                        {
+                            _ = mCore.ExecuteScriptAsync(
+                                $"(() => {{ const v = document.querySelector('video,audio'); if (v) v.currentTime = Math.max(0, (v.currentTime || 0) + ({deltaSec})); }})()");
+                        }
+                    }
+                    break;
+                case "media_speed":
+                    if (double.TryParse(cmd.Target, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out double spd))
+                    {
+                        var clamped = Math.Clamp(spd, 0.25, 4.0);
+                        var mt = FindBestMediaTab() ?? ActiveTab;
+                        var mCore = mt?.SafeCore;
+                        if (mCore != null)
+                        {
+                            _ = mCore.ExecuteScriptAsync(
+                                $"(() => {{ document.querySelectorAll('video,audio').forEach(v => v.playbackRate = {clamped.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}); }})()");
+                        }
+                    }
+                    break;
+                case "launch_app":
+                    try
+                    {
+                        string tgt = cmd.Target;
+                        if (tgt == "folder:downloads") Process.Start(new ProcessStartInfo(App.Settings.Data.DownloadsDir) { UseShellExecute = true });
+                        else if (tgt == "folder:frames")
+                        {
+                            var fd = Path.Combine(App.Settings.Data.DownloadsDir, "Kareler");
+                            Directory.CreateDirectory(fd);
+                            Process.Start(new ProcessStartInfo(fd) { UseShellExecute = true });
+                        }
+                        else if (tgt == "folder:desktop") Process.Start(new ProcessStartInfo(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)) { UseShellExecute = true });
+                        else if (tgt.StartsWith("app:")) Process.Start(new ProcessStartInfo(tgt[4..]) { UseShellExecute = true });
+                        else if (tgt.StartsWith("uri:")) Process.Start(new ProcessStartInfo(tgt[4..]) { UseShellExecute = true });
+                    }
+                    catch { }
+                    break;
+                case "browser_cmd":
+                    switch (cmd.Target)
+                    {
+                        case "bookmark_add": StarBtn_Click(this, dummy); break;
+                        case "new_tab": AddNewTab(App.Settings.WriteSpeedDialHtml(advancePlaylist: true), true); break;
+                        case "new_private": new MainWindow(isPrivate: true).Show(); break;
+                        case "close_tab": CloseTab(_activeIndex); break;
+                        case "reopen_tab": if (_closedTabs.Count > 0) AddNewTab(_closedTabs.Pop(), true); break;
+                        case "go_back": ActiveTab?.GoBack(); break;
+                        case "go_forward": ActiveTab?.GoForward(); break;
+                        case "reload": ActiveTab?.Reload(); break;
+                        case "translate": Translate_Click(this, dummy); break;
+                        case "pip": if (ActiveTab != null) _ = ActiveTab.TogglePictureInPictureAsync(); break;
+                        case "frame_capture": _ = CaptureActiveVideoFrameAsync(); break;
+                        case "full_screenshot": FullPageScreenshot_Click(this, dummy); break;
+                        case "split_view": if (ActiveTab != null) OpenInSplitView(ActiveTab.CurrentUrl); break;
+                        case "force_dark": ToggleForceDarkForActiveSite(); break;
+                        case "mute_toggle":
+                            if (ActiveTab != null) { ActiveTab.SetVolume(ActiveTab.VolumePercent, !ActiveTab.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); }
+                            break;
+                        case "lock": LockBrowser(); break;
+                        case "task_manager": OpenTaskManager(); break;
+                        case "clipboard_history": OpenClipboardHistory(); break;
+                        case "settings": OpenSettingsTab(); break;
+                        case "history": OpenHistoryWindow(); break;
+                        case "book_reader": new BookReaderV2Window { Owner = this }.Show(); break;
+                        case "pdf_studio": OpenPdfAnnotator(null); break;
+                        case "extensions": OpenExtensionsManagerWindow(); break;
+                        case "sleep_bg": SleepAllBackgroundTabs(); break;
+                        case "fullscreen": if (ActiveTab != null) OnTabFullscreenRequested(ActiveTab, !_isWebFullscreen); break;
+                    }
+                    break;
+            }
+            App.ActivityLog.Log("AI", "SUCCESS", $"Sesli komut çalıştırıldı: {cmd.Summary} ({cmd.EngineUsed})");
+        }
+        catch (Exception ex) { App.LogError("VoiceCommand", ex); }
+    }
+
+    private void OpenExtensionByVoice(string extDir)
+    {
+        try
+        {
+            // Open extension's options_page / popup html if available, otherwise open Extensions Manager
+            var manifestPath = Path.Combine(extDir, "manifest.json");
+            if (File.Exists(manifestPath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifestPath));
+                var r = doc.RootElement;
+                string? relPage = null;
+                if (r.TryGetProperty("options_page", out var op)) relPage = op.GetString();
+                else if (r.TryGetProperty("action", out var act) && act.TryGetProperty("default_popup", out var dp)) relPage = dp.GetString();
+                else if (r.TryGetProperty("browser_action", out var ba) && ba.TryGetProperty("default_popup", out var bdp)) relPage = bdp.GetString();
+                if (!string.IsNullOrWhiteSpace(relPage))
+                {
+                    var full = Path.Combine(extDir, relPage.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(full))
+                    {
+                        AddNewTab(new Uri(full).AbsoluteUri, switchTo: true);
+                        return;
+                    }
+                }
+            }
+        }
+        catch { }
+        OpenExtensionsManagerWindow();
+    }
+
+    private void OpenExtensionsManagerWindow() => OpenExtensions_Click(this, new RoutedEventArgs());
+
+    private void OpenAiSidePanelWithSummary() => OpenAi_Click(this, new RoutedEventArgs());
+
+    private void OpenTaskManager()
+    {
+        var win = new TaskManagerWindow(
+            getTabs: () => _tabs,
+            getActiveTab: () => ActiveTab,
+            focusTab: t => { int i = _tabs.IndexOf(t); if (i >= 0) SwitchToTab(i); },
+            sleepTab: t => { if (t != ActiveTab) { t.SleepTab(); RebuildTabStrips(); } },
+            closeTab: t => { int i = _tabs.IndexOf(t); if (i >= 0) CloseTab(i); },
+            sleepAllBg: SleepAllBackgroundTabs)
+        { Owner = this };
+        win.Show();
+    }
+
+    private void OpenClipboardHistory()
+    {
+        App.ClipboardHistory.PollClipboard(_isBrowserLocked);
+        var win = new ClipboardHistoryWindow(App.ClipboardHistory, text =>
+        {
+            if (ActiveTab != null && !ActiveTab.IsSleeping)
+                _ = ActiveTab.InsertTextAsync(text);
+        }) { Owner = this };
+        win.Show();
+    }
+
+    private async Task<(bool Ok, string Message)> CaptureActiveVideoFrameAsync()
+    {
+        if (ActiveTab == null || ActiveTab.IsSleeping) return (false, "Aktif sekme yok.");
+        var dir = Path.Combine(App.Settings.Data.DownloadsDir, "Kareler");
+        var file = Path.Combine(dir, $"{DownloadService.SanitizeName(ActiveTab.CurrentTitle, "Video")}_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+        var (ok, msg) = await ActiveTab.CaptureVideoFrameAsync(file);
+        if (ok)
+        {
+            try
+            {
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(file);
+                bmp.EndInit();
+                bmp.Freeze();
+                Clipboard.SetImage(bmp);
+            }
+            catch { }
+            App.ActivityLog.Log("MEDIA", "SUCCESS", $"Video karesi yakalandı: {file}");
+        }
+        return (ok, msg);
+    }
+
+    private BrowserTab? FindBestMediaTab()
+    {
+        var allTabs = App.OpenWindows.SelectMany(w => w._tabs).ToList();
+        var audible = allTabs.FirstOrDefault(t => !t.IsSleeping && t.IsAudible);
+        if (audible != null) return audible;
+        return allTabs.FirstOrDefault(t => !t.IsSleeping &&
+            (t.CurrentUrl.Contains("youtube.com/watch", StringComparison.OrdinalIgnoreCase) ||
+             t.CurrentUrl.Contains("youtube.com/shorts", StringComparison.OrdinalIgnoreCase) ||
+             t.CurrentUrl.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase) ||
+             t.CurrentUrl.Contains("twitch.tv/", StringComparison.OrdinalIgnoreCase) ||
+             t.CurrentUrl.Contains("spotify.com", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private void PushMediaStateToNewTabs()
+    {
+        var mediaTab = FindBestMediaTab();
+        string title = mediaTab?.CurrentTitle ?? "";
+        string host = mediaTab != null && Uri.TryCreate(mediaTab.CurrentUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : "";
+        bool playing = mediaTab?.IsAudible == true;
+        bool muted = mediaTab?.IsMuted == true;
+        var js = $"window.__aetherUpdateMediaWidget && window.__aetherUpdateMediaWidget({System.Text.Json.JsonSerializer.Serialize(title)},{System.Text.Json.JsonSerializer.Serialize(host)},{(playing ? "true" : "false")},{(muted ? "true" : "false")});";
+        foreach (var w in App.OpenWindows)
+        {
+            foreach (var t in w._tabs)
+            {
+                var core = t.SafeCore;
+                if (!t.IsSleeping && core != null && t.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase))
+                    _ = core.ExecuteScriptAsync(js);
+            }
+        }
+    }
+
+    private UIElement BuildLiveAudioWave(BrowserTab tab)
+    {
+        var wave = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+            Cursor = Cursors.Hand,
+            ToolTip = "Ses çalıyor — sessize almak için tıkla"
+        };
+        var accent = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        double[] mins = [3, 4, 3];
+        double[] maxs = [12, 13, 10];
+        int[] durs = [380, 290, 440];
+        for (int b = 0; b < 3; b++)
+        {
+            var bar = new Border
+            {
+                Width = 2.2,
+                Height = mins[b],
+                Background = accent,
+                CornerRadius = new CornerRadius(1),
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 1.5, 0)
+            };
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(mins[b], maxs[b], TimeSpan.FromMilliseconds(durs[b]))
+            {
+                AutoReverse = true,
+                RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever
+            };
+            bar.BeginAnimation(FrameworkElement.HeightProperty, anim);
+            wave.Children.Add(bar);
+        }
+        wave.MouseLeftButtonDown += (_, e) =>
+        {
+            tab.SetVolume(tab.VolumePercent, !tab.IsMuted);
+            RebuildTabStrips();
+            UpdateVolumeButton();
+            e.Handled = true;
+        };
+        return wave;
+    }
+
+    private void OnTabAetherDmDownloadRequested(BrowserTab tab, string rawJson)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(rawJson);
+            var root = doc.RootElement;
+            string url = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+            string audioUrl = root.TryGetProperty("audioUrl", out var ap) ? (ap.GetString() ?? "") : "";
+            string rawPlaylist = root.TryGetProperty("rawPlaylistText", out var rp) ? (rp.GetString() ?? "") : "";
+            string filename = root.TryGetProperty("filename", out var fp) ? (fp.GetString() ?? "Video") : "Video";
+            string category = root.TryGetProperty("category", out var cp) ? (cp.GetString() ?? "Video") : "Video";
+            string referer = root.TryGetProperty("referer", out var refp) ? (refp.GetString() ?? "") : "";
+            string pageUrl = root.TryGetProperty("pageUrl", out var pgp) ? (pgp.GetString() ?? "") : "";
+            bool isHls = root.TryGetProperty("isHls", out var hp) && hp.GetBoolean();
+
+            var effectiveReferer = !string.IsNullOrWhiteSpace(referer) ? referer : pageUrl;
+            var cleanTitle = Path.GetFileNameWithoutExtension(filename);
+            if (string.IsNullOrWhiteSpace(cleanTitle)) cleanTitle = "AetherVideo";
+
+            if (!string.IsNullOrWhiteSpace(rawPlaylist) && rawPlaylist.TrimStart().StartsWith("#EXTM3U"))
+            {
+                var tmpDir = Path.Combine(Path.GetTempPath(), "AetherDM_Playlists");
+                Directory.CreateDirectory(tmpDir);
+                var tmpFile = Path.Combine(tmpDir, $"pl_{DateTime.Now:HHmmss}_{Guid.NewGuid().ToString("N")[..6]}.m3u8");
+                File.WriteAllText(tmpFile, rawPlaylist);
+                _downloads.StartVideoDownload(tmpFile, cleanTitle, effectiveReferer);
+                ShowQuickToast($"⬇ AetherDM -> FFmpeg/yt-dlp ile tek dosya indiriliyor: {cleanTitle}", 3200);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(url)) return;
+
+            if (!string.IsNullOrWhiteSpace(audioUrl) && !audioUrl.Equals(url, StringComparison.OrdinalIgnoreCase))
+            {
+                _downloads.StartMuxedAvDownload(url, audioUrl, cleanTitle, effectiveReferer);
+                ShowQuickToast($"⬇ AetherDM -> Video + Ses tek MP4 birleştiriliyor: {cleanTitle}", 3200);
+            }
+            else if (isHls || category.Equals("HLS", StringComparison.OrdinalIgnoreCase) || category.Equals("DASH", StringComparison.OrdinalIgnoreCase))
+            {
+                _downloads.StartVideoDownload(url, cleanTitle, effectiveReferer);
+                ShowQuickToast($"⬇ AetherDM -> Tek dosya video indiriliyor: {cleanTitle}", 3200);
+            }
+            else
+            {
+                _downloads.StartDirectFileDownload(url, cleanTitle, category, effectiveReferer);
+                ShowQuickToast($"⬇ AetherDM -> İndirme başlatıldı: {cleanTitle}", 2800);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowQuickToast($"⚠ AetherDM aktarım hatası: {ex.Message}", 3200);
+        }
+    }
+
+    private async void OnTabSelectionActionRequested(BrowserTab tab, string action, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (action == "search")
+        {
+            AddNewTab(App.Settings.BuildSearchUrl(text), switchTo: true);
+        }
+        else if (action == "note")
+        {
+            var title = text.Length > 42 ? text[..42] + "…" : text;
+            App.Vault.SaveNote($"Alıntı: {title}", $"{text}\n\nKaynak: {tab.CurrentUrl}", tab.CurrentUrl);
+            App.ActivityLog.Log("SYS", "SUCCESS", $"Seçili metin notlara kaydedildi: {title}");
+        }
+        else if (action == "translate")
+        {
+            EnsureTranslateComboInitialized();
+            TranslatePopup.IsOpen = true;
+            QuickTranslateInput.Text = text.Trim();
+            await RunQuickTranslateAsync();
+        }
+    }
+
+    private void UpdateTranslateButton()
+    {
+        var tab = ActiveTab;
+        var style = App.Settings.Data.IconStyle;
+        var uiFont = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
+        var fluentFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+        if (tab == null || !tab.IsTranslated)
+        {
+            if (style == "fluent")
+            {
+                TranslateBtn.FontFamily = fluentFont;
+                TranslateBtn.Content = "\uE8C1";
+            }
+            else
+            {
+                TranslateBtn.FontFamily = uiFont;
+                TranslateBtn.Content = style == "minimal" ? "文" : "🌐";
+            }
+            TranslateBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+            TranslateBtn.ToolTip = "Yerleşik Sayfa & Metin Çevirmeni (Ctrl+Shift+Y)";
+            if (TranslatePopup.IsOpen)
+            {
+                TranslateStatusLbl.Text = "Hazır";
+                RevertTranslateBtn.IsEnabled = false;
+            }
+            return;
+        }
+
+        var code = tab.TranslatedTargetLang.ToUpperInvariant();
+        TranslateBtn.FontFamily = uiFont;
+        TranslateBtn.Content = code;
+        TranslateBtn.Foreground = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        var srcName = TranslatorService.GetLanguageDisplay(tab.DetectedSourceLang);
+        var dstName = TranslatorService.GetLanguageDisplay(tab.TranslatedTargetLang);
+        TranslateBtn.ToolTip = $"Çevrildi: {srcName} → {dstName} ({tab.TranslatedNodeCount} blok)";
+
+        if (TranslatePopup.IsOpen)
+        {
+            TranslateStatusLbl.Text = tab.TranslatedNodeCount > 0
+                ? $"✓ {srcName} → {dstName}"
+                : $"⏳ Çevriliyor (→ {dstName})...";
+            RevertTranslateBtn.IsEnabled = true;
+        }
+    }
+
+    private void EnsureTranslateComboInitialized()
+    {
+        if (_translateLangInit) return;
+        _translateLangInit = true;
+        TranslateLangCombo.ItemsSource = TranslatorService.Languages;
+        var saved = string.IsNullOrWhiteSpace(App.Settings.Data.TranslateTargetLang) ? "tr" : App.Settings.Data.TranslateTargetLang;
+        var idx = TranslatorService.Languages.FindIndex(l => l.Code.Equals(saved, StringComparison.OrdinalIgnoreCase));
+        TranslateLangCombo.SelectedIndex = idx >= 0 ? idx : 0;
+    }
+
+    private string GetSelectedTranslateLangCode() =>
+        TranslateLangCombo.SelectedItem is TranslateLanguage lang ? lang.Code : "tr";
+
+    private async void Translate_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null) return;
+        EnsureTranslateComboInitialized();
+
+        // Sync host auto-translate checkbox
+        string host = Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http") ? u.Host : "";
+        AlwaysTranslateCheck.IsEnabled = !string.IsNullOrEmpty(host);
+        AlwaysTranslateCheck.Content = string.IsNullOrEmpty(host)
+            ? "Bu siteyi her zaman otomatik çevir"
+            : $"Her zaman otomatik çevir ({host})";
+        AlwaysTranslateCheck.IsChecked = !string.IsNullOrEmpty(host) &&
+            App.Settings.Data.AlwaysTranslateDomains.Any(d => d.Equals(host, StringComparison.OrdinalIgnoreCase));
+
+        RevertTranslateBtn.IsEnabled = ActiveTab.IsTranslated;
+        TranslateStatusLbl.Text = ActiveTab.IsTranslated
+            ? $"✓ {TranslatorService.GetLanguageDisplay(ActiveTab.DetectedSourceLang)} → {TranslatorService.GetLanguageDisplay(ActiveTab.TranslatedTargetLang)}"
+            : "Hazır";
+
+        TranslatePopup.IsOpen = !TranslatePopup.IsOpen;
+        if (!TranslatePopup.IsOpen) return;
+
+        // If user highlighted text on the page, auto-fill and translate it immediately!
+        var sel = await ActiveTab.GetSelectedTextAsync();
+        if (!string.IsNullOrWhiteSpace(sel))
+        {
+            QuickTranslateInput.Text = sel.Trim();
+            await RunQuickTranslateAsync();
+        }
+    }
+
+    private void TranslateLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_translateLangInit) return;
+        var code = GetSelectedTranslateLangCode();
+        App.Settings.Data.TranslateTargetLang = code;
+        App.Settings.Save();
+    }
+
+    private void TranslatePageNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null) return;
+        var code = GetSelectedTranslateLangCode();
+        App.Settings.Data.TranslateTargetLang = code;
+        App.Settings.Save();
+        ActiveTab.TranslateFullPage(code);
+        TranslateStatusLbl.Text = $"⏳ Çevriliyor (→ {TranslatorService.GetLanguageDisplay(code)})...";
+        RevertTranslateBtn.IsEnabled = true;
+        UpdateTranslateButton();
+    }
+
+    private void RevertTranslate_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null) return;
+        ActiveTab.RevertTranslation();
+        TranslateStatusLbl.Text = "↩ Orijinal dile dönüldü";
+        RevertTranslateBtn.IsEnabled = false;
+        UpdateTranslateButton();
+    }
+
+    private void AlwaysTranslateCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null) return;
+        if (!Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u) || !u.Scheme.StartsWith("http")) return;
+        var host = u.Host;
+        var list = App.Settings.Data.AlwaysTranslateDomains;
+        if (AlwaysTranslateCheck.IsChecked == true)
+        {
+            if (!list.Any(d => d.Equals(host, StringComparison.OrdinalIgnoreCase)))
+                list.Add(host);
+            if (!ActiveTab.IsTranslated) ActiveTab.TranslateFullPage(GetSelectedTranslateLangCode());
+        }
+        else
+        {
+            list.RemoveAll(d => d.Equals(host, StringComparison.OrdinalIgnoreCase));
+        }
+        App.Settings.Save();
+    }
+
+    private async void QuickTranslateNow_Click(object sender, RoutedEventArgs e) => await RunQuickTranslateAsync();
+
+    private async Task RunQuickTranslateAsync()
+    {
+        var input = QuickTranslateInput.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(input)) return;
+        var target = GetSelectedTranslateLangCode();
+        QuickTranslateOutput.Text = "⏳ Çevriliyor...";
+        try
+        {
+            var res = await TranslatorService.TranslateTextAsync(input[..Math.Min(2500, input.Length)], target);
+            QuickTranslateOutput.Text = res.TranslatedText;
+            if (!string.IsNullOrWhiteSpace(res.DetectedLang))
+                TranslateStatusLbl.Text = $"✓ {TranslatorService.GetLanguageDisplay(res.DetectedLang)} → {TranslatorService.GetLanguageDisplay(target)}";
+        }
+        catch (Exception ex)
+        {
+            QuickTranslateOutput.Text = $"Çeviri başarısız: {ex.Message}";
+        }
+    }
+
+    private void CopyQuickTranslate_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(QuickTranslateOutput.Text))
+        {
+            try { Clipboard.SetText(QuickTranslateOutput.Text); TranslateStatusLbl.Text = "📋 Kopyalandı"; }
+            catch { }
+        }
+    }
+
+    private void ClearQuickTranslate_Click(object sender, RoutedEventArgs e)
+    {
+        QuickTranslateInput.Text = "";
+        QuickTranslateOutput.Text = "";
+    }
+
+    // ------------------------------------------------------------------
+    // v1-Exact 5-Category Media Center + Detachable Log Console
+    // ------------------------------------------------------------------
+    private Window? _logPopoutWindow;
+    private string _activeLogFilter = "ALL";
+
+    private void OnActivityLogAdded(ActivityLogEntry entry) =>
+        Dispatcher.BeginInvoke(() => RenderLogEntry(entry));
+
+    private void RenderLogEntry(ActivityLogEntry entry)
+    {
+        if (_activeLogFilter != "ALL")
+        {
+            bool match = _activeLogFilter == "ERR"
+                ? (entry.Level is "ERROR" or "WARN" || entry.Category == "ERR")
+                : string.Equals(entry.Category, _activeLogFilter, StringComparison.OrdinalIgnoreCase);
+            if (!match) return;
+        }
+        var colorHex = entry.Level switch
+        {
+            "SUCCESS" => "#4ADE80",
+            "WARN" => "#FBBF24",
+            "ERROR" => "#F87171",
+            _ => "#93C5FD"
+        };
+        var catColor = entry.Category switch
+        {
+            "MEDIA" or "DL" => "#C084FC",
+            "SHIELD" or "PRIVACY" => "#34D399",
+            "ERR" => "#F87171",
+            "TAB" or "NAV" => "#38BDF8",
+            _ => "#FBBF24"
+        };
+        var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 10.5, FontFamily = new FontFamily("Cascadia Code, Consolas, Segoe UI") };
+        tb.Inlines.Add(new System.Windows.Documents.Run($"[{entry.Time}] ") { Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#64748B")) });
+        tb.Inlines.Add(new System.Windows.Documents.Run($"[{entry.Category}] ") { Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(catColor)), FontWeight = FontWeights.Bold });
+        tb.Inlines.Add(new System.Windows.Documents.Run(entry.Message) { Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colorHex == "#F87171" ? "#FCA5A5" : "#E2E8F0")) });
+        MediaLogList.Items.Add(tb);
+        while (MediaLogList.Items.Count > 350) MediaLogList.Items.RemoveAt(0);
+        MediaLogList.ScrollIntoView(tb);
+    }
+
+    private void AppendMediaLog(string level, string message, string category = "UI") =>
+        App.ActivityLog.Log(category, level, message);
+
+    private bool _suppressMediaSettingsSync;
+
+    private void InitMediaCenterPreferences()
+    {
+        _suppressMediaSettingsSync = true;
+        try
+        {
+            var d = App.Settings.Data;
+            MediaCenterPane.Width = Math.Clamp(d.MediaCenterWidth, 360, 680);
+            MediaAutoOpenChk.IsChecked = d.MediaCenterAutoOpenOnDownload;
+            MediaCompactCardsChk.IsChecked = d.MediaCenterCompactCards;
+            MediaShowLogDefaultChk.IsChecked = d.MediaCenterShowLog;
+            LogCollapseBtn.IsChecked = d.MediaCenterShowLog;
+
+            // Sync Video Quality & Subtitle defaults
+            for (int i = 0; i < VideoQualityCombo.Items.Count; i++)
+            {
+                if (VideoQualityCombo.Items[i] is ComboBoxItem ci &&
+                    string.Equals(ci.Tag?.ToString(), d.DefaultVideoQuality, StringComparison.OrdinalIgnoreCase))
+                {
+                    VideoQualityCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+            VideoSubsCheck.IsChecked = d.AutoDownloadSubtitles;
+            ManhwaCbzCheck.IsChecked = d.ManhwaPackCbz;
+            ManhwaDelRawCheck.IsChecked = d.ManhwaDeleteRaw;
+
+            for (int i = 0; i < MediaFragmentsCombo.Items.Count; i++)
+            {
+                if (MediaFragmentsCombo.Items[i] is ComboBoxItem ci &&
+                    int.TryParse(ci.Tag?.ToString(), out int fv) && fv == d.ParallelFragments)
+                {
+                    MediaFragmentsCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+            if (MediaFragmentsCombo.SelectedIndex < 0) MediaFragmentsCombo.SelectedIndex = 2;
+
+            HighlightFilterButtons(StreamFilterRow, _activeStreamFilter);
+            HighlightFilterButtons(DownloadCategoryRow, _activeDownloadCategory);
+            HighlightFilterButtons(LogFilterRow, _activeLogFilter);
+        }
+        finally
+        {
+            _suppressMediaSettingsSync = false;
+        }
+    }
+
+    private static void HighlightFilterButtons(Panel? container, string activeTag)
+    {
+        if (container == null) return;
+        var accent = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        var line = (Brush)Application.Current.Resources["LineBrush"];
+        foreach (var child in container.Children)
+        {
+            if (child is Button b && b.Tag is string tag)
+            {
+                bool on = tag.Equals(activeTag, StringComparison.OrdinalIgnoreCase);
+                b.BorderBrush = on ? accent : line;
+                b.BorderThickness = new Thickness(on ? 1.3 : 1);
+                b.Foreground = on ? Brushes.White : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+            }
+        }
+    }
+
+    private void MediaQuickSettingsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        MediaQuickSettingsPanel.Visibility = MediaQuickSettingsPanel.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    }
+
+    private void MediaFragmentsCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressMediaSettingsSync) return;
+        if (MediaFragmentsCombo.SelectedItem is ComboBoxItem ci && int.TryParse(ci.Tag?.ToString(), out int v))
+        {
+            App.Settings.Data.ParallelFragments = Math.Clamp(v, 4, 16);
+            App.Settings.Save();
+            ShowQuickToast($"Paralel indirme hızı: {v}×");
+        }
+    }
+
+    private void MediaQuickSettingChk_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressMediaSettingsSync) return;
+        var d = App.Settings.Data;
+        d.MediaCenterAutoOpenOnDownload = MediaAutoOpenChk.IsChecked == true;
+        d.MediaCenterCompactCards = MediaCompactCardsChk.IsChecked == true;
+        d.MediaCenterShowLog = MediaShowLogDefaultChk.IsChecked == true;
+        App.Settings.Save();
+        RefreshCapturedMediaList();
+    }
+
+    private void LogFilterBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string tag) return;
+        _activeLogFilter = tag;
+        HighlightFilterButtons(LogFilterRow, _activeLogFilter);
+        MediaLogList.Items.Clear();
+        foreach (var entry in App.ActivityLog.Snapshot(tag))
+            RenderLogEntry(entry);
+    }
+
+    private void ExportMediaLog_Click(object sender, RoutedEventArgs e)
+    {
+        var sd = new Microsoft.Win32.SaveFileDialog { FileName = $"Aether_Debug_{DateTime.Now:yyyyMMdd_HHmm}.log", Filter = "Log Dosyası|*.log|Metin|*.txt" };
+        if (sd.ShowDialog() == true)
+        {
+            File.WriteAllText(sd.FileName, App.ActivityLog.ExportToText());
+            App.ActivityLog.Log("UI", "SUCCESS", $"Debug log dışa aktarıldı: {sd.FileName}");
+        }
+    }
+
+    private void LogCollapseBtn_Changed(object sender, RoutedEventArgs e)
+    {
+        if (LogConsoleContainer == null || LogCollapseBtn == null) return;
+        bool open = LogCollapseBtn.IsChecked == true;
+        LogCollapseBtn.Content = open ? "▾ Debug & İşlem Logu" : "▸ Debug & İşlem Logu";
+        if (_logPopoutWindow == null)
+        {
+            LogConsoleContainer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (LogFilterRow != null) LogFilterRow.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void LogPopoutBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_logPopoutWindow != null)
+        {
+            _logPopoutWindow.Close();
+            return;
+        }
+        LogConsoleContainer.Child = null;
+        LogConsoleContainer.Visibility = Visibility.Collapsed;
+        LogPopoutBtn.Content = "↙ Geri Al";
+
+        var pop = new Window
+        {
+            Title = "Aether — Durum & Log Konsolu",
+            Width = 640, Height = 360,
+            Owner = this,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White,
+            Content = MediaLogList
+        };
+        pop.Closed += (_, _) =>
+        {
+            pop.Content = null;
+            LogConsoleContainer.Child = MediaLogList;
+            LogConsoleContainer.Visibility = LogCollapseBtn.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            LogPopoutBtn.Content = "↗ Pencere";
+            _logPopoutWindow = null;
+        };
+        _logPopoutWindow = pop;
+        pop.Show();
+    }
+
+    private void ClearMediaLog_Click(object sender, RoutedEventArgs e)
+    {
+        App.ActivityLog.Clear();
+        MediaLogList.Items.Clear();
+    }
+
+    private void UpdateDownloadsTabBadge()
+    {
+        int cnt = _downloads.Items.Count;
+        TabDownloadsItem.Header = cnt > 0 ? $"⬇ İndir ({cnt})" : "⬇ İndir";
+    }
+
+    private void ClearFinishedDownloads_Click(object sender, RoutedEventArgs e)
+    {
+        for (int i = _downloads.Items.Count - 1; i >= 0; i--)
+        {
+            if (_downloads.Items[i].IsDone || _downloads.Items[i].IsError)
+                _downloads.Items.RemoveAt(i);
+        }
+        AppendMediaLog("INFO", "Tamamlanan indirmeler listeden temizlendi.");
+    }
+
+    private static void PlayStreamExternally(string url)
+    {
+        string[] players =
+        [
+            @"C:\Program Files\VideoLAN\VLC\vlc.exe",
+            @"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
+            DownloadService.FindTool("mpv.exe") ?? "",
+            DownloadService.FindTool("ffplay.exe") ?? ""
+        ];
+        var exe = players.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
+        try
+        {
+            if (exe != null) Process.Start(new ProcessStartInfo(exe, $"\"{url}\"") { UseShellExecute = false });
+            else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private Border BuildStreamCard(CapturedMediaItem m, bool isAudio = false)
+    {
+        var card = new Border
+        {
+            Background = (Brush)Application.Current.Resources["CardBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = App.Settings.Data.MediaCenterCompactCards ? new Thickness(8, 5, 8, 5) : new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, App.Settings.Data.MediaCenterCompactCards ? 4 : 6)
+        };
+        var sp = new StackPanel();
+        var row1 = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var badgeBg = m.StreamType switch
+        {
+            "HLS" => "#166534",
+            "DASH" => "#1E40AF",
+            "SUB" => "#6B21A8",
+            "AUDIO" => "#9D174D",
+            "EBOOK" => "#92400E",
+            _ => "#334155"
+        };
+        var badge = new Border
+        {
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeBg)),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            Child = new TextBlock { Text = m.StreamType, Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeights.Bold }
+        };
+        DockPanel.SetDock(badge, Dock.Left);
+        row1.Children.Add(badge);
+        row1.Children.Add(new TextBlock
+        {
+            Text = (string.IsNullOrWhiteSpace(m.Title) ? m.Url : m.Title) + (m.SizeBytes > 0 ? $"  •  {DownloadService.FormatBytes(m.SizeBytes)}" : ""),
+            FontWeight = FontWeights.SemiBold, FontSize = 11.5, Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = m.Url
+        });
+        sp.Children.Add(row1);
+
+        var row2 = new StackPanel { Orientation = Orientation.Horizontal };
+        var dlBtn = new Button
+        {
+            Content = isAudio ? "Ses İndir" : (m.StreamType is "SUB" or "EBOOK" ? "Dosya İndir" : "IDM MP4 İndir"),
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Padding = new Thickness(9, 3, 9, 3), FontSize = 11, Margin = new Thickness(0, 0, 5, 0)
+        };
+        dlBtn.Click += async (_, _) =>
+        {
+            var tab = ActiveTab;
+            var cookies = tab != null ? await tab.GetCookieHeaderAsync(m.Url) : "";
+            var ctx = new AetherV2.Core.Idm.IdmRequestContext
+            {
+                Url = m.Url,
+                Referer = string.IsNullOrWhiteSpace(m.Referer) ? (tab?.CurrentUrl ?? m.Url) : m.Referer,
+                Cookie = cookies,
+                CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(tab?.CurrentUrl ?? m.Url)
+            };
+            if (m.StreamType is "EBOOK" or "SUB" or "MP4" or "WEBM" or "MEDIA" && !isAudio)
+                _downloads.StartIdmDirectDownload(ctx, m.Title, m.StreamType);
+            else if (m.StreamType == "HLS" && !isAudio)
+                _downloads.StartIdmHlsDownload(ctx, m.Title, targetHeight: 0);
+            else if (isAudio && m.StreamType == "AUDIO")
+                _downloads.StartIdmDirectDownload(ctx, m.Title, "AUDIO");
+            else
+                _downloads.StartVideoDownload(m.Url, m.Title, m.Referer, audioOnly: isAudio || m.StreamType == "AUDIO");
+            MediaTabs.SelectedIndex = 4;
+        };
+        row2.Children.Add(dlBtn);
+
+        if (m.StreamType is not ("SUB" or "EBOOK"))
+        {
+            var playBtn = new Button
+            {
+                Content = "▶ İzle", ToolTip = "Harici oynatıcıda (VLC / mpv / ffplay) aç",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(8, 3, 8, 3), FontSize = 11, Margin = new Thickness(0, 0, 5, 0)
+            };
+            playBtn.Click += (_, _) => { PlayStreamExternally(m.Url); AppendMediaLog("INFO", "Harici oynatıcı başlatıldı."); };
+            row2.Children.Add(playBtn);
+        }
+
+        var copyBtn = new Button
+        {
+            Content = "Kopyala",
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Padding = new Thickness(8, 3, 8, 3), FontSize = 11
+        };
+        copyBtn.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(m.Url); } catch { }
+            AppendMediaLog("INFO", "Akış URL panoya kopyalandı.");
+            ShowQuickToast("Akış bağlantısı kopyalandı");
+        };
+        row2.Children.Add(copyBtn);
+
+        sp.Children.Add(row2);
+        card.Child = sp;
+        return card;
+    }
+
+    private string _activeStreamFilter = "ALL";
+    private string _activeDownloadCategory = "ALL";
+
+    private void SyncDownloadsBadgeAndFilter()
+    {
+        UpdateDownloadsTabBadge();
+        ApplyDownloadsFilter();
+    }
+
+    private void StreamFilterBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            _activeStreamFilter = tag;
+            HighlightFilterButtons(StreamFilterRow, _activeStreamFilter);
+            RefreshCapturedMediaList();
+        }
+    }
+
+    private void StreamSearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshCapturedMediaList();
+
+    private void DownloadCategoryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            _activeDownloadCategory = tag;
+            HighlightFilterButtons(DownloadCategoryRow, _activeDownloadCategory);
+            ApplyDownloadsFilter();
+        }
+    }
+
+    private void DownloadsSearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyDownloadsFilter();
+
+    private void ApplyDownloadsFilter()
+    {
+        try
+        {
+            var view = System.Windows.Data.CollectionViewSource.GetDefaultView(_downloads.Items);
+            if (view == null) return;
+            var q = (DownloadsSearchBox?.Text ?? "").Trim();
+            view.Filter = obj =>
+            {
+                if (obj is not DownloadItem di) return false;
+                if (_activeDownloadCategory != "ALL" &&
+                    !di.DisplayCategory.Equals(_activeDownloadCategory, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (!string.IsNullOrEmpty(q) &&
+                    !di.Title.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                    !di.DisplayCategory.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return true;
+            };
+            view.Refresh();
+        }
+        catch { }
+    }
+
+    private void DownloadItemOpenFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is DownloadItem di) di.OpenFile();
+    }
+
+    private void MediaCenterResizeThumb_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        MediaCenterPane.Width = Math.Clamp(MediaCenterPane.Width - e.HorizontalChange, 360, 680);
+    }
+
+    private void MediaCenterResizeThumb_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        App.Settings.Data.MediaCenterWidth = (int)Math.Round(MediaCenterPane.Width);
+        App.Settings.Save();
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    private static TextBlock MakeCategorySubHeader(string title) => new()
+    {
+        Text = title,
+        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")),
+        FontSize = 10.5,
+        FontWeight = FontWeights.SemiBold,
+        Margin = new Thickness(2, 6, 0, 3)
+    };
+
+    private void RefreshCapturedMediaList()
+    {
+        CapturedStreamsPanel.Children.Clear();
+        CapturedAudioPanel.Children.Clear();
+        var tab = ActiveTab;
+        if (tab == null) return;
+
+        var searchQ = (StreamSearchBox?.Text ?? "").Trim();
+        bool MatchesQuery(CapturedMediaItem m) =>
+            string.IsNullOrEmpty(searchQ) ||
+            (m.Title ?? "").Contains(searchQ, StringComparison.OrdinalIgnoreCase) ||
+            (m.Url ?? "").Contains(searchQ, StringComparison.OrdinalIgnoreCase) ||
+            (m.StreamType ?? "").Contains(searchQ, StringComparison.OrdinalIgnoreCase);
+
+        var directVideos = tab.CapturedVideos.Where(v => v.StreamType is "MP4" or "WEBM" or "MEDIA").OrderByDescending(v => v.SizeBytes).ToList();
+        var hlsStreams = tab.CapturedVideos.Where(v => v.StreamType is "HLS" or "DASH").ToList();
+        var subs = tab.CapturedVideos.Where(v => v.StreamType == "SUB").ToList();
+        var ebooks = tab.CapturedVideos.Where(v => v.StreamType == "EBOOK").ToList();
+        var audios = tab.CapturedVideos.Where(v => v.StreamType == "AUDIO").ToList();
+
+        int totalNonAudio = directVideos.Count + hlsStreams.Count + subs.Count + ebooks.Count;
+        MediaPanelBtn.Content = $"Medya ({tab.CapturedVideos.Count})";
+        TabStreamsItem.Header = totalNonAudio > 0 ? $"🎬 Akış ({totalNonAudio})" : "🎬 Akış";
+        TabMusicItem.Header = audios.Count > 0 ? $"🎵 Müzik ({audios.Count})" : "🎵 Müzik";
+
+        if (totalNonAudio == 0)
+            StreamsInfoLbl.Text = "Henüz medya akışı yakalanmadı.";
+        else
+            StreamsInfoLbl.Text = $"{directVideos.Count + hlsStreams.Count} video/akış • {subs.Count} altyazı" + (ebooks.Count > 0 ? $" • {ebooks.Count} kitap" : "");
+
+        void AddGroup(string label, List<CapturedMediaItem> list)
+        {
+            var filtered = list.Where(MatchesQuery).ToList();
+            if (filtered.Count == 0) return;
+            CapturedStreamsPanel.Children.Add(MakeCategorySubHeader($"{label} ({filtered.Count})"));
+            foreach (var item in filtered) CapturedStreamsPanel.Children.Add(BuildStreamCard(item, isAudio: false));
+        }
+
+        if (_activeStreamFilter is "ALL" or "VIDEO") AddGroup("Video / MP4", directVideos);
+        if (_activeStreamFilter is "ALL" or "STREAM") AddGroup("HLS / DASH Akışlar", hlsStreams);
+        if (_activeStreamFilter is "ALL" or "SUB") AddGroup("Altyazılar (.vtt / .srt)", subs);
+        if (_activeStreamFilter is "ALL" or "EBOOK") AddGroup("E-Kitap / PDF", ebooks);
+
+        AudioStreamLbl.Text = audios.Count == 0 ? "Yakalanan doğrudan ses akışı yok." : $"{audios.Count} doğrudan ses dosyası yakalandı:";
+        foreach (var a in audios) CapturedAudioPanel.Children.Add(BuildStreamCard(a, isAudio: true));
+    }
+
+    private void MediaPanelBtn_Click(object sender, RoutedEventArgs e)
+    {
+        MediaCenterPane.Visibility = MediaCenterPane.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    private async void ProbePageVideo_Click(object sender, RoutedEventArgs e)
+    {
+        var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
+        var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
+        if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            AppendMediaLog("WARN", "Geçerli bir video sayfası veya linki yok.");
+            return;
+        }
+        VideoProbeBox.Visibility = Visibility.Visible;
+        VideoProbeTitleLbl.Text = "🔍 Video bilgisi ve boyutu hesaplanıyor...";
+        VideoProbeInfoLbl.Text = "Lütfen bekleyin...";
+        var res = await _downloads.ProbeVideoAsync(targetUrl);
+        VideoProbeTitleLbl.Text = res.Title;
+        VideoProbeInfoLbl.Text = res.Summary;
+        AppendMediaLog(res.Ok ? "SUCCESS" : "WARN", res.Ok ? $"İncelendi: {res.Title}" : res.Error);
+    }
+
+    private void DownloadPageVideo_Click(object sender, RoutedEventArgs e)
+    {
+        var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
+        var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
+        if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+        var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
+        var quality = (VideoQualityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? App.Settings.Data.DefaultVideoQuality;
+        bool subs = VideoSubsCheck.IsChecked == true;
+        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: false, quality: quality, downloadSubs: subs);
+        if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
+        MediaTabs.SelectedIndex = 4;
+        AppendMediaLog("INFO", $"Video indirmesi başlatıldı ({quality}).");
+    }
+
+    private async void DownloadPageMp3_Click(object sender, RoutedEventArgs e)
+    {
+        var manual = (ManualAudioUrlBox?.Text ?? "").Trim();
+        var url = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
+        if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+        if (string.IsNullOrEmpty(manual) && url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase) && ActiveTab != null)
+        {
+            AppendMediaLog("INFO", "Spotify şarkı bilgisi okunuyor...");
+            var query = await ActiveTab.ExtractSpotifyTrackAsync();
+            if (string.IsNullOrWhiteSpace(query))
+            {
+                AppendMediaLog("WARN", "Spotify'da açık veya çalan bir şarkı algılanamadı.");
+                MessageBox.Show("Spotify'da açık veya çalan bir şarkı algılanamadı.", "MP3 İndirici");
+                return;
+            }
+            _downloads.StartVideoDownload(query, query, url, audioOnly: true, isSearchQuery: true);
+            MediaTabs.SelectedIndex = 4;
+            AppendMediaLog("INFO", $"MP3 indiriliyor: {query}");
+            return;
+        }
+        var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? url) : url;
+        _downloads.StartVideoDownload(url, title, url, audioOnly: true);
+        if (!string.IsNullOrEmpty(manual)) ManualAudioUrlBox!.Text = "";
+        MediaTabs.SelectedIndex = 4;
+        AppendMediaLog("INFO", "MP3 indirmesi başlatıldı.");
+    }
+
+    private async void ScanSpotifyPlaylist_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null || !ActiveTab.CurrentUrl.StartsWith("http"))
+        {
+            MessageBox.Show("Lütfen önce bir çalma listesi veya albüm sayfası açın (YouTube, YouTube Music, Spotify, SoundCloud, Bandcamp...).", "MP3 Liste İndirici");
+            return;
+        }
+
+        var url = ActiveTab.CurrentUrl;
+        string plTitle;
+        List<(string Title, string Input, bool IsSearch)> tracks;
+
+        if (url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase))
+        {
+            AppendMediaLog("INFO", "Açık Spotify listesi taranıyor (sadece mevcut liste)...");
+            var scan = await ActiveTab.ScanSpotifyPlaylistAsync(cnt => AppendMediaLog("INFO", $"Liste taranıyor: {cnt} parça bulundu..."));
+            plTitle = scan.PlaylistTitle;
+            tracks = scan.Tracks.Select(t => (t, t, true)).ToList();
+        }
+        else
+        {
+            AppendMediaLog("INFO", "Çalma listesi yt-dlp ile taranıyor (YouTube / SoundCloud / Bandcamp)...");
+            var probe = await _downloads.ProbePlaylistAsync(url);
+            plTitle = probe.PlaylistTitle;
+            tracks = probe.Entries.Select(x => (x.Title, x.Url, false)).ToList();
+        }
+
+        if (tracks.Count == 0)
+        {
+            AppendMediaLog("WARN", "Bu sayfada çalma listesi bulunamadı.");
+            MessageBox.Show("Bu sayfada çalma listesi / parça bulunamadı.\nTek şarkı için 'Aktif Sayfayı MP3 İndir' butonunu kullanabilirsin.", "MP3 Liste İndirici");
+            return;
+        }
+
+        var res = MessageBox.Show(
+            $"'{plTitle}' listesinde {tracks.Count} parça bulundu!\n\nİlk 5 parça:\n• " +
+            string.Join("\n• ", tracks.Take(5).Select(x => x.Title)) +
+            "\n\nTümünü MP3 olarak indirmek istiyor musunuz?",
+            "Toplu MP3 İndir", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (res != MessageBoxResult.Yes) return;
+
+        _downloads.StartUniversalPlaylistMp3Download(plTitle, tracks);
+        MediaTabs.SelectedIndex = 4;
+        AppendMediaLog("SUCCESS", $"Toplu MP3 indirmesi başladı ({tracks.Count} parça).");
+    }
+
+    private void ClearCapturedMedia_Click(object sender, RoutedEventArgs e)
+    {
+        ActiveTab?.CapturedVideos.Clear();
+        RefreshCapturedMediaList();
+        AppendMediaLog("INFO", "Yakalanan akış listesi temizlendi.");
+    }
+
+    private async void ScanManhwaCbz_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null) return;
+        int minW = int.TryParse(ManhwaMinWBox.Text, out var w) ? Math.Clamp(w, 50, 2000) : 280;
+        int minH = int.TryParse(ManhwaMinHBox.Text, out var h) ? Math.Clamp(h, 50, 2000) : 280;
+        AppendMediaLog("INFO", $"Sayfadaki Manhwa/Manga görselleri taranıyor (min {minW}×{minH})...");
+        var imgs = await ActiveTab.ScanManhwaImagesAsync(minW, minH);
+        if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.", "Tarama"); return; }
+        _downloads.StartManhwaCbzDownload(ActiveTab.CurrentTitle, imgs, ActiveTab.CurrentUrl,
+            packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true);
+        MediaTabs.SelectedIndex = 4;
+        AppendMediaLog("SUCCESS", $"{imgs.Count} görsel bulundu — indiriliyor.");
+    }
+
+    private string _lastScannedSeriesTitle = "Seri";
+    private async void ScanSeriesChapters_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab == null || !ActiveTab.CurrentUrl.StartsWith("http")) return;
+        SeriesChaptersList.Items.Clear();
+        _lastScannedSeriesTitle = ActiveTab.CurrentTitle;
+        AppendMediaLog("INFO", "Seri bölümleri taranıyor...");
+
+        List<(string Title, string Url)> chapters;
+        if (ActiveTab.CurrentUrl.Contains("webtoons.com", StringComparison.OrdinalIgnoreCase) && ActiveTab.CurrentUrl.Contains("/list", StringComparison.OrdinalIgnoreCase))
+        {
+            chapters = await _downloads.FetchWebtoonsEpisodesAsync(ActiveTab.CurrentUrl);
+        }
+        else
+        {
+            var found = await ActiveTab.ScanSeriesChaptersAsync();
+            chapters = found.Select(c => (c.Title, c.Url)).ToList();
+        }
+
+        foreach (var ch in chapters)
+            SeriesChaptersList.Items.Add(new ListBoxItem { Content = ch.Title, Tag = ch });
+        SeriesStatusLbl.Text = $"Taranan Bölümler ({chapters.Count}) — Ctrl+A ile tümünü seç";
+        AppendMediaLog(chapters.Count > 0 ? "SUCCESS" : "WARN", chapters.Count > 0 ? $"{chapters.Count} bölüm bulundu." : "Bölüm linki bulunamadı.");
+    }
+
+    private void DownloadSelectedChapters_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = SeriesChaptersList.SelectedItems.OfType<ListBoxItem>()
+            .Select(li => li.Tag is ValueTuple<string, string> pair ? pair : default)
+            .Where(p => !string.IsNullOrWhiteSpace(p.Item2))
+            .ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show("İndirmek için listeden en az bir bölüm seçin (tümünü seçmek için Ctrl+A).", "Seri İndirici");
+            return;
+        }
+        _downloads.StartSeriesBatchDownload(_lastScannedSeriesTitle, selected,
+            packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true);
+        MediaTabs.SelectedIndex = 4;
+        AppendMediaLog("SUCCESS", $"{selected.Count} bölüm toplu indirmeye alındı.");
+    }
+
+    private void DownloadItemPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is DownloadItem di)
+            di.TogglePause();
+    }
+
+    private void DownloadItemOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is DownloadItem di) di.OpenLocation();
+    }
+
+    private void DownloadItemCancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is DownloadItem di)
+        {
+            if (di.IsDone || di.IsError || di.Cts.IsCancellationRequested)
+            {
+                _downloads.Items.Remove(di);
+            }
+            else
+            {
+                di.Cancel();
+                di.IsError = true;
+                di.Status = "İptal edildi";
+            }
+        }
+    }
+
+    private static void OpenDirSafe(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+    }
+
+    private void OpenDownloadsFolder_Click(object sender, RoutedEventArgs e) => OpenDirSafe(App.Settings.Data.DownloadsDir);
+    private void OpenVideosFolder_Click(object sender, RoutedEventArgs e) => OpenDirSafe(App.Settings.Data.DirVideos);
+    private void OpenMusicFolder_Click(object sender, RoutedEventArgs e) => OpenDirSafe(App.Settings.Data.DirMusic);
+    private void OpenManhwaFolder_Click(object sender, RoutedEventArgs e) => OpenDirSafe(App.Settings.Data.DirManhwa);
+
+    private void OpenCbzReader_Click(object sender, RoutedEventArgs e) => new BookReaderV2Window { Owner = this }.Show();
+
+    private void OpenHistoryWindow()
+    {
+        var hw = new HistoryWindow { Owner = this };
+        hw.OpenUrlRequested += (u, newTab) => { if (newTab) AddNewTab(u, true); else ActiveTab?.Navigate(u); };
+        hw.Show();
+    }
+
+    private void OpenHistory_Click(object sender, RoutedEventArgs e) => OpenHistoryWindow();
+    private void Speedreader_Click(object sender, RoutedEventArgs e) => ActiveTab?.ToggleSpeedreader();
+    private void OpenPrivateWindow_Click(object sender, RoutedEventArgs e) => new MainWindow(isPrivate: true).Show();
+    private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettingsTab();
+
+    public void OpenSettingsTab()
+    {
+        // Reuse existing aether://settings tab if already open
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            if (_tabs[i].CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase))
+            {
+                SwitchToTab(i);
+                _tabs[i].Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                return;
+            }
+        }
+        var settingsUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings);
+        AddNewTab(settingsUri, switchTo: true);
+    }
+
+    private async void OnTabSettingsAction(BrowserTab tab, string rawJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            var root = doc.RootElement;
+            var action = root.TryGetProperty("action", out var ap) ? (ap.GetString() ?? "") : "";
+            var d = App.Settings.Data;
+
+            if (action == "set_field")
+            {
+                var key = root.GetProperty("key").GetString() ?? "";
+                var val = root.GetProperty("value");
+                switch (key)
+                {
+                    case "theme": d.Theme = val.GetString() ?? d.Theme; break;
+                    case "customAccent": d.CustomAccent = val.GetString() ?? ""; break;
+                    case "tabStyle": d.TabStyle = val.GetString() ?? "brave"; break;
+                    case "iconStyle": d.IconStyle = val.GetString() ?? "fluent"; break;
+                    case "omniboxAlign": d.OmniboxAlign = val.GetString() ?? "left"; break;
+                    case "tabMaxWidth": d.TabMaxWidth = Math.Clamp(val.GetInt32(), 130, 320); break;
+                    case "tabCloseMode": d.TabCloseMode = val.GetString() ?? "always"; break;
+                    case "tabCloseBehavior": d.TabCloseBehavior = val.GetString() ?? "mru"; break;
+                    case "tabAccentLine": d.TabAccentLine = val.GetString() ?? "top"; break;
+                    case "showTabHoverPreview": d.ShowTabHoverPreview = val.GetBoolean(); break;
+                    case "verticalTabsWidth": d.VerticalTabsWidth = Math.Clamp(val.GetInt32(), 160, 320); break;
+                    case "autoHideTopChrome": d.AutoHideTopChrome = val.GetBoolean(); break;
+                    case "defaultPageZoom": d.DefaultPageZoom = Math.Clamp(val.GetInt32(), 80, 150); break;
+                    case "customSlimScrollbar": d.CustomSlimScrollbar = val.GetBoolean(); break;
+                    case "selectionMiniToolbar": d.SelectionMiniToolbar = val.GetBoolean(); break;
+                    case "autoPipOnTabSwitch": d.AutoPipOnTabSwitch = val.GetBoolean(); break;
+                    case "hoverZoomEnabled": d.HoverZoomEnabled = val.GetBoolean(); break;
+                    case "newTabBgOpacity": d.NewTabBgOpacity = Math.Clamp(val.GetInt32(), 20, 100); break;
+                    case "newTabBgBlur": d.NewTabBgBlur = Math.Clamp(val.GetInt32(), 0, 20); break;
+                    case "newTabBgSaturation": d.NewTabBgSaturation = Math.Clamp(val.GetInt32(), 0, 200); break;
+                    case "newTabBgHue": d.NewTabBgHue = Math.Clamp(val.GetInt32(), 0, 360); break;
+                    case "newTabVideoSpeed": d.NewTabVideoSpeed = Math.Clamp(val.GetDouble(), 0.25, 2.0); break;
+                    case "newTabVideoVolume": d.NewTabVideoVolume = Math.Clamp(val.GetInt32(), 0, 100); break;
+                    case "newTabParallax": d.NewTabParallax = val.GetBoolean(); break;
+                    case "wallpaperPlaylistMode": d.WallpaperPlaylistMode = val.GetString() ?? "off"; break;
+                    case "newTabClockFormat": d.NewTabClockFormat = val.GetString() ?? "24h"; break;
+                    case "newTabClockSeconds": d.NewTabClockSeconds = val.GetBoolean(); break;
+                    case "newTabShowDate": d.NewTabShowDate = val.GetBoolean(); break;
+                    case "newTabClockStyle": d.NewTabClockStyle = val.GetString() ?? "minimal"; break;
+                    case "newTabGreeting": d.NewTabGreeting = val.GetString() ?? ""; break;
+                    case "newTabTileCols": d.NewTabTileCols = Math.Clamp(val.GetInt32(), 4, 8); break;
+                    case "newTabTileStyle": d.NewTabTileStyle = val.GetString() ?? "card"; break;
+                    case "newTabUseFavicons": d.NewTabUseFavicons = val.GetBoolean(); break;
+                    case "uiFontSize": d.UiFontSize = Math.Clamp(val.GetDouble(), 11.0, 15.0); break;
+                    case "customNewTabCss": d.CustomNewTabCss = val.GetString() ?? ""; break;
+                    case "showBackForwardBtns": d.ShowBackForwardBtns = val.GetBoolean(); break;
+                    case "showReloadBtn": d.ShowReloadBtn = val.GetBoolean(); break;
+                    case "showTranslateBtn": d.ShowTranslateBtn = val.GetBoolean(); break;
+                    case "showStarBtn": d.ShowStarBtn = val.GetBoolean(); break;
+                    case "showWorkspaceBtn": d.ShowWorkspaceBtn = val.GetBoolean(); break;
+                    case "showStatusPill": d.ShowStatusPill = val.GetBoolean(); break;
+                    case "uiDensity": d.UiDensity = val.GetString() ?? "normal"; break;
+                    case "omniboxRadius": d.OmniboxRadius = val.GetInt32(); break;
+                    case "fontFamily": d.FontFamily = val.GetString() ?? "Segoe UI"; break;
+                    case "backdropMode": d.BackdropMode = val.GetString() ?? "none"; break;
+                    case "accentWindowBorder": d.AccentWindowBorder = val.GetBoolean(); break;
+                    case "animationStyle": d.AnimationStyle = val.GetString() ?? "smooth"; break;
+                    case "soundPack":
+                        d.SoundPack = val.GetString() ?? "off";
+                        UiSoundService.Play("tab_open");
+                        break;
+                    case "customBrandTitle": d.CustomBrandTitle = val.GetString() ?? "AETHER"; break;
+                    case "autoCollapseVerticalTabs": d.AutoCollapseVerticalTabs = val.GetBoolean(); break;
+                    case "autoThemeSchedule": d.AutoThemeSchedule = val.GetBoolean(); ApplyScheduledThemeIfEnabled(); break;
+                    case "showHomeBtn": d.ShowHomeBtn = val.GetBoolean(); break;
+                    case "showShieldsBtn": d.ShowShieldsBtn = val.GetBoolean(); break;
+                    case "showMediaCtrlBtn": d.ShowMediaCtrlBtn = val.GetBoolean(); break;
+                    case "showVolumeBtn": d.ShowVolumeBtn = val.GetBoolean(); break;
+                    case "showMediaPanelBtn": d.ShowMediaPanelBtn = val.GetBoolean(); break;
+                    case "gestureLeft": d.GestureLeft = val.GetString() ?? "nav_back"; break;
+                    case "gestureRight": d.GestureRight = val.GetString() ?? "nav_forward"; break;
+                    case "gestureDown": d.GestureDown = val.GetString() ?? "new_tab"; break;
+                    case "gestureUp": d.GestureUp = val.GetString() ?? "scroll_top"; break;
+                    case "newTabStyle": d.NewTabStyle = val.GetString() ?? "aurora"; break;
+                    case "newTabWallpaperUrl":
+                        d.NewTabWallpaperUrl = (val.GetString() ?? "").Trim().Trim('"');
+                        if (!string.IsNullOrWhiteSpace(d.NewTabWallpaperUrl)) d.NewTabStyle = "wallpaper";
+                        break;
+                    case "newTabVideoUrl":
+                        d.NewTabVideoUrl = (val.GetString() ?? "").Trim().Trim('"');
+                        if (!string.IsNullOrWhiteSpace(d.NewTabVideoUrl)) d.NewTabStyle = "video";
+                        break;
+                    case "newTabShowClock": d.NewTabShowClock = val.GetBoolean(); break;
+                    case "newTabShowStats": d.NewTabShowStats = val.GetBoolean(); break;
+                    case "newTabShowPomodoro": d.NewTabShowPomodoro = val.GetBoolean(); break;
+                    case "newTabShowMediaControl": d.NewTabShowMediaControl = val.GetBoolean(); break;
+                    case "newTabShowTodo": d.NewTabShowTodo = val.GetBoolean(); break;
+                    case "newTabShowQuote": d.NewTabShowQuote = val.GetBoolean(); break;
+                    case "newTabShowWarThunderSales": d.NewTabShowWarThunderSales = val.GetBoolean(); break;
+                    case "newTabShowWarThunderEvents": d.NewTabShowWarThunderEvents = val.GetBoolean(); break;
+                    case "newTabShowWarThunderProfile": d.NewTabShowWarThunderProfile = val.GetBoolean(); break;
+                    case "newTabShowFreeGames":
+                        d.NewTabShowFreeGames = val.GetBoolean();
+                        if (d.NewTabShowFreeGames && FreeGamesService.GetCached().Count == 0)
+                            _ = Task.Run(async () => { if ((await FreeGamesService.RefreshAsync()).Count > 0) Dispatcher.Invoke(RefreshOpenNewTabs); });
+                        break;
+                    case "warThunderNickname": d.WarThunderNickname = (val.GetString() ?? "").Trim(); break;
+                    case "warThunderWishlist": d.WarThunderWishlist = (val.GetString() ?? "").Trim(); break;
+                    case "newTabTileSize": d.NewTabTileSize = val.GetInt32(); break;
+                    case "newTabCardOpacity": d.NewTabCardOpacity = val.GetInt32(); break;
+                    case "startupMode": d.StartupMode = val.GetString() ?? "restore"; break;
+                    case "homeUrl": d.HomeUrl = val.GetString() ?? "https://www.google.com"; break;
+                    case "searchEngine": d.SearchEngine = val.GetString() ?? "Google"; break;
+                    case "showBookmarksBar": d.ShowBookmarksBar = val.GetBoolean(); break;
+                    case "showSidebarRail": d.ShowSidebarRail = val.GetBoolean(); break;
+                    case "verticalTabs":
+                        d.VerticalTabs = val.GetBoolean();
+                        ApplyVerticalTabsMode(d.VerticalTabs);
+                        break;
+                    case "shieldsAdBlock": d.ShieldsAdBlock = val.GetBoolean(); UpdateShieldsButton(); break;
+                    case "shieldsPopups": d.ShieldsPopups = val.GetBoolean(); break;
+                    case "shieldsAggressivePopups": d.ShieldsAggressivePopups = val.GetBoolean(); break;
+                    case "shieldsHttpsOnly": d.ShieldsHttpsOnly = val.GetBoolean(); break;
+                    case "customShieldRules":
+                        d.CustomShieldRules = val.GetString() ?? "";
+                        ShieldsService.LoadCachedLists();
+                        foreach (var tabItem in _tabs)
+                            _ = tabItem.RefreshContentFilterScriptAsync();
+                        break;
+                    case "cookieBannerBlocker": d.CookieBannerBlocker = val.GetBoolean(); break;
+                    case "sponsorBlockEnabled": d.SponsorBlockEnabled = val.GetBoolean(); break;
+                    case "autoGameModeEnabled": d.AutoGameModeEnabled = val.GetBoolean(); break;
+                    case "stripTrackingParams": d.StripTrackingParams = val.GetBoolean(); break;
+                    case "antiFingerprint": d.AntiFingerprint = val.GetBoolean(); break;
+                    case "blockAutoplay": d.BlockAutoplay = val.GetBoolean(); break;
+                    case "forceDarkModeGlobal":
+                        d.ForceDarkModeGlobal = val.GetBoolean();
+                        foreach (var t in _tabs)
+                        {
+                            if (!t.IsSleeping && t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                            {
+                                bool siteDark = d.ForceDarkModeGlobal ||
+                                    (Uri.TryCreate(t.CurrentUrl, UriKind.Absolute, out var tu) &&
+                                     d.ForceDarkDomains.Any(dom => tu.Host.EndsWith(dom, StringComparison.OrdinalIgnoreCase)));
+                                t.SetForceDarkMode(siteDark);
+                            }
+                        }
+                        break;
+                    case "defaultVideoQuality": d.DefaultVideoQuality = val.GetString() ?? "best"; break;
+                    case "autoDownloadSubtitles": d.AutoDownloadSubtitles = val.GetBoolean(); break;
+                    case "subtitleLangs": d.SubtitleLangs = val.GetString() ?? "tr,en"; break;
+                    case "parallelFragments": d.ParallelFragments = val.GetInt32(); break;
+                    case "manhwaPackCbz": d.ManhwaPackCbz = val.GetBoolean(); break;
+                    case "manhwaDeleteRaw": d.ManhwaDeleteRaw = val.GetBoolean(); break;
+                    case "autoSleepMinutes":
+                        d.AutoSleepMinutes = Math.Clamp(val.GetInt32(), 0, 240);
+                        d.SleepMemoryPreset = "custom";
+                        break;
+                    case "sleepMaxAwakeTabs":
+                        d.SleepMaxAwakeTabs = Math.Clamp(val.GetInt32(), 0, 50);
+                        d.SleepMemoryPreset = "custom";
+                        break;
+                    case "sleepOnStartup": d.SleepOnStartup = val.GetBoolean(); break;
+                    case "sleepProtectAudioTabs": d.SleepProtectAudioTabs = val.GetBoolean(); break;
+                    case "sleepProtectPinnedTabs": d.SleepProtectPinnedTabs = val.GetBoolean(); break;
+                    case "sleepProtectActiveWorkspace": d.SleepProtectActiveWorkspace = val.GetBoolean(); break;
+                    case "sleepFadeVisual":
+                        d.SleepFadeVisual = val.GetBoolean();
+                        RebuildTabStrips();
+                        break;
+                    case "ecoMode":
+                        d.EcoMode = val.GetBoolean();
+                        foreach (var w in App.OpenWindows)
+                            foreach (var t in w._tabs)
+                                t.ApplyMemoryTargetLevel(d.EcoMode);
+                        ShowQuickToast(d.EcoMode ? "Eko Modu açıldı (Düşük RAM & GPU)" : "Eko Modu kapatıldı");
+                        break;
+                    case "autoSuspendBackgroundTabs":
+                        d.AutoSuspendBackgroundTabs = val.GetBoolean();
+                        break;
+                    case "suspendOnMinimize":
+                        d.SuspendOnMinimize = val.GetBoolean();
+                        break;
+                    case "gpuPreference":
+                        d.GpuPreference = val.GetString() ?? "low_power";
+                        Win11Dwm.ApplyWindowsGpuPreference(d.GpuPreference);
+                        ShowQuickToast(d.GpuPreference == "low_power"
+                            ? "Dahili GPU (Güç Tasarrufu) atandı — yeniden başlatınca tam devreye girer"
+                            : (d.GpuPreference == "no_gpu"
+                                ? "Sıfır GPU modu seçildi — yeniden başlatınca devreye girer"
+                                : "Ekran kartı tercihi Otomatik (Windows) yapıldı"));
+                        break;
+                }
+                App.Settings.Save();
+                if (key.StartsWith("newTab", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("warThunder", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("wallpaper", StringComparison.OrdinalIgnoreCase) ||
+                    key is "theme" or "customAccent" or "customBrandTitle")
+                {
+                    RefreshOpenNewTabs();
+                }
+                if (key is "theme" or "customAccent" or "backdropMode" or "accentWindowBorder" or "iconStyle" or "tabStyle" or
+                    "tabCloseMode" or "uiDensity" or "uiFontSize" or "cornerStyle" or "omniboxRadius" or "fontFamily" or
+                    "toolbarPosition" or "showHomeBtn" or "showShieldsBtn" or "showMediaCtrlBtn" or "showVolumeBtn" or
+                    "showMediaPanelBtn" or "showBackForwardBtns" or "showReloadBtn" or "showTranslateBtn" or "showStarBtn" or
+                    "showWorkspaceBtn" or "autoHideTopChrome" or "verticalTabs" or "verticalTabsWidth" or "autoCollapseVerticalTabs" or
+                    "autoThemeSchedule" or "dayTheme" or "nightTheme")
+                {
+                    App.ApplyTheme(d.Theme);
+                    ApplyAestheticPreferences();
+                }
+            }
+            else if (action == "apply_sleep_preset")
+            {
+                var preset = root.GetProperty("value").GetString() ?? "balanced";
+                var cfg = App.Settings.Data;
+                cfg.SleepMemoryPreset = preset;
+                switch (preset)
+                {
+                    case "off":
+                        cfg.AutoSleepMinutes = 0; cfg.SleepMaxAwakeTabs = 0; cfg.SleepOnStartup = false;
+                        break;
+                    case "balanced":
+                        cfg.AutoSleepMinutes = 15; cfg.SleepMaxAwakeTabs = 8; cfg.SleepOnStartup = true;
+                        cfg.SleepProtectAudioTabs = true; cfg.SleepProtectPinnedTabs = true;
+                        break;
+                    case "aggressive":
+                        cfg.AutoSleepMinutes = 5; cfg.SleepMaxAwakeTabs = 4; cfg.SleepOnStartup = true;
+                        cfg.SleepProtectAudioTabs = true; cfg.SleepProtectPinnedTabs = true;
+                        break;
+                    case "ultra":
+                        cfg.AutoSleepMinutes = 2; cfg.SleepMaxAwakeTabs = 2; cfg.SleepOnStartup = true;
+                        cfg.SleepProtectAudioTabs = true; cfg.SleepProtectPinnedTabs = true;
+                        break;
+                }
+                App.Settings.Save();
+                SleepIdleTabs();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "add_never_sleep_domain")
+            {
+                var rawDom = (root.GetProperty("value").GetString() ?? "").Trim().ToLowerInvariant();
+                if (Uri.TryCreate(rawDom.Contains("://") ? rawDom : "https://" + rawDom, UriKind.Absolute, out var du))
+                    rawDom = du.Host;
+                if (!string.IsNullOrWhiteSpace(rawDom) && !App.Settings.Data.NeverSleepDomains.Any(x => x.Equals(rawDom, StringComparison.OrdinalIgnoreCase)))
+                {
+                    App.Settings.Data.NeverSleepDomains.Add(rawDom);
+                    App.Settings.Save();
+                }
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "remove_never_sleep_domain")
+            {
+                var dom = root.GetProperty("value").GetString() ?? "";
+                App.Settings.Data.NeverSleepDomains.RemoveAll(x => x.Equals(dom, StringComparison.OrdinalIgnoreCase));
+                App.Settings.Save();
+            }
+            else if (action == "wake_all_tabs")
+            {
+                int woke = 0;
+                foreach (var t in _tabs)
+                {
+                    if (t.IsSleeping) { t.WakeTab(); woke++; }
+                }
+                RebuildTabStrips();
+                App.ActivityLog.Log("PERF", "INFO", $"☀ {woke} uyuyan sekme uyandırıldı.");
+            }
+            else if (action == "remove_shield_whitelist")
+            {
+                var host = root.GetProperty("value").GetString() ?? "";
+                App.Settings.ToggleShieldsForHost(host);
+                UpdateShieldsButton();
+            }
+            else if (action == "toggle_filter_list")
+            {
+                var id = root.GetProperty("value").GetString() ?? "";
+                var list = App.Settings.Data.DisabledFilterLists;
+                if (list.Any(x => x.Equals(id, StringComparison.OrdinalIgnoreCase)))
+                    list.RemoveAll(x => x.Equals(id, StringComparison.OrdinalIgnoreCase));
+                else
+                    list.Add(id);
+                App.Settings.Save();
+                ShieldsService.LoadCachedLists();
+                UpdateShieldsButton();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "sync_ublock")
+            {
+                var report = await ShieldsService.SyncOfficialListsAsync(forceRefresh: true);
+                await ContentFilterEngine.SyncBraveScriptletsAsync(App.Settings.ProfileDir, force: true);
+                foreach (var tabItem in _tabs) _ = tabItem.RefreshContentFilterScriptAsync();
+                UpdateShieldsButton();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                MessageBox.Show(report.Summary, "🛡 Aether Kalkan Listeleri");
+            }
+            else if (action == "clear_browsing_data")
+            {
+                await ClearAllBrowsingDataAsync();
+            }
+            else if (action == "set_lock_pin")
+            {
+                var pin = (root.GetProperty("value").GetString() ?? "").Trim();
+                if (pin.Length >= 4)
+                {
+                    App.Settings.Data.BrowserLockPin = LockSecurityCrypto.HashPin(pin);
+                    App.Settings.Save();
+                    MessageBox.Show("Tarayıcı kilidi PIN şifresi SHA-256 ile güvenle kaydedildi!\nCtrl+Shift+L ile tarayıcıyı tam ekran kilitleyebilirsin.", "🔒 Tarayıcı Kilidi");
+                }
+            }
+            else if (action == "clear_lock_pin")
+            {
+                App.Settings.Data.BrowserLockPin = "";
+                App.Settings.Save();
+                MessageBox.Show("Tarayıcı kilidi PIN şifresi kaldırıldı.", "🔒 Tarayıcı Kilidi");
+            }
+            else if (action == "lock_browser")
+            {
+                LockBrowser();
+            }
+            else if (action == "save_lock_alert")
+            {
+                var cfg = App.Settings.Data;
+                if (root.TryGetProperty("email", out var em)) cfg.LockAlertEmail = (em.GetString() ?? "").Trim();
+                if (root.TryGetProperty("webhookUrl", out var wh)) cfg.LockAlertWebhookUrl = (wh.GetString() ?? "").Trim();
+                if (root.TryGetProperty("smtpHost", out var sh)) cfg.LockAlertSmtpHost = (sh.GetString() ?? "smtp.gmail.com").Trim();
+                if (root.TryGetProperty("smtpPort", out var sp)) cfg.LockAlertSmtpPort = Math.Clamp(sp.GetInt32(), 1, 65535);
+                if (root.TryGetProperty("smtpUser", out var su)) cfg.LockAlertSmtpUser = (su.GetString() ?? "").Trim();
+                if (root.TryGetProperty("smtpPass", out var pw))
+                {
+                    var pStr = (pw.GetString() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(pStr)) cfg.LockAlertSmtpPass = LockSecurityCrypto.ProtectSecret(pStr);
+                }
+                App.Settings.Save();
+                MessageBox.Show("Tarayıcı Kilidi güvenlik uyarısı ayarları kaydedildi!", "🚨 Güvenlik Uyarısı");
+            }
+            else if (action == "test_lock_alert")
+            {
+                var (ok, summary) = await LockAlertService.SendFailedAttemptAlertAsync(App.Settings, 3, isTest: true);
+                MessageBox.Show(summary, ok ? "✅ Test Uyarısı Gönderildi" : "⚠ Test Uyarısı Durumu");
+            }
+            else if (action == "refresh_wt_sales")
+            {
+                await WarThunderSaleService.RefreshAsync(App.Settings.ProfileDir, force: true);
+                RefreshOpenNewTabs();
+            }
+            else if (action == "refresh_wt_events")
+            {
+                await WarThunderEventService.RefreshAsync(App.Settings.ProfileDir, force: true);
+                RefreshOpenNewTabs();
+            }
+            else if (action == "refresh_wt_profile")
+            {
+                await WarThunderProfileService.RefreshAsync(App.Settings.ProfileDir, App.Settings.Data.WarThunderNickname, force: true);
+                RefreshOpenNewTabs();
+            }
+            else if (action == "set_wt_nickname")
+            {
+                var nick = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "").Trim() : "";
+                App.Settings.Data.WarThunderNickname = nick;
+                App.Settings.Save();
+                if (!string.IsNullOrEmpty(nick))
+                    await WarThunderProfileService.RefreshAsync(App.Settings.ProfileDir, nick, force: true);
+                RefreshOpenNewTabs();
+            }
+            else if (action == "sd_add")
+            {
+                App.Settings.EnsureSpeedDialInitialized();
+                var rawUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "").Trim() : "";
+                var rawTitle = root.TryGetProperty("title", out var tp) ? (tp.GetString() ?? "").Trim() : "";
+                if (!string.IsNullOrWhiteSpace(rawUrl))
+                {
+                    if (!rawUrl.Contains("://")) rawUrl = "https://" + rawUrl;
+                    if (string.IsNullOrWhiteSpace(rawTitle))
+                        rawTitle = Uri.TryCreate(rawUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : rawUrl;
+                    App.Settings.Data.SpeedDialItems.Add(new BookmarkItem { Title = rawTitle, Url = rawUrl });
+                    App.Settings.Save();
+                    RefreshOpenNewTabs();
+                    if (root.TryGetProperty("fromSettings", out var fs) && fs.GetBoolean())
+                        ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "sd_remove")
+            {
+                App.Settings.EnsureSpeedDialInitialized();
+                if (root.TryGetProperty("index", out var ip) && ip.TryGetInt32(out int idx) &&
+                    idx >= 0 && idx < App.Settings.Data.SpeedDialItems.Count)
+                {
+                    App.Settings.Data.SpeedDialItems.RemoveAt(idx);
+                    App.Settings.Save();
+                    RefreshOpenNewTabs();
+                    if (root.TryGetProperty("fromSettings", out var fs) && fs.GetBoolean())
+                        ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "sd_move")
+            {
+                App.Settings.EnsureSpeedDialInitialized();
+                int idx = root.TryGetProperty("index", out var ip) && ip.TryGetInt32(out var iv) ? iv : -1;
+                int delta = root.TryGetProperty("delta", out var dp) && dp.TryGetInt32(out var dv) ? dv : 0;
+                int target = idx + delta;
+                var list = App.Settings.Data.SpeedDialItems;
+                if (idx >= 0 && idx < list.Count && target >= 0 && target < list.Count && target != idx)
+                {
+                    var item = list[idx];
+                    list.RemoveAt(idx);
+                    list.Insert(target, item);
+                    App.Settings.Save();
+                    RefreshOpenNewTabs();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "wp_add")
+            {
+                var rawUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "").Trim() : "";
+                var rawName = root.TryGetProperty("name", out var np) ? (np.GetString() ?? "").Trim() : "";
+                var rawIcon = root.TryGetProperty("icon", out var icp) ? (icp.GetString() ?? "").Trim() : "🌐";
+                bool mob = root.TryGetProperty("mobile", out var mp) && mp.GetBoolean();
+                if (!string.IsNullOrWhiteSpace(rawUrl))
+                {
+                    if (!rawUrl.Contains("://")) rawUrl = "https://" + rawUrl;
+                    if (string.IsNullOrWhiteSpace(rawName))
+                        rawName = Uri.TryCreate(rawUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : rawUrl;
+                    App.Settings.Data.WebPanels.Add(new WebPanelItem { Name = rawName, Icon = string.IsNullOrWhiteSpace(rawIcon) ? "🌐" : rawIcon, Url = rawUrl, MobileMode = mob, ZoomPercent = 100 });
+                    App.Settings.Save();
+                    foreach (var w in App.OpenWindows) w.RebuildWebPanelSwitcher();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "wp_remove")
+            {
+                if (root.TryGetProperty("index", out var ip) && ip.TryGetInt32(out int idx) &&
+                    idx >= 0 && idx < App.Settings.Data.WebPanels.Count)
+                {
+                    DeleteWebPanel(idx);
+                    foreach (var w in App.OpenWindows) if (w != this) w.RebuildWebPanelSwitcher();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "wp_move")
+            {
+                int idx = root.TryGetProperty("index", out var ip) && ip.TryGetInt32(out var iv) ? iv : -1;
+                int delta = root.TryGetProperty("delta", out var dp) && dp.TryGetInt32(out var dv) ? dv : 0;
+                MoveWebPanel(idx, delta);
+                foreach (var w in App.OpenWindows) if (w != this) w.RebuildWebPanelSwitcher();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "wp_toggle_mobile")
+            {
+                if (root.TryGetProperty("index", out var ip) && ip.TryGetInt32(out int idx) &&
+                    idx >= 0 && idx < App.Settings.Data.WebPanels.Count)
+                {
+                    var item = App.Settings.Data.WebPanels[idx];
+                    item.MobileMode = !item.MobileMode;
+                    App.Settings.Save();
+                    if (_webPanelTabs.TryGetValue(item.Url, out var wpTab))
+                        wpTab.SetMobileUserAgent(item.MobileMode, reloadIfReady: true);
+                    UpdateWebPanelToolbarState();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "add_wallpaper_item")
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Aether Wallpaper Studio — Canlı Sahne Ekle",
+                    Filter = "Canlı Sahneler (*.mp4;*.webm;*.mkv;*.html;*.gif;*.png;*.jpg;*.webp)|*.mp4;*.webm;*.mkv;*.html;*.htm;*.gif;*.png;*.jpg;*.jpeg;*.webp|Tüm Dosyalar|*.*"
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    var kind = WallpaperStudioService.InferKindFromPath(dlg.FileName);
+                    var item = new WallpaperLibraryItem
+                    {
+                        Title = Path.GetFileNameWithoutExtension(dlg.FileName),
+                        Kind = kind,
+                        FilePath = dlg.FileName,
+                        PreviewPath = kind == "image" ? dlg.FileName : "",
+                        Source = "local"
+                    };
+                    App.Settings.Data.WallpaperLibrary.Insert(0, item);
+                    App.Settings.Data.ActiveWallpaperId = item.Id;
+                    App.Settings.Save();
+                    RefreshOpenNewTabs();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "scan_wallpaper_engine")
+            {
+                var found = WallpaperStudioService.ScanSteamWallpaperEngine();
+                int added = 0;
+                foreach (var w in found)
+                {
+                    if (!App.Settings.Data.WallpaperLibrary.Any(x => x.FilePath.Equals(w.FilePath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        App.Settings.Data.WallpaperLibrary.Add(w);
+                        added++;
+                    }
+                }
+                App.Settings.Save();
+                if (added > 0)
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                MessageBox.Show(
+                    found.Count == 0
+                        ? "Bilgisayarda Steam Wallpaper Engine atölye klasörü (431960) veya uyumlu Video/Web duvar kağıdı bulunamadı.\nİstersen 'Video / HTML / Resim Ekle' ile herhangi bir yerel sahne ekleyebilirsin."
+                        : $"Steam Wallpaper Engine taraması tamamlandı!\nBulunan Video/Web sahne: {found.Count}\nKütüphaneye yeni eklenen: {added}",
+                    "🌌 Aether Wallpaper Studio");
+            }
+            else if (action == "select_wallpaper_item")
+            {
+                var id = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "") : "";
+                App.Settings.Data.ActiveWallpaperId = id;
+                App.Settings.Save();
+                RefreshOpenNewTabs();
+            }
+            else if (action == "delete_wallpaper_item")
+            {
+                var id = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "") : "";
+                App.Settings.Data.WallpaperLibrary.RemoveAll(w => w.Id == id);
+                if (App.Settings.Data.ActiveWallpaperId == id) App.Settings.Data.ActiveWallpaperId = "";
+                App.Settings.Save();
+                RefreshOpenNewTabs();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "cycle_wallpaper_next")
+            {
+                var lib = App.Settings.Data.WallpaperLibrary.Where(w => File.Exists(w.FilePath)).ToList();
+                if (lib.Count > 1)
+                {
+                    int cur = lib.FindIndex(w => w.Id == App.Settings.Data.ActiveWallpaperId);
+                    App.Settings.Data.ActiveWallpaperId = lib[(cur + 1) % lib.Count].Id;
+                    App.Settings.Save();
+                    RefreshOpenNewTabs();
+                }
+            }
+            else if (action == "sleep_bg_tabs")
+            {
+                SleepAllBackgroundTabs();
+                MessageBox.Show("Arka plan sekmeleri uyutuldu — RAM temizlendi!", "Performans");
+            }
+            else if (action == "register_default_browser")
+            {
+                var exe = Environment.ProcessPath ?? "";
+                var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+                var (ok, msg) = Win11Dwm.RegisterAsDefaultBrowser(exe, File.Exists(ico) ? ico : exe);
+                if (ok) try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); } catch { }
+                else MessageBox.Show(msg, "Varsayılan Tarayıcı");
+            }
+            else if (action == "nt_media_sync")
+            {
+                PushMediaStateToNewTabs();
+            }
+            else if (action == "nt_media_cmd")
+            {
+                var cmd = root.TryGetProperty("cmd", out var cEl) ? (cEl.GetString() ?? "") : "";
+                var mt = FindBestMediaTab();
+                if (mt != null)
+                {
+                    if (cmd == "focus")
+                    {
+                        var ownerWin = App.OpenWindows.FirstOrDefault(w => w._tabs.Contains(mt));
+                        if (ownerWin != null)
+                        {
+                            int mi = ownerWin._tabs.IndexOf(mt);
+                            if (mi >= 0) ownerWin.SwitchToTab(mi);
+                            ownerWin.Activate();
+                        }
+                    }
+                    else if (cmd == "mute") { mt.SetVolume(mt.VolumePercent, !mt.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); }
+                    else if (cmd == "prev") mt.ControlMedia("back");
+                    else if (cmd == "next") mt.ControlMedia("fwd");
+                    else mt.ControlMedia("toggle");
+                    _ = Task.Delay(350).ContinueWith(_ => Dispatcher.BeginInvoke(PushMediaStateToNewTabs));
+                }
+            }
+            else if (action == "set_custom_shortcut")
+            {
+                var cmd = root.GetProperty("cmd").GetString() ?? "";
+                var combo = root.GetProperty("combo").GetString() ?? "";
+                if (!string.IsNullOrWhiteSpace(cmd))
+                {
+                    App.Settings.Data.CustomShortcuts[cmd] = combo;
+                    App.Settings.Save();
+                }
+            }
+            else if (action == "reset_custom_shortcuts")
+            {
+                App.Settings.Data.CustomShortcuts.Clear();
+                App.Settings.Save();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "open_whatsnew")
+            {
+                AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings), switchTo: true);
+            }
+            else if (action == "open_whatsnew_version")
+            {
+                var ver = root.TryGetProperty("value", out var vp) ? vp.GetString() : null;
+                AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings, ver), switchTo: true);
+            }
+            else if (action == "open_settings_page")
+            {
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "add_keyword_engine")
+            {
+                var kw = (root.GetProperty("keyword").GetString() ?? "").Trim();
+                var name = (root.GetProperty("name").GetString() ?? "").Trim();
+                var tpl = (root.GetProperty("url").GetString() ?? "").Trim();
+                if (!string.IsNullOrWhiteSpace(kw) && !string.IsNullOrWhiteSpace(tpl))
+                {
+                    if (!tpl.Contains("{q}")) tpl += "{q}";
+                    App.Settings.Data.KeywordSearchEngines.RemoveAll(k => k.Keyword.Equals(kw, StringComparison.OrdinalIgnoreCase));
+                    App.Settings.Data.KeywordSearchEngines.Add(new KeywordEngineItem { Keyword = kw, Name = string.IsNullOrWhiteSpace(name) ? kw : name, UrlTemplate = tpl });
+                    App.Settings.Save();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "remove_keyword_engine")
+            {
+                var kw = root.GetProperty("value").GetString() ?? "";
+                App.Settings.Data.KeywordSearchEngines.RemoveAll(k => k.Keyword.Equals(kw, StringComparison.OrdinalIgnoreCase));
+                App.Settings.Save();
+            }
+            else if (action == "pick_video_bg_file")
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Canlı Arka Plan Videosu Seç (.mp4 / .webm)",
+                    Filter = "Video Dosyaları (*.mp4;*.webm;*.mov)|*.mp4;*.webm;*.mov|Tümü|*.*"
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    App.Settings.Data.NewTabVideoUrl = dlg.FileName;
+                    App.Settings.Data.NewTabStyle = "video";
+                    App.Settings.Save();
+                    App.Settings.WriteSpeedDialHtml();
+                    RefreshOpenNewTabs();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "pick_wallpaper_file")
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Duvar Kağıdı Görseli Seç",
+                    Filter = "Görseller (*.jpg;*.jpeg;*.png;*.webp;*.gif)|*.jpg;*.jpeg;*.png;*.webp;*.gif|Tümü|*.*"
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    App.Settings.Data.NewTabWallpaperUrl = dlg.FileName;
+                    App.Settings.Data.NewTabStyle = "wallpaper";
+                    App.Settings.Save();
+                    App.Settings.WriteSpeedDialHtml();
+                    RefreshOpenNewTabs();
+                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                }
+            }
+            else if (action == "export_style_profile")
+            {
+                var dlg = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "Aether Stil Profilini Dışa Aktar",
+                    Filter = "Aether Stil Profili (*.aetherstyle.json)|*.aetherstyle.json",
+                    FileName = $"aether-style-{DateTime.Now:yyyyMMdd}.aetherstyle.json"
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    var cfg = App.Settings.Data;
+                    var profile = new
+                    {
+                        cfg.Theme, cfg.CustomAccent, cfg.TabStyle, cfg.IconStyle, cfg.OmniboxAlign, cfg.TabMaxWidth,
+                        cfg.TabCloseMode, cfg.UiFontSize, cfg.UiDensity, cfg.OmniboxRadius, cfg.FontFamily,
+                        cfg.BackdropMode, cfg.AccentWindowBorder, cfg.AnimationStyle, cfg.SoundPack, cfg.TabBarPosition,
+                        cfg.NewTabStyle, cfg.NewTabTileSize, cfg.NewTabCardOpacity, cfg.CustomNewTabCss,
+                        cfg.ShowBookmarksBar, cfg.ShowSidebarRail, cfg.ShowBackForwardBtns, cfg.ShowReloadBtn,
+                        cfg.ShowHomeBtn, cfg.ShowTranslateBtn, cfg.ShowStarBtn, cfg.ShowWorkspaceBtn,
+                        cfg.ShowShieldsBtn, cfg.ShowMediaCtrlBtn, cfg.ShowVolumeBtn, cfg.ShowMediaPanelBtn, cfg.ShowStatusPill
+                    };
+                    File.WriteAllText(dlg.FileName, JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true }));
+                    App.ActivityLog.Log("SYS", "SUCCESS", $"Stil profili dışa aktarıldı: {dlg.FileName}");
+                }
+            }
+            else if (action == "import_style_profile")
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Aether Stil Profilini İçe Aktar",
+                    Filter = "Aether Stil Profili (*.aetherstyle.json;*.json)|*.aetherstyle.json;*.json"
+                };
+                if (dlg.ShowDialog() == true)
+                {
+                    try
+                    {
+                        using var pdoc = JsonDocument.Parse(File.ReadAllText(dlg.FileName));
+                        var pr = pdoc.RootElement;
+                        var cfg = App.Settings.Data;
+                        if (pr.TryGetProperty("Theme", out var v)) cfg.Theme = v.GetString() ?? cfg.Theme;
+                        if (pr.TryGetProperty("CustomAccent", out v)) cfg.CustomAccent = v.GetString() ?? "";
+                        if (pr.TryGetProperty("TabStyle", out v)) cfg.TabStyle = v.GetString() ?? cfg.TabStyle;
+                        if (pr.TryGetProperty("IconStyle", out v)) cfg.IconStyle = v.GetString() ?? cfg.IconStyle;
+                        if (pr.TryGetProperty("OmniboxAlign", out v)) cfg.OmniboxAlign = v.GetString() ?? cfg.OmniboxAlign;
+                        if (pr.TryGetProperty("TabMaxWidth", out v)) cfg.TabMaxWidth = v.GetInt32();
+                        if (pr.TryGetProperty("TabCloseMode", out v)) cfg.TabCloseMode = v.GetString() ?? cfg.TabCloseMode;
+                        if (pr.TryGetProperty("UiFontSize", out v)) cfg.UiFontSize = v.GetDouble();
+                        if (pr.TryGetProperty("UiDensity", out v)) cfg.UiDensity = v.GetString() ?? cfg.UiDensity;
+                        if (pr.TryGetProperty("OmniboxRadius", out v)) cfg.OmniboxRadius = v.GetInt32();
+                        if (pr.TryGetProperty("FontFamily", out v)) cfg.FontFamily = v.GetString() ?? cfg.FontFamily;
+                        if (pr.TryGetProperty("BackdropMode", out v)) cfg.BackdropMode = v.GetString() ?? cfg.BackdropMode;
+                        if (pr.TryGetProperty("TabBarPosition", out v)) cfg.TabBarPosition = v.GetString() ?? cfg.TabBarPosition;
+                        if (pr.TryGetProperty("NewTabStyle", out v)) cfg.NewTabStyle = v.GetString() ?? cfg.NewTabStyle;
+                        if (pr.TryGetProperty("CustomNewTabCss", out v)) cfg.CustomNewTabCss = v.GetString() ?? "";
+                        App.Settings.Save();
+                        App.ApplyTheme(cfg.Theme);
+                        ApplyAestheticPreferences();
+                        ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                        App.ActivityLog.Log("SYS", "SUCCESS", $"Stil profili içe aktarıldı: {dlg.FileName}");
+                    }
+                    catch (Exception ex) { MessageBox.Show($"Profil okunamadı: {ex.Message}", "Stil Profili"); }
+                }
+            }
+            else if (action == "apply_color_scheme")
+            {
+                var name = root.GetProperty("name").GetString() ?? "Özel Şema";
+                var bg = root.GetProperty("bg").GetString() ?? "#0E1014";
+                var surf = root.GetProperty("surf").GetString() ?? "#15181E";
+                var acc1 = root.GetProperty("acc1").GetString() ?? "#5B76A8";
+                var acc2 = root.GetProperty("acc2").GetString() ?? acc1;
+                var ntStyle = root.TryGetProperty("ntStyle", out var nts) ? (nts.GetString() ?? "aurora") : "aurora";
+
+                var preset = new ThemePreset(name, bg, surf, surf, "#282D38", acc1, acc2, acc1, acc2);
+                App.Settings.Data.CustomThemes.RemoveAll(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                App.Settings.Data.CustomThemes.Add(preset);
+                App.Settings.Data.Theme = name;
+                App.Settings.Data.CustomAccent = "";
+                App.Settings.Data.NewTabStyle = ntStyle;
+                App.Settings.Save();
+                App.Settings.WriteSpeedDialHtml();
+                RefreshOpenNewTabs();
+                App.ApplyTheme(name);
+                ApplyAestheticPreferences();
+                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "create_custom_theme")
+            {
+                var name = root.GetProperty("name").GetString() ?? "Özel Tema";
+                var bg = root.GetProperty("bg").GetString() ?? "#0E0F18";
+                var surf = root.GetProperty("surf").GetString() ?? "#191B2A";
+                var acc = root.GetProperty("acc").GetString() ?? "#8F95F7";
+                var preset = new ThemePreset(name, bg, surf, surf, "#323648", acc, acc, acc, acc);
+                d.CustomThemes.RemoveAll(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+                d.CustomThemes.Add(preset);
+                d.Theme = name;
+                App.Settings.Save();
+                App.ApplyTheme(name);
+                ApplyAestheticPreferences();
+                tab.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+            }
+            else if (action == "export_theme")
+            {
+                var sd = new Microsoft.Win32.SaveFileDialog { FileName = $"{d.Theme}.aethertheme", Filter = "Aether Theme|*.aethertheme" };
+                if (sd.ShowDialog() == true)
+                {
+                    File.WriteAllText(sd.FileName, JsonSerializer.Serialize(SettingsService.GetTheme(d.Theme), new JsonSerializerOptions { WriteIndented = true }));
+                    MessageBox.Show($"Tema dışa aktarıldı:\n{sd.FileName}", "Tema Stüdyosu");
+                }
+            }
+            else if (action == "apply_default_ws_themes")
+            {
+                d.WorkspaceThemes["default"] = "Brave Nightly";
+                d.WorkspaceThemes["work"] = "Nordic Frost";
+                d.WorkspaceThemes["media"] = "Sakura Velvet";
+                d.WorkspaceThemes["gaming"] = "Opera GX Red";
+                App.Settings.Save();
+                MessageBox.Show("Çalışma alanı temaları bağlandı!\nGenel→Brave Nightly, İş→Nordic Frost, Medya→Sakura Velvet, Oyun→Opera GX Red.", "Workspace Temaları");
+            }
+            else if (action == "pick_custom_logo")
+            {
+                var od = new Microsoft.Win32.OpenFileDialog { Filter = "Görsel|*.png;*.jpg;*.ico" };
+                if (od.ShowDialog() == true)
+                {
+                    d.CustomLogoPath = od.FileName;
+                    App.Settings.Save();
+                    ApplyAestheticPreferences();
+                }
+            }
+            else if (action == "open_extensions") OpenExtensions_Click(this, new RoutedEventArgs());
+            else if (action == "open_vault") OpenVault_Click(this, new RoutedEventArgs());
+            else if (action == "open_userscripts") OpenUserScripts();
+            else if (action == "open_import_backup") OpenImportAndBackup();
+            else if (action == "open_folder")
+            {
+                var which = root.GetProperty("value").GetString() ?? "all";
+                OpenDirSafe(which switch
+                {
+                    "videos" => d.DirVideos,
+                    "music" => d.DirMusic,
+                    "manhwa" => d.DirManhwa,
+                    "ebooks" => d.DirEbooks,
+                    _ => d.DownloadsDir
+                });
+            }
+        }
+        catch { }
+    }
+
+    private void SidebarToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = SidebarRail.Visibility != Visibility.Visible;
+        SidebarRail.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        App.Settings.Data.ShowSidebarRail = show;
+        App.Settings.Save();
+    }
+
+    private void ToggleVerticalTabs_Click(object sender, RoutedEventArgs e)
+    {
+        bool useVt = VerticalTabsPane.Visibility != Visibility.Visible;
+        ApplyVerticalTabsMode(useVt);
+        App.Settings.Data.VerticalTabs = useVt;
+        App.Settings.Save();
+    }
+
+    private void ApplyVerticalTabsMode(bool useVertical)
+    {
+        VerticalTabsPane.Visibility = useVertical ? Visibility.Visible : Visibility.Collapsed;
+        HorizontalTabsHost.Visibility = useVertical ? Visibility.Collapsed : Visibility.Visible;
+        AddTabBtn.Visibility = useVertical ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void VerticalTabsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (VerticalTabsList.SelectedItem is ListBoxItem li && li.Tag is int realIdx && realIdx >= 0 && realIdx < _tabs.Count && realIdx != _activeIndex)
+            SwitchToTab(realIdx);
+    }
+
+    private void TabSearchBtn_Click(object sender, RoutedEventArgs e) => OpenCommandPalette();
+
+    private void OpenCommandPalette()
+    {
+        var items = new List<PaletteItem>();
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            int idx = i;
+            var t = _tabs[i];
+            items.Add(new PaletteItem("🗂", t.CurrentTitle, t.CurrentUrl.Replace("https://", ""), "tab", () => SwitchToTab(idx)));
+        }
+
+        items.Add(new PaletteItem("🛡", "uBlock Origin Kalkanını Aç / Kapat", App.Settings.Data.ShieldsAdBlock ? "Şu an AÇIK" : "Şu an KAPALI", "action", () =>
+        {
+            App.Settings.Data.ShieldsAdBlock = !App.Settings.Data.ShieldsAdBlock;
+            App.Settings.Save();
+            UpdateShieldsButton();
+            ActiveTab?.Reload();
+        }));
+        items.Add(new PaletteItem("💤", "RAM Temizleyici: Arka Plan Sekmelerini Uyut", "Opera GX / Brave bellek tasarrufu", "action", SleepAllBackgroundTabs));
+        items.Add(new PaletteItem("📖", "Speedreader Temiz Makale Okuma Modu", "Alt+R", "action", () => ActiveTab?.ToggleSpeedreader()));
+        items.Add(new PaletteItem("◧", "Dikey Sekmeleri Aç / Kapat", "Brave Nightly dikey sekme çubuğu", "action", () => ToggleVerticalTabs_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("🕵", "Yeni Gizli Pencere", "Ctrl+Shift+N", "action", () => new MainWindow(isPrivate: true).Show()));
+        items.Add(new PaletteItem("🕘", "Tarama Geçmişi", "Ctrl+H", "action", OpenHistoryWindow));
+        items.Add(new PaletteItem("📥", "İndirmeler & Medya Merkezi", "Ctrl+J", "action", () => MediaCenterPane.Visibility = Visibility.Visible));
+        items.Add(new PaletteItem("📚", "Book Reader V2 (CBZ / PDF / EPUB / Novel)", "Ctrl+Shift+R", "action", () => new BookReaderV2Window { Owner = this }.Show()));
+        items.Add(new PaletteItem("📑", "PDF Not Alma & Vurgulama Stüdyosu", "Fosforlu vurgulama, kalem, sayfa notları & PNG/MD", "action", () => OpenPdfAnnotator(ActiveTab?.CurrentUrl.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true ? ActiveTab.CurrentUrl : null)));
+        items.Add(new PaletteItem("📡", "Yerel Ağ (QR / LAN) Sekme Paylaşımı (Bulutsuz)", "Aynı Wi-Fi'daki telefonla çift yönlü sekme paylaş", "action", OpenLanShareWindow));
+        items.Add(new PaletteItem("🔒", "Tarayıcıyı Kilitle (PIN Ekranı)", "Ctrl+Shift+L", "action", LockBrowser));
+        items.Add(new PaletteItem("✂", "Çizimli Ekran Görüntüsü (Snip & Annotate)", "Vurgula, sansürle & kopyala", "action", () => _ = OpenSnipAnnotateAsync()));
+        items.Add(new PaletteItem("🔥", "Bu Siteyi Yak (Çerez + Depolamayı Sıfırla)", "Sadece aktif siteyi temizle", "action", () => { if (ActiveTab != null) _ = ActiveTab.BurnCurrentSiteDataAsync(); }));
+        items.Add(new PaletteItem("📱", "QR Kod ile Telefonda Aç", "Aktif sayfa için QR kod oluştur", "action", () => { if (ActiveTab?.CurrentUrl.StartsWith("http") == true) new QrShareWindow(ActiveTab.CurrentUrl) { Owner = this }.ShowDialog(); }));
+        items.Add(new PaletteItem("📺", "Yüzen Video (Picture-in-Picture)", "Aktif videoyu PiP penceresine al", "action", () => { if (ActiveTab != null) _ = ActiveTab.TogglePictureInPictureAsync(); }));
+        items.Add(new PaletteItem("🧹", "Tarama Verilerini Temizle (Geçmiş + Çerez + Önbellek)", "Ctrl+Shift+Delete", "action", () => _ = ClearAllBrowsingDataAsync()));
+        items.Add(new PaletteItem("🛠", "Geliştirici Araçları (DevTools)", "F12", "action", () => ActiveTab?.OpenDevTools()));
+        items.Add(new PaletteItem("🖨", "Sayfayı Yazdır / PDF Kaydet", "Ctrl+P", "action", () => ActiveTab?.PrintPage()));
+        items.Add(new PaletteItem("◫", "Bölünmüş Ekranı Aç / Kapat (Split View)", "Yan yana 2 sayfa", "action", () => ToggleSplitView_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("💬", "Kenar Çubuğu Web Panelleri", "WhatsApp, Discord, Spotify, ChatGPT", "action", () => ToggleWebPanel_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("🧩", "Chrome / Edge Eklenti Yöneticisi", ".CRX / Açık eklenti klasörü yükle", "action", () => OpenExtensions_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("🔐", "Şifreli Şifre Kasası (AES-256)", "Yerel şifre yöneticisi & CSV dışa aktar", "action", () => OpenVault_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("🚀", "GX Control — RAM & Ağ Limitörü", "Sekme bellek ölçümü, V8 GC, 3G/4G limit", "action", () => OpenGxControl_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("📸", "Tam Sayfa Ekran Görüntüsü Al (PNG)", "Kaydırmalı tüm web sayfası", "action", () => FullPageScreenshot_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("📄", "Sayfayı Çevrimdışı Arşivle (.mhtml)", "Okuma listesine internetsiz kaydet", "action", () => _ = SaveActivePageOfflineAsync()));
+        items.Add(new PaletteItem("🌙", "Bu Siteyi Karanlık Moda Zorla", "Akıllı medya-korumalı Dark Reader", "action", ToggleForceDarkForActiveSite));
+        items.Add(new PaletteItem("📜", "UserScript & Özel CSS Stüdyosu", "Site bazlı özel CSS/JS enjekte et", "action", OpenUserScripts));
+        items.Add(new PaletteItem("📝", "Notlar & Çevrimdışı Okuma Listesi", "Markdown notlar + arşivlenmiş sayfalar", "action", () => OpenNotes_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("📦", "Chrome/Brave İçe Aktar & E2EE Yedekle", "Yer imi aktar + şifreli .aetherbackup", "action", OpenImportAndBackup));
+        items.Add(new PaletteItem("📡", "RSS / Atom Haber & Manga Takipçisi", "Canlı akış okuyucu", "action", () => OpenRss_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("🤖", "İsteğe Bağlı Yerel AI Yardımcı (Ollama)", "Sayfayı yerel AI ile özetle", "action", () => OpenAi_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("🧊", "Oturumu Paket Olarak Dondur", "Açık sekmeleri isimle arşivle", "action", SaveNamedSessionSnapshot));
+        items.Add(new PaletteItem("📚", "Aynı Sitedeki Sekmeleri Grupla", "Domain bazlı otomatik sekme yığınlama", "action", AutoGroupTabsByDomain));
+        items.Add(new PaletteItem("🧘", "Zen Compact Modu Aç / Kapat", "Ctrl+Alt+C — Dikkat dağıtmayan tam alan", "action", ToggleCompactMode));
+        items.Add(new PaletteItem("🌐", "Tüm Sayfayı Türkçeye Çevir", "Yerinde tam sayfa çeviri", "action", () => ActiveTab?.TranslateFullPage()));
+        foreach (var ch in App.Settings.Data.CommandChains)
+        {
+            var chain = ch;
+            items.Add(new PaletteItem("⛓", $"Komut Zinciri: {chain.Name}", "Çoklu makro aksiyon", "action", () => RunCommandChain(chain)));
+        }
+        items.Add(new PaletteItem("⚙", "Estetik Özelleştirme & Ayarlar", "Ctrl+,", "action", OpenSettingsTab));
+
+        foreach (var bm in App.Settings.Data.Bookmarks)
+        {
+            var u = bm.Url;
+            items.Add(new PaletteItem("★", bm.Title, u.Replace("https://", ""), "bookmark", () => AddNewTab(u, true)));
+        }
+        foreach (var h in App.History.Search("", "all", 20))
+        {
+            var u = h.Url;
+            items.Add(new PaletteItem("🕘", h.Title, h.Domain, "history", () => AddNewTab(u, true)));
+        }
+
+        new CommandPaletteWindow(items) { Owner = this }.Show();
+    }
+
+    private void SleepAllBackgroundTabs()
+    {
+        int count = 0;
+        for (int i = 0; i < _tabs.Count; i++)
+        {
+            if (_tabs[i].IsSleeping || IsTabProtectedFromSleep(_tabs[i], respectWorkspaceRule: false)) continue;
+            _tabs[i].SleepTab();
+            count++;
+        }
+        RebuildTabStrips();
+        App.ActivityLog.Log("PERF", "INFO", $"💤 Manuel RAM temizliği: {count} sekme uyutuldu.");
+    }
+
+    private async Task ClearAllBrowsingDataAsync()
+    {
+        if (MessageBox.Show("Tüm tarama geçmişi, önbellek ve çerezler temizlensin mi?", "Tarama Verilerini Temizle", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+            return;
+        App.History.ClearRange("all");
+        if (ActiveTab != null) await ActiveTab.ClearBrowsingDataAsync();
+        MessageBox.Show("Tarama geçmişi, çerezler ve önbellek temizlendi.", "Temizlendi");
+    }
+
+    private void AddTabBtn_Click(object sender, RoutedEventArgs e) => AddNewTab(App.Settings.WriteSpeedDialHtml(advancePlaylist: true), switchTo: true);
+
+    private void AddTabBtn_MiddleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle) return;
+        if (_closedTabs.Count > 0) AddNewTab(_closedTabs.Pop(), switchTo: true);
+        else AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+        e.Handled = true;
+    }
+
+    private void SnoozeTab(int index, int minutes)
+    {
+        if (index < 0 || index >= _tabs.Count) return;
+        var tab = _tabs[index];
+        if (!tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+        DateTimeOffset wake = minutes > 0
+            ? DateTimeOffset.UtcNow.AddMinutes(minutes)
+            : new DateTimeOffset(DateTime.Today.AddDays(1).AddHours(9)).ToUniversalTime();
+        App.Settings.Data.SnoozedTabs.Add(new SnoozedTabItem
+        {
+            Title = tab.CurrentTitle,
+            Url = tab.CurrentUrl,
+            WakeAtUnix = wake.ToUnixTimeSeconds()
+        });
+        App.Settings.Save();
+        App.ActivityLog.Log("TAB", "INFO", $"⏰ Sekme ertelendi ({wake.ToLocalTime():HH:mm}): {tab.CurrentTitle}");
+        CloseTab(index);
+    }
+
+    private void WakeDueSnoozedTabs()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var due = App.Settings.Data.SnoozedTabs.Where(s => s.WakeAtUnix <= now).ToList();
+        if (due.Count == 0) return;
+        foreach (var item in due)
+        {
+            App.Settings.Data.SnoozedTabs.Remove(item);
+            AddNewTab(item.Url, switchTo: false);
+            App.ActivityLog.Log("TAB", "SUCCESS", $"⏰ Ertelenen sekme uyandırıldı: {item.Title}");
+        }
+        App.Settings.Save();
+    }
+
+    private bool _isBrowserLocked;
+    private int _lockFailedAttempts;
+    private DateTime _lockCooldownUntilUtc = DateTime.MinValue;
+    private DispatcherTimer? _lockCooldownTimer;
+    private WindowState _preLockWindowState;
+    private ResizeMode _preLockResizeMode;
+    private bool _preLockTopmost;
+    private bool _preLockShowInTaskbar;
+    private Rect _preLockBounds;
+    private bool _preLockWebPanelVisible;
+    private bool _preLockSplitVisible;
+
+    private void LockBrowser()
+    {
+        if (_isBrowserLocked) return;
+        _isBrowserLocked = true;
+        _lockFailedAttempts = 0;
+
+        bool settingNew = string.IsNullOrWhiteSpace(App.Settings.Data.BrowserLockPin);
+        LockTitleText.Text = settingNew ? "Tarayıcı Kilidi PIN Belirle" : "Aether Tarayıcı Kilitli";
+        LockSubtitleText.Text = settingNew
+            ? "Tarayıcıyı kilitlemek için en az 4 karakterli bir PIN / şifre belirleyin:"
+            : "Tarayıcı tam ekran korumada. Devam etmek için PIN / şifrenizi girin:";
+        LockSubmitBtn.Content = settingNew ? "PIN Kaydet ve Devam Et" : "Kilidi Aç";
+        LockErrorText.Text = "";
+        LockAlertStatusText.Text = "";
+        LockPinBox.Clear();
+        LockSubmitBtn.IsEnabled = true;
+
+        // Save window state & hide WebView2 HWNDs (prevents airspace bleed & peeking)
+        _preLockWindowState = WindowState;
+        _preLockResizeMode = ResizeMode;
+        _preLockTopmost = Topmost;
+        _preLockShowInTaskbar = ShowInTaskbar;
+        _preLockBounds = new Rect(Left, Top, Width, Height);
+        _preLockWebPanelVisible = WebPanelPane.Visibility == Visibility.Visible;
+        _preLockSplitVisible = SplitTabContainer.Visibility == Visibility.Visible;
+
+        TabContentHost.Visibility = Visibility.Collapsed;
+        SplitTabContainer.Visibility = Visibility.Collapsed;
+        WebPanelPane.Visibility = Visibility.Collapsed;
+        TopTabStripGrid.Visibility = Visibility.Collapsed;
+
+        // Fullscreen cover over the entire monitor + Windows taskbar
+        WindowState = WindowState.Normal;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        Topmost = true;
+        Left = 0;
+        Top = 0;
+        Width = SystemParameters.PrimaryScreenWidth;
+        Height = SystemParameters.PrimaryScreenHeight;
+
+        BrowserLockOverlay.Visibility = Visibility.Visible;
+        Activate();
+        Dispatcher.BeginInvoke(() => { Activate(); LockPinBox.Focus(); });
+    }
+
+    private void UnlockBrowser()
+    {
+        _isBrowserLocked = false;
+        _lockFailedAttempts = 0;
+        _lockCooldownTimer?.Stop();
+        BrowserLockOverlay.Visibility = Visibility.Collapsed;
+
+        // Restore window chrome & WebView2 hosts
+        Topmost = _preLockTopmost;
+        ShowInTaskbar = _preLockShowInTaskbar;
+        ResizeMode = _preLockResizeMode;
+        if (_preLockBounds.Width > 300 && _preLockBounds.Height > 200)
+        {
+            Left = _preLockBounds.Left;
+            Top = _preLockBounds.Top;
+            Width = _preLockBounds.Width;
+            Height = _preLockBounds.Height;
+        }
+        WindowState = _preLockWindowState;
+
+        TopTabStripGrid.Visibility = Visibility.Visible;
+        TabContentHost.Visibility = Visibility.Visible;
+        if (_preLockSplitVisible) SplitTabContainer.Visibility = Visibility.Visible;
+        if (_preLockWebPanelVisible) WebPanelPane.Visibility = Visibility.Visible;
+        Activate();
+    }
+
+    private void OnWindowDeactivated(object? sender, EventArgs e)
+    {
+        HoverUrlPopup.IsOpen = false;
+        TabPreviewPopup.IsOpen = false;
+        FocusBlockPopup.IsOpen = false;
+        QuickToastPopup.IsOpen = false;
+        IdmVideoBadgePopup.IsOpen = false;
+        HideFullscreenUpdateToast();
+        if (!_isBrowserLocked) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isBrowserLocked) return;
+            Topmost = true;
+            Activate();
+            Focus();
+            LockPinBox.Focus();
+        }, DispatcherPriority.ApplicationIdle);
+    }
+
+    private void LockPinBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SubmitLockPin();
+        }
+    }
+
+    private void LockSubmitBtn_Click(object sender, RoutedEventArgs e) => SubmitLockPin();
+
+    private void SubmitLockPin()
+    {
+        if (DateTime.UtcNow < _lockCooldownUntilUtc) return;
+
+        var val = LockPinBox.Password.Trim();
+        bool settingNew = string.IsNullOrWhiteSpace(App.Settings.Data.BrowserLockPin);
+
+        if (settingNew)
+        {
+            if (val.Length < 4)
+            {
+                LockErrorText.Text = "En az 4 karakterli bir PIN / şifre girin.";
+                return;
+            }
+            App.Settings.Data.BrowserLockPin = LockSecurityCrypto.HashPin(val);
+            App.Settings.Save();
+            UnlockBrowser();
+            return;
+        }
+
+        if (LockSecurityCrypto.VerifyPin(val, App.Settings.Data.BrowserLockPin))
+        {
+            // Auto-migrate legacy plaintext PIN to SHA-256 hash on successful unlock
+            if (!App.Settings.Data.BrowserLockPin.StartsWith("sha256:", StringComparison.Ordinal))
+            {
+                App.Settings.Data.BrowserLockPin = LockSecurityCrypto.HashPin(val);
+                App.Settings.Save();
+            }
+            UnlockBrowser();
+            return;
+        }
+
+        _lockFailedAttempts++;
+        LockPinBox.Clear();
+        LockPinBox.Focus();
+
+        if (_lockFailedAttempts >= 3)
+        {
+            LockErrorText.Text = $"🚨 {_lockFailedAttempts} kez hatalı PIN girildi! 30 saniye kilitlendi.";
+            LockAlertStatusText.Text = "📨 Güvenlik uyarısı gönderiliyor...";
+            StartLockCooldown(30);
+
+            int count = _lockFailedAttempts;
+            _ = Task.Run(async () =>
+            {
+                var (_, summary) = await LockAlertService.SendFailedAttemptAlertAsync(App.Settings, count, isTest: false);
+                Dispatcher.Invoke(() =>
+                {
+                    if (_isBrowserLocked)
+                        LockAlertStatusText.Text = $"🔔 Uyarı durumu: {summary}";
+                });
+            });
+        }
+        else
+        {
+            LockErrorText.Text = $"❌ Hatalı PIN! ({_lockFailedAttempts} / 3 deneme)";
+        }
+    }
+
+    private void StartLockCooldown(int seconds)
+    {
+        _lockCooldownUntilUtc = DateTime.UtcNow.AddSeconds(seconds);
+        LockSubmitBtn.IsEnabled = false;
+        _lockCooldownTimer?.Stop();
+        _lockCooldownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _lockCooldownTimer.Tick += (_, _) =>
+        {
+            int rem = (int)Math.Ceiling((_lockCooldownUntilUtc - DateTime.UtcNow).TotalSeconds);
+            if (rem <= 0)
+            {
+                _lockCooldownTimer.Stop();
+                LockSubmitBtn.IsEnabled = true;
+                LockSubmitBtn.Content = "Kilidi Aç";
+                LockPinBox.Focus();
+            }
+            else
+            {
+                LockSubmitBtn.Content = $"Bekleyin ({rem} sn)";
+            }
+        };
+        _lockCooldownTimer.Start();
+        LockSubmitBtn.Content = $"Bekleyin ({seconds} sn)";
+    }
+
+    private async Task OpenSnipAnnotateAsync()
+    {
+        if (ActiveTab == null) return;
+        var shot = await ActiveTab.CaptureThumbnailAsync();
+        if (shot != null)
+            new SnipAnnotateWindow(shot) { Owner = this }.Show();
+    }
+
+    private void OpenPdfAnnotator(string? urlOrPath = null)
+    {
+        new PdfAnnotatorWindow(urlOrPath) { Owner = this }.Show();
+    }
+
+    private void OpenLanShareWindow()
+    {
+        var win = new LanShareWindow(
+            tabsProvider: () => Dispatcher.Invoke(() =>
+                _tabs.Where(t => t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                     .Select((t, i) => new LanSharedTab(t.CurrentTitle ?? t.CurrentUrl, t.CurrentUrl, t == ActiveTab))
+                     .ToList()),
+            openUrlOnPc: url =>
+            {
+                var target = url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                    ? url
+                    : "https://www.google.com/search?q=" + Uri.EscapeDataString(url);
+                AddNewTab(target, switchTo: true);
+                Activate();
+            })
+        { Owner = this };
+        win.Show();
+    }
+
+    private void AssignTabToGroup(BrowserTab tab, string groupName, string groupColor)
+    {
+        var activeTab = ActiveTab;
+        tab.GroupName = string.IsNullOrWhiteSpace(groupName) ? "" : groupName.Trim();
+        tab.GroupColor = string.IsNullOrWhiteSpace(tab.GroupName) ? "" : (string.IsNullOrWhiteSpace(groupColor) ? "#8F95F7" : groupColor);
+
+        if (!string.IsNullOrEmpty(tab.GroupName))
+        {
+            // Keep all tabs of the same group contiguous: move this tab immediately after the last sibling in the group!
+            int curIdx = _tabs.IndexOf(tab);
+            int lastSiblingIdx = -1;
+            for (int i = 0; i < _tabs.Count; i++)
+            {
+                if (_tabs[i] != tab &&
+                    _tabs[i].WorkspaceId == tab.WorkspaceId &&
+                    _tabs[i].GroupName.Equals(tab.GroupName, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastSiblingIdx = i;
+                }
+            }
+            if (curIdx >= 0 && lastSiblingIdx >= 0 && curIdx != lastSiblingIdx + 1)
+            {
+                _tabs.RemoveAt(curIdx);
+                int insertAt = curIdx < lastSiblingIdx ? lastSiblingIdx : lastSiblingIdx + 1;
+                insertAt = Math.Clamp(insertAt, 0, _tabs.Count);
+                _tabs.Insert(insertAt, tab);
+            }
+        }
+
+        if (activeTab != null) _activeIndex = Math.Max(0, _tabs.IndexOf(activeTab));
+        RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+
+    private void NormalizeContiguousTabGroups()
+    {
+        var activeTab = ActiveTab;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int i = 0;
+        while (i < _tabs.Count)
+        {
+            var t = _tabs[i];
+            if (t.WorkspaceId == _activeWorkspaceId && !string.IsNullOrWhiteSpace(t.GroupName) && seen.Add(t.GroupName))
+            {
+                var grp = t.GroupName;
+                var siblings = _tabs.Where(x => x != t && x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(grp, StringComparison.OrdinalIgnoreCase)).ToList();
+                int insertPos = i + 1;
+                foreach (var sib in siblings)
+                {
+                    int oldIdx = _tabs.IndexOf(sib);
+                    if (oldIdx >= 0 && oldIdx != insertPos)
+                    {
+                        _tabs.RemoveAt(oldIdx);
+                        if (oldIdx < insertPos) insertPos--;
+                        _tabs.Insert(Math.Clamp(insertPos, 0, _tabs.Count), sib);
+                    }
+                    insertPos++;
+                }
+                i = insertPos;
+                continue;
+            }
+            i++;
+        }
+        if (activeTab != null) _activeIndex = Math.Max(0, _tabs.IndexOf(activeTab));
+    }
+
+    private void MoveTabGroupBeforeTabIndex(string sourceGroup, int targetTabIndex)
+    {
+        if (string.IsNullOrWhiteSpace(sourceGroup) || targetTabIndex < 0 || targetTabIndex >= _tabs.Count) return;
+        var targetTab = _tabs[targetTabIndex];
+        if (targetTab.GroupName.Equals(sourceGroup, StringComparison.OrdinalIgnoreCase)) return;
+
+        var activeTab = ActiveTab;
+        var groupTabs = _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(sourceGroup, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (groupTabs.Count == 0) return;
+
+        foreach (var gt in groupTabs) _tabs.Remove(gt);
+        int newTargetIdx = _tabs.IndexOf(targetTab);
+        if (newTargetIdx < 0) newTargetIdx = _tabs.Count;
+        // If target tab is inside another group, jump to the start of that target group so we never split it!
+        if (!string.IsNullOrEmpty(targetTab.GroupName))
+        {
+            int firstOfTargetGrp = _tabs.FindIndex(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(targetTab.GroupName, StringComparison.OrdinalIgnoreCase));
+            if (firstOfTargetGrp >= 0) newTargetIdx = firstOfTargetGrp;
+        }
+        _tabs.InsertRange(newTargetIdx, groupTabs);
+
+        if (activeTab != null) _activeIndex = Math.Max(0, _tabs.IndexOf(activeTab));
+        RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+
+    private void MoveTabGroupBefore(string sourceGroup, string targetGroup)
+    {
+        if (string.IsNullOrWhiteSpace(sourceGroup) || string.IsNullOrWhiteSpace(targetGroup)) return;
+        if (sourceGroup.Equals(targetGroup, StringComparison.OrdinalIgnoreCase)) return;
+
+        var activeTab = ActiveTab;
+        var groupTabs = _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(sourceGroup, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (groupTabs.Count == 0) return;
+
+        foreach (var gt in groupTabs) _tabs.Remove(gt);
+        int targetIdx = _tabs.FindIndex(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(targetGroup, StringComparison.OrdinalIgnoreCase));
+        if (targetIdx < 0) targetIdx = _tabs.Count;
+        _tabs.InsertRange(targetIdx, groupTabs);
+
+        if (activeTab != null) _activeIndex = Math.Max(0, _tabs.IndexOf(activeTab));
+        RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+
+    private void MoveTabGroupByOffset(string groupName, int direction)
+    {
+        var activeTab = ActiveTab;
+        var groupTabs = _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(groupName, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (groupTabs.Count == 0) return;
+
+        int firstIdx = _tabs.IndexOf(groupTabs[0]);
+        foreach (var gt in groupTabs) _tabs.Remove(gt);
+
+        int insertAt;
+        if (direction < 0)
+        {
+            insertAt = Math.Max(0, firstIdx - 1);
+            // If the tab we are jumping left over belongs to another group, jump before that entire group!
+            if (insertAt < _tabs.Count && !string.IsNullOrEmpty(_tabs[insertAt].GroupName))
+            {
+                var otherGrp = _tabs[insertAt].GroupName;
+                int otherStart = _tabs.FindIndex(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(otherGrp, StringComparison.OrdinalIgnoreCase));
+                if (otherStart >= 0) insertAt = otherStart;
+            }
+        }
+        else
+        {
+            insertAt = Math.Min(_tabs.Count, firstIdx + 1);
+            // If the tab we are jumping right over belongs to another group, jump past that entire group!
+            if (firstIdx < _tabs.Count && !string.IsNullOrEmpty(_tabs[firstIdx].GroupName))
+            {
+                var otherGrp = _tabs[firstIdx].GroupName;
+                int otherEnd = _tabs.FindLastIndex(t => t.WorkspaceId == _activeWorkspaceId && t.GroupName.Equals(otherGrp, StringComparison.OrdinalIgnoreCase));
+                if (otherEnd >= 0) insertAt = Math.Min(_tabs.Count, otherEnd + 1);
+            }
+        }
+        _tabs.InsertRange(insertAt, groupTabs);
+
+        if (activeTab != null) _activeIndex = Math.Max(0, _tabs.IndexOf(activeTab));
+        RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+
+    private void OpenCustomGroupDialog(string? existingGroupName, string? existingColor, BrowserTab? singleTab)
+    {
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "🎨 Özel Sekme Grubu & Renk Seçici",
+            Width = 410,
+            Height = 320,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White
+        };
+
+        string selectedHex = !string.IsNullOrWhiteSpace(existingColor) ? existingColor : "#A855F7";
+        var sp = new StackPanel { Margin = new Thickness(20) };
+
+        sp.Children.Add(new TextBlock { Text = "Grup Adı", FontSize = 12, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")), Margin = new Thickness(0, 0, 0, 4) });
+        var nameBox = new TextBox
+        {
+            Text = string.IsNullOrWhiteSpace(existingGroupName) ? "Özel Grup" : existingGroupName,
+            Height = 34, Padding = new Thickness(8, 6, 8, 6), FontSize = 13,
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"], Margin = new Thickness(0, 0, 0, 12)
+        };
+        sp.Children.Add(nameBox);
+
+        sp.Children.Add(new TextBlock { Text = "Grup Rengi Seç (veya Özel HEX Gir)", FontSize = 12, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")), Margin = new Thickness(0, 0, 0, 6) });
+        var hexBox = new TextBox
+        {
+            Text = selectedHex, Height = 30, Padding = new Thickness(8, 4, 8, 4), FontSize = 12,
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"], Margin = new Thickness(0, 0, 0, 10)
+        };
+
+        var swatches = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        string[] palette = ["#A855F7", "#7C3AED", "#38BDF8", "#06B6D4", "#34D399", "#22C55E", "#FACC15", "#FB923C", "#F87171", "#EC4899", "#F43F5E", "#E2E8F0", "#818CF8", "#14B8A6"];
+        foreach (var hex in palette)
+        {
+            var h = hex;
+            var sw = new Button
+            {
+                Width = 24, Height = 24, Margin = new Thickness(0, 0, 6, 6),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(h)),
+                BorderBrush = Brushes.White, BorderThickness = new Thickness(h.Equals(selectedHex, StringComparison.OrdinalIgnoreCase) ? 2 : 0),
+                Cursor = Cursors.Hand, ToolTip = h
+            };
+            sw.Click += (_, _) =>
+            {
+                selectedHex = h;
+                hexBox.Text = h;
+                foreach (Button b in swatches.Children) b.BorderThickness = new Thickness(b == sw ? 2 : 0);
+            };
+            swatches.Children.Add(sw);
+        }
+        sp.Children.Add(swatches);
+        sp.Children.Add(hexBox);
+
+        var okBtn = new Button
+        {
+            Content = "✅ Grubu Kaydet", Height = 36, FontWeight = FontWeights.Bold,
+            Background = (Brush)Application.Current.Resources["Accent1Brush"], Foreground = Brushes.White,
+            BorderThickness = new Thickness(0), Cursor = Cursors.Hand
+        };
+        okBtn.Click += (_, _) =>
+        {
+            var newName = nameBox.Text.Trim();
+            var newHex = hexBox.Text.Trim();
+            if (string.IsNullOrEmpty(newName)) newName = "Grup";
+            try { _ = (Color)ColorConverter.ConvertFromString(newHex); } catch { newHex = "#A855F7"; }
+
+            if (singleTab != null)
+            {
+                AssignTabToGroup(singleTab, newName, newHex);
+                dlg.Close();
+                return;
+            }
+            else if (!string.IsNullOrWhiteSpace(existingGroupName))
+            {
+                foreach (var t in _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(existingGroupName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    t.GroupName = newName;
+                    t.GroupColor = newHex;
+                }
+                if (_collapsedTabGroups.Remove(existingGroupName)) _collapsedTabGroups.Add(newName);
+            }
+            NormalizeContiguousTabGroups();
+            RebuildTabStrips();
+            ScheduleSessionSave();
+            dlg.Close();
+        };
+        sp.Children.Add(okBtn);
+
+        dlg.Content = sp;
+        dlg.ShowDialog();
+    }
+
+    private void RefreshOpenNewTabs()
+    {
+        var htmlUri = App.Settings.WriteSpeedDialHtml(advancePlaylist: false);
+        foreach (var t in _tabs)
+        {
+            if (!t.IsSleeping && t.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase))
+                t.Navigate(htmlUri);
+        }
+    }
+
+    private void TopTabStrip_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Middle && e.OriginalSource == TopTabStripGrid)
+        {
+            AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+            e.Handled = true;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Drag & Drop Links, Text, and Files onto Tab Bar, Tabs, or Omnibox
+    // ------------------------------------------------------------------
+    private static bool HasSupportedDropPayload(IDataObject data) =>
+        data.GetDataPresent(DataFormats.FileDrop) ||
+        data.GetDataPresent("UniformResourceLocatorW") ||
+        data.GetDataPresent("UniformResourceLocator") ||
+        data.GetDataPresent(DataFormats.UnicodeText) ||
+        data.GetDataPresent(DataFormats.Text);
+
+    private static (string? Url, string? BookFilePath) ResolveDropPayload(IDataObject data)
+    {
+        try
+        {
+            if (data.GetDataPresent(DataFormats.FileDrop) &&
+                data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                var f = files[0];
+                var ext = Path.GetExtension(f).ToLowerInvariant();
+                if (ext is ".cbz" or ".zip" or ".txt")
+                    return (null, f);
+                if (File.Exists(f))
+                    return (new Uri(Path.GetFullPath(f)).AbsoluteUri, null);
+            }
+
+            string? raw = null;
+            if (data.GetDataPresent(DataFormats.UnicodeText))
+                raw = data.GetData(DataFormats.UnicodeText) as string;
+            else if (data.GetDataPresent(DataFormats.Text))
+                raw = data.GetData(DataFormats.Text) as string;
+
+            raw = (raw ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(raw)) return (null, null);
+
+            // Multi-line text -> collapse newlines for search
+            var singleLine = raw.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (singleLine.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                singleLine.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                singleLine.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            {
+                return (singleLine, null);
+            }
+            if (!singleLine.Contains(' ') && singleLine.Contains('.') && singleLine.Length < 240 &&
+                Uri.TryCreate("https://" + singleLine, UriKind.Absolute, out _))
+            {
+                return ("https://" + singleLine, null);
+            }
+            return (App.Settings.BuildSearchUrl(singleLine), null);
+        }
+        catch { return (null, null); }
+    }
+
+    private bool HandleDropPayload(IDataObject data, int? targetTabIndex)
+    {
+        var (url, bookPath) = ResolveDropPayload(data);
+        if (!string.IsNullOrEmpty(bookPath))
+        {
+            new BookReaderV2Window(bookPath) { Owner = this }.Show();
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(url)) return false;
+
+        if (targetTabIndex.HasValue && targetTabIndex.Value >= 0 && targetTabIndex.Value < _tabs.Count)
+        {
+            int idx = targetTabIndex.Value;
+            SwitchToTab(idx);
+            _tabs[idx].Navigate(url);
+        }
+        else
+        {
+            AddNewTab(url, switchTo: true);
+        }
+        return true;
+    }
+
+    private void TabStrip_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = HasSupportedDropPayload(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void TabStrip_Drop(object sender, DragEventArgs e)
+    {
+        if (HandleDropPayload(e.Data, targetTabIndex: null))
+            e.Handled = true;
+    }
+
+    private void Omnibox_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = HasSupportedDropPayload(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Omnibox_Drop(object sender, DragEventArgs e)
+    {
+        if (HandleDropPayload(e.Data, targetTabIndex: _activeIndex >= 0 ? _activeIndex : null))
+            e.Handled = true;
+    }
+
+    private void BackBtn_MiddleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle || ActiveTab == null) return;
+        var back = ActiveTab.GetBackHistory();
+        if (back.Count > 0) AddNewTab(back[0].Item.Url, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        e.Handled = true;
+    }
+
+    private void ForwardBtn_MiddleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle || ActiveTab == null) return;
+        var fwd = ActiveTab.GetForwardHistory();
+        if (fwd.Count > 0) AddNewTab(fwd[0].Item.Url, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        e.Handled = true;
+    }
+
+    private void ReloadBtn_MiddleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle || ActiveTab == null) return;
+        AddNewTab(ActiveTab.CurrentUrl, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        e.Handled = true;
+    }
+
+    private void HomeBtn_MiddleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Middle) return;
+        var target = App.Settings.Data.StartupMode == "home_url" ? App.Settings.Data.HomeUrl : App.Settings.WriteSpeedDialHtml();
+        AddNewTab(target, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        e.Handled = true;
+    }
+    private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void MaxBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();
+
+    // ------------------------------------------------------------------
+    // Keyboard Shortcuts
+    // ------------------------------------------------------------------
+    // Unified Keyboard Shortcut Engine (Win32 ThreadPreprocess + WebView2 Accelerator + WPF)
+    // Guarantees Ctrl+W, Ctrl+T, Ctrl+Tab, Ctrl+L, Shift+Esc, etc. work even when WebView2 owns HWND focus!
+    // ------------------------------------------------------------------
+    private void OnThreadPreprocessMessage(ref System.Windows.Interop.MSG msg, ref bool handled)
+    {
+        if (handled) return;
+        const int WM_KEYDOWN = 0x0100;
+        const int WM_SYSKEYDOWN = 0x0104;
+        if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return;
+        if (!IsVisible || !Win11Dwm.IsWindowForeground(this)) return;
+
+        var key = KeyInterop.KeyFromVirtualKey((int)msg.wParam);
+        var mod = Keyboard.Modifiers;
+        if (TryHandleBrowserShortcut(mod, key))
+            handled = true;
+    }
+
+    private bool OnTabShortcutIntercepted(ModifierKeys mod, Key key) => TryHandleBrowserShortcut(mod, key);
+
+    private void OnWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (TryHandleBrowserShortcut(Keyboard.Modifiers, key))
+            e.Handled = true;
+    }
+
+    private bool TryHandleBrowserShortcut(ModifierKeys mod, Key key)
+    {
+        if (key is Key.None or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            return false;
+
+        if (_isBrowserLocked)
+        {
+            if (mod.HasFlag(ModifierKeys.Alt) || mod.HasFlag(ModifierKeys.Control) || key == Key.Escape || (key >= Key.F1 && key <= Key.F12))
+                return true;
+            return false;
+        }
+
+        // Deduplicate if both Win32 ThreadPreprocessMessage and WebView2 PreviewKeyDown fire within 25ms for the same combo
+        long nowTick = Environment.TickCount64;
+        string sig = $"{(int)mod}:{(int)key}";
+        if (sig == _lastShortcutKey && (nowTick - _lastShortcutTick) < 25)
+            return true;
+
+        bool matched = ExecuteBrowserShortcut(mod, key);
+        if (matched)
+        {
+            _lastShortcutTick = nowTick;
+            _lastShortcutKey = sig;
+        }
+        return matched;
+    }
+
+    private bool ExecuteBrowserShortcut(ModifierKeys mod, Key key)
+    {
+        var dummyArgs = new RoutedEventArgs();
+        if (TryDispatchCustomShortcut(mod, key, this, dummyArgs))
+            return true;
+
+        if (mod == ModifierKeys.Control)
+        {
+            if (key == Key.T) { AddNewTab(App.Settings.WriteSpeedDialHtml(advancePlaylist: true), true); return true; }
+            if (key is Key.W or Key.F4) { CloseTab(_activeIndex); return true; }
+            if (key == Key.N) { new MainWindow().Show(); return true; }
+            if (key == Key.L) { FocusAddressBar(); return true; }
+            if (key == Key.K) { OpenCommandPalette(); return true; }
+            if (key == Key.H) { OpenHistoryWindow(); return true; }
+            if (key == Key.J) { MediaPanelBtn_Click(this, dummyArgs); return true; }
+            if (key == Key.F) { OpenFindBar(); return true; }
+            if (key == Key.D) { StarBtn_Click(this, dummyArgs); return true; }
+            if (key == Key.R) { ActiveTab?.Reload(); return true; }
+            if (key == Key.F5) { ActiveTab?.HardReload(); return true; }
+            if (key == Key.P) { ActiveTab?.PrintPage(); return true; }
+            if (key == Key.U && ActiveTab?.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) == true) { AddNewTab("view-source:" + ActiveTab.CurrentUrl, true); return true; }
+            if (key is Key.Tab or Key.PageDown) { if (_tabs.Count > 1) SwitchToTab((_activeIndex + 1) % _tabs.Count); return true; }
+            if (key == Key.PageUp) { if (_tabs.Count > 1) SwitchToTab((_activeIndex - 1 + _tabs.Count) % _tabs.Count); return true; }
+            if (key >= Key.D1 && key <= Key.D8) { int idx = (int)(key - Key.D1); if (idx < _tabs.Count) SwitchToTab(idx); return true; }
+            if (key >= Key.NumPad1 && key <= Key.NumPad8) { int idx = (int)(key - Key.NumPad1); if (idx < _tabs.Count) SwitchToTab(idx); return true; }
+            if ((key is Key.D9 or Key.NumPad9) && _tabs.Count > 0) { SwitchToTab(_tabs.Count - 1); return true; }
+            if (key is Key.OemPlus or Key.Add) { SetActiveTabZoom((ActiveTab?.ZoomFactor ?? 1.0) + 0.1); return true; }
+            if (key is Key.OemMinus or Key.Subtract) { SetActiveTabZoom((ActiveTab?.ZoomFactor ?? 1.0) - 0.1); return true; }
+            if (key is Key.D0 or Key.NumPad0) { SetActiveTabZoom(1.0); return true; }
+            if (key == Key.OemComma) { OpenSettingsTab(); return true; }
+            return false;
+        }
+
+        if (mod == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (key == Key.T) { if (_closedTabs.Count > 0) AddNewTab(_closedTabs.Pop(), true); return true; }
+            if (key == Key.Tab) { if (_tabs.Count > 1) SwitchToTab((_activeIndex - 1 + _tabs.Count) % _tabs.Count); return true; }
+            if (key == Key.N) { new MainWindow(isPrivate: true).Show(); return true; }
+            if (key == Key.A) { OpenCommandPalette(); return true; }
+            if (key == Key.C)
+            {
+                var u = ActiveTab?.CurrentUrl ?? "";
+                if (!string.IsNullOrWhiteSpace(u) && u.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    var clean = PrivacyAndPowerService.StripTrackingParameters(u);
+                    try { Clipboard.SetText(clean); } catch { }
+                    ShowQuickToast("Temiz bağlantı kopyalandı");
+                }
+                return true;
+            }
+            if (key == Key.B) { App.Settings.Data.ShowBookmarksBar = !App.Settings.Data.ShowBookmarksBar; App.Settings.Save(); ApplyAestheticPreferences(); return true; }
+            if (key == Key.E) { SidebarToggleBtn_Click(this, dummyArgs); return true; }
+            if (key == Key.M) { MediaPanelBtn_Click(this, dummyArgs); return true; }
+            if (key == Key.Y) { Translate_Click(this, dummyArgs); return true; }
+            if (key == Key.L) { LockBrowser(); return true; }
+            if (key == Key.O) { OpenAi_Click(this, dummyArgs); return true; }
+            if (key == Key.V) { OpenClipboardHistory(); return true; }
+            if (key == Key.F) { _ = CaptureActiveVideoFrameAsync(); return true; }
+            if (key == Key.R) { ActiveTab?.HardReload(); return true; }
+            if (key == Key.I) { ActiveTab?.OpenDevTools(); return true; }
+            if (key == Key.Delete) { _ = ClearAllBrowsingDataAsync(); return true; }
+            return false;
+        }
+
+        if (mod == ModifierKeys.Shift && key == Key.Escape)
+        {
+            OpenTaskManager();
+            return true;
+        }
+
+        if (mod == (ModifierKeys.Control | ModifierKeys.Alt))
+        {
+            if (key == Key.C) { ToggleCompactMode(); return true; }
+            return false;
+        }
+
+        if (mod == ModifierKeys.Alt)
+        {
+            if (key == Key.D) { FocusAddressBar(); return true; }
+            if (key == Key.R) { ActiveTab?.ToggleSpeedreader(); return true; }
+            if (key == Key.Left) { ActiveTab?.GoBack(); return true; }
+            if (key == Key.Right) { ActiveTab?.GoForward(); return true; }
+            if (key == Key.Home) { HomeBtn_Click(this, dummyArgs); return true; }
+            if (key == Key.M && ActiveTab != null)
+            {
+                bool nextMute = !ActiveTab.IsMuted;
+                ActiveTab.SetVolume(ActiveTab.VolumePercent, nextMute);
+                UpdateVolumeButton();
+                RebuildTabStrips();
+                ShowQuickToast(nextMute ? "Sekme sesi kapatıldı" : "Sekme sesi açıldı");
+                return true;
+            }
+            return false;
+        }
+
+        if (mod == ModifierKeys.None)
+        {
+            if (key == Key.F5) { ActiveTab?.Reload(); return true; }
+            if (key == Key.F6) { FocusAddressBar(); return true; }
+            if (key == Key.F11)
+            {
+                if (ActiveTab != null) OnTabFullscreenRequested(ActiveTab, !_isWebFullscreen);
+                return true;
+            }
+            if (key == Key.F12) { ActiveTab?.OpenDevTools(); return true; }
+        }
+
+        return false;
+    }
+
+    private void FocusAddressBar()
+    {
+        Activate();
+        Keyboard.Focus(UrlBox);
+        UrlBox.Focus();
+        UrlBox.SelectAll();
+    }
+
+    // ------------------------------------------------------------------
+    // User-Controlled Live Update Watcher & One-Click Rebuild/Relaunch
+    // ------------------------------------------------------------------
+    private static string GetProjectSourceDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 6 && dir != null; i++)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "AetherV2.csproj")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        return "";
+    }
+
+    private static string ComputeSourceSignature()
+    {
+        var src = GetProjectSourceDir();
+        if (string.IsNullOrEmpty(src)) return "";
+        try
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var ext in new[] { "*.cs", "*.xaml", "*.csproj" })
+            {
+                foreach (var fp in Directory.GetFiles(src, ext, SearchOption.AllDirectories))
+                {
+                    if (fp.Contains(@"\obj\") || fp.Contains(@"\bin\")) continue;
+                    var fi = new FileInfo(fp);
+                    sb.Append(fp).Append('|').Append(fi.LastWriteTimeUtc.Ticks).Append('|').Append(fi.Length).Append(';');
+                }
+            }
+            return sb.ToString();
+        }
+        catch { return ""; }
+    }
+
+    private void CheckForAvailableUpdate()
+    {
+        if (string.IsNullOrEmpty(_bootCodeSignature)) return;
+        if (Interlocked.Exchange(ref _updateCheckRunning, 1) != 0) return;
+
+        var bootSig = _bootCodeSignature;
+        var dismissedSig = _dismissedSignature;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var cur = ComputeSourceSignature();
+                if (string.IsNullOrEmpty(cur) || cur == bootSig || cur == dismissedSig) return;
+
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (cur == _dismissedSignature) return;
+                    _lastDetectedSignature = cur;
+                    _hasPendingUpdate = true;
+                    UpdatePillBtn.Visibility = Visibility.Visible;
+
+                    if (_isWebFullscreen)
+                    {
+                        UpdateBanner.Visibility = Visibility.Collapsed;
+                        if (cur != _fsNotifiedSignature)
+                        {
+                            _fsNotifiedSignature = cur;
+                            ShowFullscreenUpdateToast();
+                        }
+                        return;
+                    }
+
+                    UpdateBanner.Visibility = Visibility.Visible;
+                });
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _updateCheckRunning, 0);
+            }
+        });
+    }
+
+    private void ShowFullscreenUpdateToast()
+    {
+        if (BrowserLockOverlay.Visibility == Visibility.Visible) return;
+        FullscreenUpdateToastPopup.HorizontalOffset = Math.Max(16, ViewportHost.ActualWidth - 350);
+        FullscreenUpdateToastPopup.VerticalOffset = 18;
+        FullscreenUpdateToastPopup.IsOpen = true;
+
+        _fsUpdateToastTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(5.5) };
+        _fsUpdateToastTimer.Stop();
+        _fsUpdateToastTimer.Tick -= FsUpdateToastTimer_Tick;
+        _fsUpdateToastTimer.Tick += FsUpdateToastTimer_Tick;
+        _fsUpdateToastTimer.Start();
+    }
+
+    private void FsUpdateToastTimer_Tick(object? sender, EventArgs e) => HideFullscreenUpdateToast();
+
+    private void HideFullscreenUpdateToast()
+    {
+        _fsUpdateToastTimer?.Stop();
+        _quickToastTimer?.Stop();
+        FullscreenUpdateToastPopup.IsOpen = false;
+    }
+
+    private void DismissUpdateBanner_Click(object sender, RoutedEventArgs e)
+    {
+        _dismissedSignature = !string.IsNullOrEmpty(_lastDetectedSignature)
+            ? _lastDetectedSignature
+            : ComputeSourceSignature();
+        _hasPendingUpdate = false;
+        HideFullscreenUpdateToast();
+        UpdateBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private async void ApplyUpdateNow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdating) return;
+        var src = GetProjectSourceDir();
+        var exePath = Environment.ProcessPath ?? "";
+        if (string.IsNullOrEmpty(src) || string.IsNullOrEmpty(exePath)) return;
+
+        var dotnetExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "dotnet", "dotnet.exe");
+        if (!File.Exists(dotnetExe)) dotnetExe = "dotnet";
+
+        var csproj = Path.Combine(src, "AetherV2.csproj");
+        var workDir = Path.GetDirectoryName(exePath) ?? src;
+        var stageDir = Path.Combine(src, "bin", "UpdateStage");
+
+        _isUpdating = true;
+        UpdateBannerText.Text = "Güncelleme arka planda hazırlanıyor (gezinmeye devam edebilirsin)...";
+        UpdatePillBtn.Content = "Hazırlanıyor...";
+        UpdatePillBtn.IsEnabled = false;
+
+        try
+        {
+            // 1. Pre-build into UpdateStage while Aether stays open (zero blank-screen wait!)
+            var (ok, errText) = await Task.Run(() =>
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo(
+                        dotnetExe,
+                        $"build \"{csproj}\" -c Release -o \"{stageDir}\" --no-restore -p:DebugType=none -p:ProduceReferenceAssembly=false --nologo -v:q")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true,
+                        RedirectStandardOutput = true
+                    };
+                    using var proc = Process.Start(psi);
+                    if (proc == null) return (false, "dotnet başlatılamadı.");
+                    string stdout = proc.StandardOutput.ReadToEnd();
+                    string stderr = proc.StandardError.ReadToEnd();
+                    proc.WaitForExit();
+                    return proc.ExitCode == 0
+                        ? (true, "")
+                        : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+                }
+                catch (Exception ex)
+                {
+                    return (false, ex.Message);
+                }
+            });
+
+            if (!ok)
+            {
+                _isUpdating = false;
+                UpdateBannerText.Text = "Aether için yeni bir sürüm hazır.";
+                UpdatePillBtn.Content = "Güncelle";
+                UpdatePillBtn.IsEnabled = true;
+                MessageBox.Show($"Güncelleme derlenemedi:\n{errText}", "Güncelleme Hatası");
+                return;
+            }
+
+            // 2. Instant sub-second cmd.exe + robocopy swapper (replaces slow PowerShell cold-start + post-exit compile!)
+            int pid = Environment.ProcessId;
+            string batPath = Path.Combine(Path.GetTempPath(), $"aether_swap_{pid}.cmd");
+            string bat =
+                "@echo off\r\n" +
+                ":wait\r\n" +
+                $"tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL\r\n" +
+                "if not errorlevel 1 (\r\n" +
+                "  ping -n 1 -w 120 127.0.0.1 >NUL\r\n" +
+                "  goto wait\r\n" +
+                ")\r\n" +
+                $"robocopy \"{stageDir}\" \"{workDir}\" /E /IS /IT /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >NUL\r\n" +
+                $"start \"\" /D \"{workDir}\" \"{exePath}\"\r\n" +
+                $"rmdir /S /Q \"{stageDir}\" >NUL 2>&1\r\n" +
+                "del \"%~f0\" >NUL 2>&1\r\n";
+
+            File.WriteAllText(batPath, bat, System.Text.Encoding.Default);
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/C \"{batPath}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            _isUpdating = false;
+            UpdateBannerText.Text = "Aether için yeni bir sürüm hazır.";
+            UpdatePillBtn.Content = "Güncelle";
+            UpdatePillBtn.IsEnabled = true;
+            MessageBox.Show($"Güncelleme başlatılamadı: {ex.Message}", "Güncelleme Hatası");
+        }
+    }
+
+    private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_isBrowserLocked)
+        {
+            e.Cancel = true;
+            Activate();
+            LockPinBox.Focus();
+            return;
+        }
+        System.Windows.Interop.ComponentDispatcher.ThreadPreprocessMessage -= OnThreadPreprocessMessage;
+        _sleepTimer.Stop();
+        _sessionSaveTimer.Stop();
+        _updateWatchTimer.Stop();
+        _clipboardPollTimer.Stop();
+        _fsUpdateToastTimer?.Stop();
+        _quickToastTimer?.Stop();
+        _lockCooldownTimer?.Stop();
+        if (_gameDetector != null)
+        {
+            _gameDetector.GameStateChanged -= OnDetectedGameChanged;
+            _gameDetector.Dispose();
+            _gameDetector = null;
+        }
+        App.Favicons.FaviconLoaded -= OnFaviconLoaded;
+        App.ActivityLog.EntryAdded -= OnActivityLogAdded;
+        App.OpenWindows.Remove(this);
+
+        if (!IsPrivate)
+        {
+            CaptureWindowBoundsToSettings();
+            PersistCurrentSession();
+            App.Settings.Save();
+        }
+
+        foreach (var t in _tabs) t.CloseEngine();
+        _splitTab?.CloseEngine();
+        CloseAllWebPanels();
+
+        if (IsPrivate && Directory.Exists(_profileDir))
+        {
+            try { Directory.Delete(_profileDir, true); } catch { }
+        }
+    }
+
+    private bool TryDispatchCustomShortcut(ModifierKeys mod, Key key, object sender, RoutedEventArgs e)
+    {
+        var map = App.Settings.Data.CustomShortcuts;
+        if (map == null || map.Count == 0) return false;
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.System)
+            return false;
+
+        var parts = new List<string>();
+        if (mod.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
+        if (mod.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
+        if (mod.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
+        var keyStr = key.ToString();
+        if (keyStr.Length == 2 && keyStr[0] == 'D' && char.IsDigit(keyStr[1])) keyStr = keyStr[1].ToString();
+        parts.Add(keyStr);
+        var combo = string.Join("+", parts);
+
+        foreach (var kv in map)
+        {
+            if (string.IsNullOrWhiteSpace(kv.Value)) continue;
+            if (!kv.Value.Equals(combo, StringComparison.OrdinalIgnoreCase)) continue;
+            switch (kv.Key)
+            {
+                case "new_tab": AddNewTab(App.Settings.WriteSpeedDialHtml(), true); return true;
+                case "close_tab": CloseTab(_activeIndex); return true;
+                case "reopen_tab": if (_closedTabs.Count > 0) AddNewTab(_closedTabs.Pop(), true); return true;
+                case "translate": Translate_Click(sender, e); return true;
+                case "book_reader": new BookReaderV2Window { Owner = this }.Show(); return true;
+                case "command_palette": OpenCommandPalette(); return true;
+                case "settings": OpenSettingsTab(); return true;
+                case "toggle_sidebar": SidebarToggleBtn_Click(sender, e); return true;
+                case "sleep_bg_tabs": SleepAllBackgroundTabs(); return true;
+            }
+        }
+        return false;
+    }
+}

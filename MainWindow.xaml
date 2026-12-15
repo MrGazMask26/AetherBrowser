@@ -1,0 +1,1018 @@
+<Window x:Class="AetherV2.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Aether"
+        Width="1380" Height="860"
+        MinWidth="760" MinHeight="500"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        WindowStyle="None"
+        ResizeMode="CanResize">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome x:Name="MainWindowChrome"
+                            CaptionHeight="38"
+                            ResizeBorderThickness="6"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Grid x:Name="RootGrid" Background="{DynamicResource BgBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="38"/>
+            <RowDefinition Height="44"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- ROW 0: Brave Nightly Top Tab Strip + Native Windows 11 Controls -->
+        <Grid x:Name="TopTabStripGrid" Grid.Row="0" Background="{DynamicResource BgBrush}"
+              AllowDrop="True" MouseDown="TopTabStrip_MouseDown"
+              DragOver="TabStrip_DragOver" Drop="TabStrip_Drop">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto" MinWidth="36"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Brand Logo + Workspace Switcher + Scrollable Tabs + New Tab + Tab Search -->
+            <DockPanel Grid.Column="0" HorizontalAlignment="Left" Margin="8,0,0,0" VerticalAlignment="Stretch" LastChildFill="True">
+                <Image x:Name="BrandLogo" DockPanel.Dock="Left" Width="18" Height="18" Margin="2,0,6,0" VerticalAlignment="Center"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Button x:Name="WorkspaceBtn" DockPanel.Dock="Left" Content="◈ Genel ▾" Style="{StaticResource PillButton}"
+                        Padding="8,2" FontSize="11" Height="25" Margin="0,0,4,0" VerticalAlignment="Center"
+                        ToolTip="Çalışma Alanları (Workspaces)" Click="WorkspaceBtn_Click"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button x:Name="ModeBtn" DockPanel.Dock="Left" Content="◇ Normal ▾" Style="{StaticResource PillButton}"
+                        Padding="8,2" FontSize="11" Height="25" Margin="0,0,6,0" VerticalAlignment="Center"
+                        ToolTip="Tarayıcı Modu (Normal • İş / Ofis • Eğlence • Özelleştirilmiş)" Click="ModeBtn_Click"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button x:Name="TabSearchBtn" DockPanel.Dock="Right" Content="⌄" Style="{StaticResource NavIconButton}"
+                        Width="26" Height="26" VerticalAlignment="Center"
+                        ToolTip="Hızlı Komut &amp; Sekme Ara (Ctrl+K)" Click="TabSearchBtn_Click"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <Button x:Name="AddTabBtn" DockPanel.Dock="Right" Content="+" Style="{StaticResource NavIconButton}"
+                        Width="28" Height="28" Margin="4,0,2,0" VerticalAlignment="Center"
+                        ToolTip="Yeni Sekme (Ctrl+T • Orta tık: Kapatılan sekmeyi geri aç)" Click="AddTabBtn_Click"
+                        PreviewMouseDown="AddTabBtn_MiddleClick"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <ScrollViewer x:Name="TabStripScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                              VerticalAlignment="Bottom" PreviewMouseWheel="TabStripScroll_PreviewMouseWheel"
+                              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <StackPanel x:Name="HorizontalTabsHost" Orientation="Horizontal" VerticalAlignment="Bottom"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                </ScrollViewer>
+            </DockPanel>
+
+            <!-- Draggable Aero-Snap Empty Space + Private Badge -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0">
+                <Border x:Name="PrivateBadge" Visibility="Collapsed" Background="#251640" BorderBrush="#8B5CF6"
+                        BorderThickness="1" CornerRadius="10" Padding="9,2">
+                    <TextBlock Text="◈ Gizli" Foreground="#DDD6FE" FontSize="11" FontWeight="SemiBold"/>
+                </Border>
+            </StackPanel>
+
+            <!-- Native Windows 11 Flush Controls (Maximize button hooks HTMAXBUTTON for REAL Win11 Snap Layouts!) -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top"
+                        shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button x:Name="MinBtn" Content="&#xE921;" Style="{StaticResource WinCtrlButton}" ToolTip="Simge Durumuna Küçült" Click="MinBtn_Click"/>
+                <Button x:Name="MaxBtn" Content="&#xE922;" Style="{StaticResource WinCtrlButton}" ToolTip="Ekranı Kapla / Geri Yükle" Click="MaxBtn_Click"/>
+                <Button x:Name="CloseBtn" Content="&#xE8BB;" Style="{StaticResource WinCloseButton}" ToolTip="Kapat" Click="CloseBtn_Click"/>
+            </StackPanel>
+
+            <!-- Smooth Magnetic Tab Dock Drop-Zone Overlay (shown live when dragging a detached tab over this window's tab bar) -->
+            <Canvas x:Name="TabDockOverlay" Grid.Column="0" Grid.ColumnSpan="3" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="100">
+                <Border x:Name="TabInsertBar" Width="2.5" Height="28" CornerRadius="1.5"
+                        Background="{DynamicResource AccentBrightBrush}" Canvas.Top="6"/>
+                <Border x:Name="TabDockPill" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}"
+                        BorderThickness="1" CornerRadius="6" Padding="8,2" Canvas.Top="9">
+                    <TextBlock Text="Buraya bırak" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" FontWeight="Medium"/>
+                </Border>
+            </Canvas>
+        </Grid>
+
+        <!-- ROW 1: Seamless Brave Nightly Navigation Toolbar & Unified Omnibox -->
+        <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1">
+            <Grid Margin="8,0,8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Nav Buttons (Back/Forward support Brave right-click tab history + middle-click open in new tab!) -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BackBtn" Content="◀" Style="{StaticResource NavIconButton}" ToolTip="Geri (Sağ tık: Geçmiş • Orta tık: Yeni sekmede)"
+                            Click="BackBtn_Click" MouseRightButtonUp="BackBtn_RightClick" PreviewMouseDown="BackBtn_MiddleClick"/>
+                    <Button x:Name="ForwardBtn" Content="▶" Style="{StaticResource NavIconButton}" ToolTip="İleri (Sağ tık: Geçmiş • Orta tık: Yeni sekmede)"
+                            Click="ForwardBtn_Click" MouseRightButtonUp="ForwardBtn_RightClick" PreviewMouseDown="ForwardBtn_MiddleClick"/>
+                    <Button x:Name="ReloadBtn" Content="⟳" Style="{StaticResource NavIconButton}" ToolTip="Yenile (F5 • Orta tık: Sekmeyi çoğalt)"
+                            Click="ReloadBtn_Click" PreviewMouseDown="ReloadBtn_MiddleClick"/>
+                    <Button x:Name="HomeBtn" Content="⌂" Style="{StaticResource NavIconButton}" ToolTip="Hızlı Başlangıç (Orta tık: Yeni sekmede)"
+                            Click="HomeBtn_Click" PreviewMouseDown="HomeBtn_MiddleClick" Margin="0,0,6,0"/>
+                </StackPanel>
+
+                <!-- Unified Brave Nightly Omnibox Pill -->
+                <Border x:Name="OmniboxBorder" Grid.Column="1" Height="33" VerticalAlignment="Center"
+                        Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}"
+                        BorderThickness="1" CornerRadius="16.5" Padding="8,0,6,0"
+                        AllowDrop="True" PreviewDragOver="Omnibox_DragOver" PreviewDrop="Omnibox_Drop">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="SecurityIcon" Grid.Column="0" Text="◈" VerticalAlignment="Center" Margin="2,0,6,0" FontSize="12" Foreground="#94A3B8"
+                                   Cursor="Hand" ToolTip="Site Bilgisi &amp; Kalıcı Site Profili (Zoom • Ses • İzinler)"
+                                   MouseLeftButtonUp="SecurityIcon_Click"/>
+                        <Button x:Name="ContainerPillBtn" Grid.Column="1" Content="◈ Kişisel" Style="{StaticResource PillButton}"
+                                Visibility="Collapsed" Height="22" Padding="7,0" Margin="0,0,6,0" FontSize="11" FontWeight="SemiBold"
+                                VerticalAlignment="Center" ToolTip="Aktif Konteyner (İzole Hesap Profili) — Seçenekler için tıkla"
+                                Click="ContainerPillBtn_Click"/>
+                        <TextBox x:Name="UrlBox" Grid.Column="2" Background="Transparent" BorderThickness="0"
+                                 Foreground="#94A3B8" CaretBrush="#FFFFFF" FontSize="13" VerticalContentAlignment="Center"
+                                 KeyDown="UrlBox_KeyDown" TextChanged="UrlBox_TextChanged"
+                                 GotFocus="UrlBox_GotFocus" LostFocus="UrlBox_LostFocus"
+                                 PreviewMouseLeftButtonDown="UrlBox_PreviewMouseDown"/>
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="TranslateBtn" Content="&#xE8C1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}"
+                                    Height="24" MinWidth="24" Padding="4,0" Margin="0,0,2,0" FontSize="12"
+                                    ToolTip="Yerleşik Sayfa &amp; Metin Çevirmeni (Ctrl+Shift+Y)" Click="Translate_Click"/>
+                            <Button x:Name="StarBtn" Content="☆" Style="{StaticResource NavIconButton}"
+                                    Width="24" Height="24" ToolTip="Yer İmlerine Ekle / Çıkar (Ctrl+D)" Click="StarBtn_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Right Action Cluster -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <Button x:Name="InstallStoreExtBtn" Content="+ Aether'a Kur" Style="{StaticResource PillButton}" Visibility="Collapsed"
+                            Margin="0,0,5,0" Background="#1B2E27" BorderBrush="#2A5A46" Foreground="#A7F3D0" FontWeight="SemiBold"
+                            ToolTip="Bu Chrome / Edge eklentisini tek tıkla Aether'a indir ve kur" Click="InstallStoreExtBtn_Click"/>
+                    <Button x:Name="ZoomPillBtn" Content="%100" Style="{StaticResource PillButton}" Visibility="Collapsed"
+                            Margin="0,0,5,0" ToolTip="Yakınlaştırmayı Sıfırla (Ctrl+0)" Click="ZoomPillBtn_Click"/>
+                    <Button x:Name="ShieldsBtn" Content="◈ 0" Style="{StaticResource PillButton}" Margin="0,0,5,0"
+                            ToolTip="Aether Kalkanları (Reklam &amp; Pop-up Engelleyici)" Click="ShieldsBtn_Click"/>
+                    <StackPanel x:Name="ExtensionsToolbarHost" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                    <Button x:Name="MediaCtrlBtn" Content="⏯" Style="{StaticResource NavIconButton}" Margin="0,0,2,0"
+                            ToolTip="Evrensel Medya &amp; Yüzen Video (PiP)" Click="MediaCtrlBtn_Click"/>
+                    <Button x:Name="VolumeBtn" Content="◉ %100" Style="{StaticResource PillButton}" Margin="0,0,5,0"
+                            ToolTip="Sekme Ses Kontrolü &amp; %300 Maximizer" Click="VolumeBtn_Click"/>
+                    <Button x:Name="MediaPanelBtn" Content="Medya (0)" Style="{StaticResource PillButton}" Margin="0,0,4,0"
+                            ToolTip="Medya &amp; İndirme Merkezi (Ctrl+Shift+M)" Click="MediaPanelBtn_Click"/>
+                    <Button x:Name="SidebarToggleBtn" Content="◨" Style="{StaticResource NavIconButton}" Margin="0,0,2,0"
+                            ToolTip="Kenar Çubuğunu Aç / Kapat (Ctrl+Shift+E)" Click="SidebarToggleBtn_Click"/>
+                    <Button x:Name="SettingsBtn" Content="⚙" Style="{StaticResource NavIconButton}"
+                            ToolTip="Ayarlar &amp; Temalar (Ctrl+,)" Click="SettingsBtn_Click"/>
+                    <Button x:Name="UpdatePillBtn" Content="Güncelle" Style="{StaticResource PillButton}" Visibility="Collapsed" Margin="6,0,0,0"
+                            Background="#1B2E27" BorderBrush="#2A5A46" Foreground="#A7F3D0" Padding="10,3.5"
+                            FontSize="11.5" FontWeight="SemiBold"
+                            ToolTip="Yeni sürüm hazır — uygulamak için tıklayın" Click="ApplyUpdateNow_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ROW 2: Bookmarks Bar -->
+        <Border x:Name="BookmarksBarBorder" Grid.Row="2" Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="10,3,10,4">
+            <StackPanel x:Name="BookmarksPanel" Orientation="Horizontal"/>
+        </Border>
+
+        <!-- ROW 3: Calm Native Update Notification Bar -->
+        <Border x:Name="UpdateBanner" Grid.Row="3" Visibility="Collapsed"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="14,6">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Fill="#34D399" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="UpdateBannerText" VerticalAlignment="Center"
+                               Text="Aether için yeni bir sürüm hazır."
+                               Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="Medium"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="Yeniden Başlat ve Güncelle" Style="{StaticResource PillButton}" Padding="11,3.5" Margin="0,0,6,0"
+                            Background="#1D332B" BorderBrush="#2D5E49" Foreground="#D1FAE5" FontWeight="SemiBold" FontSize="11.5"
+                            Click="ApplyUpdateNow_Click"/>
+                    <Button Content="Kapat" Style="{StaticResource PillButton}" Padding="9,3.5" FontSize="11.5"
+                            Click="DismissUpdateBanner_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ROW 4: [Optional Vertical Tabs] + [Web Viewport + Split View] + [Optional Web Panel] + [Optional Media Center] + [Collapsible Brave Sidebar Rail] -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Brave Vertical Tabs Pane -->
+            <Border x:Name="VerticalTabsPane" Grid.Column="0" Width="215" Visibility="Collapsed"
+                    Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0"
+                    AllowDrop="True" DragOver="TabStrip_DragOver" Drop="TabStrip_Drop">
+                <DockPanel Margin="6,8,6,8">
+                    <DockPanel DockPanel.Dock="Top" Margin="6,0,4,6">
+                        <TextBlock Text="SEKMELER" Foreground="#7C8599" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <Button Content="◧" Style="{StaticResource NavIconButton}" Width="24" Height="24"
+                                DockPanel.Dock="Right" ToolTip="Yatay Sekmelere Dön" Click="ToggleVerticalTabs_Click"/>
+                    </DockPanel>
+                    <Button DockPanel.Dock="Bottom" Content="+ Yeni Sekme" Style="{StaticResource PillButton}"
+                            Margin="4,6,4,0" Click="AddTabBtn_Click"/>
+                    <ListBox x:Name="VerticalTabsList" Background="Transparent" BorderThickness="0"
+                             Foreground="#E2E8F0" SelectionChanged="VerticalTabsList_SelectionChanged"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Main Web Viewport + Zero-Airspace FindBar & Hover Status Strip -->
+            <Grid Grid.Column="1" x:Name="ViewportHost" Background="{DynamicResource BgBrush}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- In-Page Find Bar (Ctrl+F) docked cleanly above WebView2 (zero airspace clipping!) -->
+                <Border x:Name="FindBarBorder" Grid.Row="0" Visibility="Collapsed"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="12,5">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <TextBlock Text="Sayfada Ara:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12"/>
+                        <TextBox x:Name="FindBox" Width="230" Background="{DynamicResource BgBrush}" Foreground="White"
+                                 CaretBrush="White" BorderBrush="{DynamicResource LineBrush}" Padding="6,3"
+                                 TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown"/>
+                        <TextBlock x:Name="FindStatusLbl" Foreground="#94A3B8" VerticalAlignment="Center" Margin="8,0,6,0" FontSize="11"/>
+                        <Button Content="▲" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="FindPrev_Click"/>
+                        <Button Content="▼" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="FindNext_Click"/>
+                        <Button Content="✕" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="FindClose_Click"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Primary Viewport + Optional Side-by-Side Split View (#2) -->
+                <Grid x:Name="SplitContainerGrid" Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="PrimarySplitCol" Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition x:Name="SecondarySplitCol" Width="0"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid x:Name="TabContentHost" Grid.Column="0"/>
+                    <GridSplitter x:Name="SplitViewSplitter" Grid.Column="1" Width="4" Visibility="Collapsed"
+                                  HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                  Background="{DynamicResource LineBrush}" ResizeBehavior="PreviousAndNext"/>
+                    <DockPanel x:Name="SplitTabContainer" Grid.Column="2" Visibility="Collapsed" Background="{DynamicResource BgBrush}">
+                        <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,3">
+                            <DockPanel>
+                                <TextBlock x:Name="SplitTabTitleLbl" Text="◫ Bölünmüş Görünüm" Foreground="#CBD5E1" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Button Content="✕" Style="{StaticResource NavIconButton}" Width="22" Height="22" DockPanel.Dock="Right" ToolTip="Bölünmüş Ekranı Kapat" Click="CloseSplitView_Click"/>
+                            </DockPanel>
+                        </Border>
+                        <Grid x:Name="SplitTabHost"/>
+                    </DockPanel>
+                </Grid>
+
+                <!-- IDM-Style Floating "Bu Videoyu İndir" Bar (zero WebView2 airspace clipping!) -->
+                <Popup x:Name="IdmVideoBadgePopup" PlacementTarget="{Binding ElementName=ViewportHost}" Placement="Relative"
+                       AllowsTransparency="True" StaysOpen="True" Focusable="False">
+                    <Border Background="#F2121520" BorderBrush="{DynamicResource AccentBrightBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="2" Margin="0,6,12,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="IdmVideoBadgeBtn" Content="◈ Bu Videoyu İndir ▾" Style="{StaticResource PillButton}"
+                                    Background="Transparent" BorderThickness="0" Foreground="#F8FAFC"
+                                    FontSize="11.5" FontWeight="SemiBold" Padding="9,4" Height="26"
+                                    Click="IdmVideoBadgeBtn_Click"/>
+                            <Button Content="✕" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10"
+                                    Foreground="#94A3B8" ToolTip="Bu sayfa için gizle" Click="IdmVideoBadgeClose_Click"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
+                <!-- Floating Chrome/Brave-style Bottom-Left Hover URL Bubble (zero viewport resize & zero WebView2 airspace clipping!) -->
+                <Popup x:Name="HoverUrlPopup" PlacementTarget="{Binding ElementName=ViewportHost}" Placement="Relative"
+                       AllowsTransparency="True" StaysOpen="True" Focusable="False" IsHitTestVisible="False">
+                    <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="0,7,0,0" Padding="10,3" MaxWidth="560" IsHitTestVisible="False">
+                        <TextBlock x:Name="HoverUrlText" Foreground="#CBD5E1" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                    </Border>
+                </Popup>
+
+                <!-- Floating Fullscreen Update Toast (non-intrusive notification over fullscreen video, zero layout resize) -->
+                <Popup x:Name="FullscreenUpdateToastPopup" PlacementTarget="{Binding ElementName=ViewportHost}" Placement="Relative"
+                       AllowsTransparency="True" StaysOpen="True" Focusable="False" IsHitTestVisible="False">
+                    <Border Background="#F015181E" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="10"
+                            Padding="14,10" Width="310" IsHitTestVisible="False">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                <Ellipse Width="6" Height="6" Fill="#34D399" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="Güncelleme hazır" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <TextBlock Text="Tam ekrandan çıktığınızda uygulanabilir." Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="11.5" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
+                <!-- Sleek Non-Intrusive Floating Action Toast (Copy Clean URL, Mute, Inline Calculator, etc.) -->
+                <Popup x:Name="QuickToastPopup" PlacementTarget="{Binding ElementName=ViewportHost}" Placement="Relative"
+                       AllowsTransparency="True" StaysOpen="True" Focusable="False" IsHitTestVisible="False">
+                    <Border Background="#F215181E" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="14,7" IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrightBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="QuickToastText" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="Medium"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </Grid>
+
+            <!-- Collapsible Resizable Sidebar Web Panels (#8 WhatsApp / Discord / Spotify / ChatGPT + Custom) -->
+            <Border x:Name="WebPanelPane" Grid.Column="2" Width="410" Visibility="Collapsed"
+                    Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="5"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Thumb x:Name="WebPanelResizeThumb" Grid.Column="0" Cursor="SizeWE" Background="Transparent"
+                           ToolTip="Genişliği ayarlamak için sürükle"
+                           DragDelta="WebPanelResizeThumb_DragDelta" DragCompleted="WebPanelResizeThumb_DragCompleted"/>
+                    <DockPanel Grid.Column="1">
+                        <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="7,6">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,5">
+                                    <Button x:Name="WebPanelHomeBtn" Content="⌂" Style="{StaticResource NavIconButton}" Width="24" Height="24" Margin="0,0,4,0" DockPanel.Dock="Left"
+                                            ToolTip="Web Paneli Ana Menü (Tüm Uygulamaları Seç)" Click="WebPanelHome_Click"/>
+                                    <Button Content="✕" Style="{StaticResource NavIconButton}" Width="24" Height="24" DockPanel.Dock="Right" ToolTip="Web Panelini Gizle" Click="CloseWebPanel_Click"/>
+                                    <Button Content="+" Style="{StaticResource NavIconButton}" Width="24" Height="24" Margin="2,0,2,0" DockPanel.Dock="Right" ToolTip="Yeni Web Paneli Ekle" Click="AddWebPanelBtn_Click"/>
+                                    <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" PreviewMouseWheel="WebPanelSwitcher_PreviewMouseWheel">
+                                        <StackPanel x:Name="WebPanelSwitcher" Orientation="Horizontal" VerticalAlignment="Center"/>
+                                    </ScrollViewer>
+                                </DockPanel>
+                                <DockPanel x:Name="WebPanelStatusStrip" Margin="0,0,0,5" Visibility="Collapsed">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse x:Name="WebPanelLiveDot" Width="6" Height="6" Fill="#34D399" Margin="2,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="WebPanelActiveTitle" Text="Web Paneli" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="170"/>
+                                        <TextBlock x:Name="WebPanelActiveHost" Text="" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" Margin="6,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel x:Name="WebPanelControlsRow" LastChildFill="False">
+                                    <Button Content="←" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" ToolTip="Geri" Click="WebPanelBack_Click"/>
+                                    <Button Content="→" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" Margin="1,0,1,0" ToolTip="İleri" Click="WebPanelForward_Click"/>
+                                    <Button Content="↻" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" Margin="1,0,4,0" ToolTip="Yenile" Click="WebPanelReload_Click"/>
+                                    <Button x:Name="WebPanelMobileBtn" Content="Masaüstü" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10.5" Height="22" Margin="0,0,4,0" ToolTip="Mobil / Masaüstü görünüm değiştir" Click="WebPanelMobileToggle_Click"/>
+                                    <Button x:Name="WebPanelMuteBtn" Content="◉ %100" Style="{StaticResource PillButton}" Padding="6,1" Height="22" FontSize="10.5" ToolTip="Panel ses düzeyini ayarla / sessize al" Click="WebPanelMute_Click"/>
+                                    <Button Content="↗" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" DockPanel.Dock="Right" ToolTip="Aktif panel sayfasını tam sekmede aç" Click="WebPanelOpenFullTab_Click"/>
+                                    <Button Content="+" Style="{StaticResource NavIconButton}" Width="20" Height="22" FontSize="11" DockPanel.Dock="Right" ToolTip="Paneli Yakınlaştır" Click="WebPanelZoomIn_Click"/>
+                                    <TextBlock x:Name="WebPanelZoomLbl" Text="%100" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="3,0" DockPanel.Dock="Right"/>
+                                    <Button Content="−" Style="{StaticResource NavIconButton}" Width="20" Height="22" FontSize="11" DockPanel.Dock="Right" ToolTip="Paneli Uzaklaştır" Click="WebPanelZoomOut_Click"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <Grid>
+                            <Grid x:Name="WebPanelHost"/>
+                            <!-- Web Panel Launcher Home (shown on first open or ⌂ click — never auto-loads WhatsApp!) -->
+                            <ScrollViewer x:Name="WebPanelHomeView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Background="{DynamicResource BgBrush}" Padding="14,16">
+                                <StackPanel>
+                                    <TextBlock Text="◈ Web Panelleri" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                    <TextBlock Text="Açmak istediğin uygulamayı seç — kullanmadığın paneller RAM tüketmez." Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                    <UniformGrid x:Name="WebPanelLauncherGrid" Columns="2"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </DockPanel>
+                </Grid>
+            </Border>
+
+            <!-- Collapsible Resizable 5-Category Media Center + Inline Customization + Dark Debug Console -->
+            <Border x:Name="MediaCenterPane" Grid.Column="3" Width="430" Visibility="Collapsed"
+                    Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="5"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Thumb x:Name="MediaCenterResizeThumb" Grid.Column="0" Cursor="SizeWE" Background="Transparent"
+                           ToolTip="Medya Merkezi genişliğini ayarlamak için sürükle"
+                           DragDelta="MediaCenterResizeThumb_DragDelta" DragCompleted="MediaCenterResizeThumb_DragCompleted"/>
+                    <DockPanel Grid.Column="1" Margin="8,10,10,10">
+                    <!-- Header -->
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource AccentBrightBrush}" Margin="0,0,8,0"/>
+                            <StackPanel>
+                                <TextBlock Text="Medya Merkezi" FontWeight="SemiBold" FontSize="13.5" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Akış • Video • Müzik • Kitap • İndirmeler" Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="MediaQuickSettingsBtn" Content="⚙" Style="{StaticResource NavIconButton}" Width="26" Height="26" FontSize="12"
+                                    Margin="0,0,3,0" ToolTip="Medya Merkezi Hızlı Özelleştirme" Click="MediaQuickSettingsBtn_Click"/>
+                            <Button Content="✕" Style="{StaticResource NavIconButton}" Width="26" Height="26"
+                                    ToolTip="Medya Merkezini Kapat" Click="MediaPanelBtn_Click"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Inline Collapsible Media Center Quick Settings Drawer -->
+                    <Border x:Name="MediaQuickSettingsPanel" DockPanel.Dock="Top" Visibility="Collapsed"
+                            Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="Medya Merkezi Özelleştirme" FontWeight="SemiBold" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Anında kaydedilir" Foreground="{DynamicResource TextMutedBrush}" FontSize="10" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="Paralel Parça (Hız):" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="MediaFragmentsCombo" Width="110" FontSize="11" SelectionChanged="MediaFragmentsCombo_Changed">
+                                    <ComboBoxItem Content="4× (Düşük)" Tag="4"/>
+                                    <ComboBoxItem Content="8× (Dengeli)" Tag="8"/>
+                                    <ComboBoxItem Content="12× (Hızlı)" Tag="12"/>
+                                    <ComboBoxItem Content="16× (Turbo)" Tag="16"/>
+                                </ComboBox>
+                            </DockPanel>
+                            <CheckBox x:Name="MediaAutoOpenChk" Content="İndirme başlayınca Medya Merkezini otomatik aç" Foreground="#CBD5E1" FontSize="11" Margin="0,0,0,4"
+                                      Checked="MediaQuickSettingChk_Changed" Unchecked="MediaQuickSettingChk_Changed"/>
+                            <CheckBox x:Name="MediaCompactCardsChk" Content="Kompakt akış kartları (daha fazla öğe sığdır)" Foreground="#CBD5E1" FontSize="11" Margin="0,0,0,4"
+                                      Checked="MediaQuickSettingChk_Changed" Unchecked="MediaQuickSettingChk_Changed"/>
+                            <CheckBox x:Name="MediaShowLogDefaultChk" Content="Debug &amp; İşlem Logunu başlangıçta açık tut" Foreground="#CBD5E1" FontSize="11"
+                                      Checked="MediaQuickSettingChk_Changed" Unchecked="MediaQuickSettingChk_Changed"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Bottom Collapsible & Detachable Full-Browser Debug & Activity Log Console -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                        <DockPanel Margin="0,0,0,5">
+                            <ToggleButton x:Name="LogCollapseBtn" Content="▾ Debug &amp; İşlem Logu" IsChecked="True"
+                                          Cursor="Hand" Checked="LogCollapseBtn_Changed" Unchecked="LogCollapseBtn_Changed">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="bd" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}"
+                                                BorderThickness="1" CornerRadius="7" Padding="9,4">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                              TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
+                                                              TextElement.FontSize="11" TextElement.FontWeight="SemiBold"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="💾" ToolTip="Debug Logunu Dosyaya Kaydet (.log)" Style="{StaticResource PillButton}"
+                                        Padding="6,2" FontSize="11" Margin="0,0,3,0" Click="ExportMediaLog_Click"/>
+                                <Button x:Name="LogPopoutBtn" Content="↗ Pencere" Style="{StaticResource PillButton}"
+                                        Padding="7,2" FontSize="11" Margin="0,0,3,0" Click="LogPopoutBtn_Click"/>
+                                <Button Content="Temizle" Style="{StaticResource PillButton}"
+                                        Padding="7,2" FontSize="11" Click="ClearMediaLog_Click"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <WrapPanel x:Name="LogFilterRow" Margin="0,0,0,5">
+                            <Button Content="Tümü" Tag="ALL" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
+                            <Button Content="Medya" Tag="MEDIA" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
+                            <Button Content="Nav" Tag="NAV" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
+                            <Button Content="Sekme" Tag="TAB" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
+                            <Button Content="Kalkan" Tag="SHIELD" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
+                            <Button Content="Hata" Tag="ERR" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,0,2" Click="LogFilterBtn_Click"/>
+                        </WrapPanel>
+                        <Border x:Name="LogConsoleContainer" Background="{DynamicResource BgBrush}"
+                                BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="9" Height="142">
+                            <ListBox x:Name="MediaLogList" Background="Transparent" BorderThickness="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="4"/>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 5-Category Segmented Pill TabControl -->
+                    <TabControl x:Name="MediaTabs" Background="Transparent" BorderThickness="0" Foreground="#E2E8F0">
+                        <TabControl.Resources>
+                            <Style TargetType="TabItem">
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Foreground" Value="#94A3B8"/>
+                                <Setter Property="Padding" Value="8,5"/>
+                                <Setter Property="FontSize" Value="11"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="TabItem">
+                                            <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1"
+                                                    CornerRadius="8" Padding="{TemplateBinding Padding}" Margin="0,0,3,7" Cursor="Hand">
+                                                <ContentPresenter ContentSource="Header" HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Foreground" Value="#E2E8F0"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource CardBrush}"/>
+                                                    <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}"/>
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </TabControl.Resources>
+
+                        <!-- TAB 0: CAPTURED STREAMS (HLS / DASH / MP4 + SUBTITLES) -->
+                        <TabItem x:Name="TabStreamsItem" Header="🎬 Akış">
+                            <DockPanel Margin="0,2,0,0">
+                                <Border DockPanel.Dock="Top" Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <TextBlock Text="Medya Akış &amp; Altyazı Yakalayıcı" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,3"/>
+                                        <TextBlock Text="Sayfada bir medya oynattığınızda HLS, DASH, MP4 akışları ve altyazılar burada kart olarak listelenir." Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
+                                    <TextBlock x:Name="StreamsInfoLbl" Text="Henüz medya akışı yakalanmadı." Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Button Content="Temizle" Style="{StaticResource PillButton}" Padding="7,2" FontSize="10.5" DockPanel.Dock="Right" Click="ClearCapturedMedia_Click"/>
+                                </DockPanel>
+                                <WrapPanel x:Name="StreamFilterRow" DockPanel.Dock="Top" Margin="0,0,0,5">
+                                    <Button Content="Tümü" Tag="ALL" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="StreamFilterBtn_Click"/>
+                                    <Button Content="Video/MP4" Tag="VIDEO" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="StreamFilterBtn_Click"/>
+                                    <Button Content="HLS/DASH" Tag="STREAM" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="StreamFilterBtn_Click"/>
+                                    <Button Content="Altyazı" Tag="SUB" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="StreamFilterBtn_Click"/>
+                                    <Button Content="E-Kitap" Tag="EBOOK" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="StreamFilterBtn_Click"/>
+                                </WrapPanel>
+                                <TextBox x:Name="StreamSearchBox" DockPanel.Dock="Top" Margin="0,0,0,6" Padding="7,4" FontSize="11"
+                                         Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                         BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                         ToolTip="Yakalanan akışlarda ara..." TextChanged="StreamSearchBox_TextChanged"/>
+                                <Button DockPanel.Dock="Bottom" Content="📂 Video Klasörünü Aç" Style="{StaticResource PillButton}" Margin="0,6,0,0" Click="OpenVideosFolder_Click"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="CapturedStreamsPanel"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </TabItem>
+
+                        <!-- TAB 1: PLATFORM VIDEOS (YouTube / Vimeo / Twitch / Social) -->
+                        <TabItem Header="▶ Video">
+                            <StackPanel Margin="0,2,0,0">
+                                <Border Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="YouTube &amp; Video Platformları" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,4"/>
+                                        <TextBlock Text="YouTube, Vimeo, Dailymotion, Twitch vb. platformlardaki açık videoyu en yüksek görüntü + ses + altyazı ile tek MP4 indirir." Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                        <Button Content="🔍 Video Bilgisi &amp; Boyutunu Hesapla" Style="{StaticResource PillButton}" Padding="8,5" Margin="0,0,0,6" Click="ProbePageVideo_Click"/>
+                                        <Border x:Name="VideoProbeBox" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,8" Visibility="Collapsed">
+                                            <StackPanel>
+                                                <TextBlock x:Name="VideoProbeTitleLbl" FontWeight="Bold" FontSize="11.5" TextWrapping="Wrap"/>
+                                                <TextBlock x:Name="VideoProbeInfoLbl" Foreground="#38BDF8" FontSize="11" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <TextBlock Text="Kalite:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5" Margin="0,0,6,0"/>
+                                            <ComboBox x:Name="VideoQualityCombo" Width="115" SelectedIndex="0" Margin="0,0,10,0">
+                                                <ComboBoxItem Content="En İyi (Max)" Tag="best"/>
+                                                <ComboBoxItem Content="4K (2160p)" Tag="2160"/>
+                                                <ComboBoxItem Content="1080p HD" Tag="1080"/>
+                                                <ComboBoxItem Content="720p HD" Tag="720"/>
+                                                <ComboBoxItem Content="480p" Tag="480"/>
+                                                <ComboBoxItem Content="360p" Tag="360"/>
+                                            </ComboBox>
+                                            <CheckBox x:Name="VideoSubsCheck" Content="Altyazı (.srt)" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11.5"/>
+                                        </DockPanel>
+                                        <TextBox x:Name="ManualVideoUrlBox" Margin="0,0,0,6" Padding="7,5" FontSize="11.5"
+                                                 Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                                 ToolTip="İsteğe bağlı: Farklı bir video linki yapıştır (boş bırakırsan aktif sekme indirilir)"/>
+                                        <Button Content="⬇ Video İndir (Aktif Sekme / Yapıştırılan Link)" Style="{StaticResource PillButton}" Click="DownloadPageVideo_Click" Padding="10,6"/>
+                                    </StackPanel>
+                                </Border>
+                                <Button Content="📂 Video Klasörünü Aç" Style="{StaticResource PillButton}" Click="OpenVideosFolder_Click"/>
+                            </StackPanel>
+                        </TabItem>
+
+                        <!-- TAB 2: MUSIC & PLAYLISTS -->
+                        <TabItem x:Name="TabMusicItem" Header="🎵 Müzik">
+                            <DockPanel Margin="0,2,0,0">
+                                <StackPanel DockPanel.Dock="Top">
+                                    <Border Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock Text="Evrensel Tek Parça → MP3 İndirici" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,4"/>
+                                            <TextBlock Text="YouTube, YouTube Music, SoundCloud, Bandcamp veya Spotify'daki açık parçayı yüksek kalite MP3 indirir." Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <TextBox x:Name="ManualAudioUrlBox" Margin="0,0,0,6" Padding="7,5" FontSize="11.5"
+                                                     Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                                     ToolTip="İsteğe bağlı: MP3 indirmek için link yapıştır (boş bırakırsan aktif sekme indirilir)"/>
+                                            <Button Content="🎵 MP3 İndir (Aktif Sekme / Yapıştırılan Link)" Style="{StaticResource PillButton}" Padding="10,6" Click="DownloadPageMp3_Click"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock Text="Çalma Listesi / Albüm Toplu MP3" FontWeight="Bold" FontSize="12.5" Margin="0,0,0,4"/>
+                                            <TextBlock Text="Şu an açık olan YouTube, SoundCloud, Bandcamp veya Spotify listesini tarar ve tüm parçaları MP3 indirir." Foreground="#94A3B8" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <Button Content="📀 Açık Listeyi Tara &amp; Toplu MP3 İndir" Style="{StaticResource PillButton}" Padding="10,6" Click="ScanSpotifyPlaylist_Click"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock x:Name="AudioStreamLbl" Text="Yakalanan doğrudan ses akışı yok." Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4"/>
+                                </StackPanel>
+                                <Button DockPanel.Dock="Bottom" Content="📂 Müzik Klasörünü Aç" Style="{StaticResource PillButton}" Margin="0,6,0,0" Click="OpenMusicFolder_Click"/>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="CapturedAudioPanel"/>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </TabItem>
+
+                        <!-- TAB 3: MANHWA / SERIES / E-BOOK -->
+                        <TabItem x:Name="TabBooksItem" Header="📚 Kitap">
+                            <DockPanel Margin="0,2,0,0">
+                                <Border DockPanel.Dock="Top" Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,6">
+                                            <TextBlock Text="Min Görsel:" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                            <TextBox x:Name="ManhwaMinWBox" Text="280" Width="46" Background="{DynamicResource BgBrush}" Foreground="White" BorderBrush="{DynamicResource LineBrush}" Padding="4,1" FontSize="11" Margin="0,0,4,0"/>
+                                            <TextBlock Text="×" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBox x:Name="ManhwaMinHBox" Text="280" Width="46" Background="{DynamicResource BgBrush}" Foreground="White" BorderBrush="{DynamicResource LineBrush}" Padding="4,1" FontSize="11" Margin="0,0,10,0"/>
+                                            <CheckBox x:Name="ManhwaCbzCheck" Content="CBZ" IsChecked="True" Foreground="#E2E8F0" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <CheckBox x:Name="ManhwaDelRawCheck" Content="Hamı Sil" IsChecked="True" Foreground="#E2E8F0" FontSize="11" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <UniformGrid Columns="2" Margin="0,0,0,6">
+                                            <Button Content="📚 Bölümü Tara &amp; İndir" Style="{StaticResource PillButton}" Margin="0,0,4,0" Click="ScanManhwaCbz_Click"/>
+                                            <Button Content="📑 Seri Bölümlerini Tara" Style="{StaticResource PillButton}" Margin="4,0,0,0" Click="ScanSeriesChapters_Click"/>
+                                        </UniformGrid>
+                                        <UniformGrid Columns="2">
+                                            <Button Content="📖 Book Reader V2" Style="{StaticResource PillButton}" Margin="0,0,4,0" Click="OpenCbzReader_Click"/>
+                                            <Button Content="📂 Manhwa Klasörü" Style="{StaticResource PillButton}" Margin="4,0,0,0" Click="OpenManhwaFolder_Click"/>
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                                    <TextBlock x:Name="SeriesStatusLbl" Text="Taranan Bölümler (0)" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Button Content="⬇ Seçilenleri İndir" Style="{StaticResource PillButton}" Padding="8,2" FontSize="11" DockPanel.Dock="Right" Click="DownloadSelectedChapters_Click"/>
+                                </DockPanel>
+                                <ListBox x:Name="SeriesChaptersList" SelectionMode="Extended"
+                                         Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" Foreground="#E2E8F0"/>
+                            </DockPanel>
+                        </TabItem>
+
+                        <!-- TAB 4: ACTIVE DOWNLOADS QUEUE -->
+                        <TabItem x:Name="TabDownloadsItem" Header="⬇ İndir">
+                            <DockPanel Margin="0,2,0,0">
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                    <UniformGrid Columns="4" Margin="0,0,4,0">
+                                        <Button Content="Tümü" Style="{StaticResource PillButton}" Padding="4,3" FontSize="10.5" Margin="0,0,2,0" Click="OpenDownloadsFolder_Click"/>
+                                        <Button Content="Video" Style="{StaticResource PillButton}" Padding="4,3" FontSize="10.5" Margin="0,0,2,0" Click="OpenVideosFolder_Click"/>
+                                        <Button Content="Müzik" Style="{StaticResource PillButton}" Padding="4,3" FontSize="10.5" Margin="0,0,2,0" Click="OpenMusicFolder_Click"/>
+                                        <Button Content="Kitap" Style="{StaticResource PillButton}" Padding="4,3" FontSize="10.5" Click="OpenManhwaFolder_Click"/>
+                                    </UniformGrid>
+                                    <Button DockPanel.Dock="Right" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Tamamlananları Temizle" Style="{StaticResource PillButton}" Padding="6,3" FontSize="11" Click="ClearFinishedDownloads_Click"/>
+                                    <Button DockPanel.Dock="Right" Content="+ URL" ToolTip="IDM Hızlandırıcı ile doğrudan dosya/video URL indir" Style="{StaticResource PillButton}" Padding="7,3" FontSize="10.5" Margin="0,0,3,0" Click="IdmAddUrlDownload_Click"/>
+                                </DockPanel>
+
+                                <WrapPanel x:Name="DownloadCategoryRow" DockPanel.Dock="Top" Margin="0,0,0,5">
+                                    <Button Content="Tümü" Tag="ALL" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                    <Button Content="Video" Tag="Video" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                    <Button Content="Müzik" Tag="Müzik" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                    <Button Content="Kitap" Tag="Kitap" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                    <Button Content="Görsel" Tag="Görsel" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                    <Button Content="Belge" Tag="Belge" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                    <Button Content="Arşiv" Tag="Arşiv" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="DownloadCategoryBtn_Click"/>
+                                </WrapPanel>
+                                <TextBox x:Name="DownloadsSearchBox" DockPanel.Dock="Top" Margin="0,0,0,6" Padding="7,4" FontSize="11"
+                                         Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                         BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                         ToolTip="İndirmelerde ara..." TextChanged="DownloadsSearchBox_TextChanged"/>
+
+                                <ListBox x:Name="DownloadsList" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" Foreground="#E2E8F0"
+                                         HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource CardBrush}" CornerRadius="8" Padding="8,6" Margin="0,3">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
+                                                            <Button Content="{Binding PauseGlyph}" ToolTip="Duraklat / Devam Et" Tag="{Binding}" Click="DownloadItemPause_Click"
+                                                                    Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10.5"/>
+                                                            <Button Content="▶" ToolTip="Dosyayı Aç" Tag="{Binding}" Click="DownloadItemOpenFile_Click"
+                                                                    Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10.5"/>
+                                                            <Button Content="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Klasörde Göster" Tag="{Binding}" Click="DownloadItemOpen_Click"
+                                                                    Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11"/>
+                                                            <Button Content="✕" ToolTip="İptal Et / Kaldır" Tag="{Binding}" Click="DownloadItemCancel_Click"
+                                                                    Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11"/>
+                                                        </StackPanel>
+                                                        <Border DockPanel.Dock="Left" Background="{Binding CategoryColor}" CornerRadius="4" Padding="5,1" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding DisplayCategory}" Foreground="White" FontSize="9.5" FontWeight="Bold"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                    </DockPanel>
+                                                    <ProgressBar Value="{Binding Percent}" Maximum="100" Height="5" Margin="0,5,0,4"
+                                                                 Foreground="{DynamicResource AccentBrightBrush}" Background="{DynamicResource BgBrush}"/>
+                                                    <TextBlock Text="{Binding Status}" Foreground="#94A3B8" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </DockPanel>
+                        </TabItem>
+                    </TabControl>
+                </DockPanel>
+                </Grid>
+            </Border>
+
+            <!-- Collapsible 40px Brave Nightly Right Sidebar Rail -->
+            <Border x:Name="SidebarRail" Grid.Column="4" Width="40"
+                    Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0">
+                <DockPanel Margin="4,8,4,8">
+                    <StackPanel DockPanel.Dock="Top" HorizontalAlignment="Center">
+                        <Button Content="»" Style="{StaticResource NavIconButton}" ToolTip="Kenar Çubuğunu Gizle (Ctrl+Shift+E)" Click="SidebarToggleBtn_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Hızlı Komut Paleti (Ctrl+K)" Click="TabSearchBtn_Click" Margin="0,0,0,3"/>
+                        <Button Content="◫" Style="{StaticResource NavIconButton}" ToolTip="Bölünmüş Ekran (Split View)" Click="ToggleSplitView_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE8BD;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Web Panelleri (WhatsApp / Discord / Spotify / YouTube)" Click="ToggleWebPanel_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Medya &amp; İndirme Merkezi" Click="MediaPanelBtn_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE722;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Tam Sayfa Ekran Görüntüsü (PNG)" Click="FullPageScreenshot_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE70B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Notlar &amp; Çevrimdışı Okuma Listesi" Click="OpenNotes_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xEA86;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Chrome / Edge Eklentileri" Click="OpenExtensions_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Şifreli Şifre Kasası" Click="OpenVault_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="GX Control — RAM &amp; Ağ Limitörü" Click="OpenGxControl_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE704;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="RSS / Atom Takipçisi" Click="OpenRss_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="İsteğe Bağlı Yerel AI Yardımcı" Click="OpenAi_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE82D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Book Reader V2 (Ctrl+Shift+R)" Click="OpenCbzReader_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Tarama Geçmişi (Ctrl+H)" Click="OpenHistory_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE8C1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Çeviri (Seçili Metin / Tam Sayfa)" Click="Translate_Click" Margin="0,0,0,3"/>
+                        <Button Content="◧" Style="{StaticResource NavIconButton}" ToolTip="Dikey Sekmeler (Brave Modu)" Click="ToggleVerticalTabs_Click" Margin="0,0,0,3"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                        <Button Content="&#xE727;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Yeni Gizli Pencere (Ctrl+Shift+N)" Click="OpenPrivateWindow_Click" Margin="0,0,0,3"/>
+                        <Button Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Ayarlar Stüdyosu (Ctrl+,)" Click="SettingsBtn_Click"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Tab Hover Live Thumbnail Preview Popup (#10) -->
+        <Popup x:Name="TabPreviewPopup" Placement="Bottom" StaysOpen="True" AllowsTransparency="True" VerticalOffset="6">
+            <Border Width="260" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrightBrush}" BorderThickness="1" CornerRadius="10" Padding="8">
+                <StackPanel>
+                    <TextBlock x:Name="TabPreviewTitle" FontWeight="Bold" FontSize="11.5" Foreground="White" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="TabPreviewUrl" FontSize="10" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" Margin="0,1,0,6"/>
+                    <Border Background="{DynamicResource BgBrush}" CornerRadius="6" ClipToBounds="True" MaxHeight="145">
+                        <Image x:Name="TabPreviewImg" Stretch="UniformToFill"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- Brave-Style Shields & Pop-up Blocker Popup -->
+        <!-- Focus Mode Distraction Blocker Banner (Popup over WebView2 so HWND never clips it!) -->
+        <Popup x:Name="FocusBlockPopup" PlacementTarget="{Binding ElementName=ViewportHost}" Placement="Center"
+               StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade">
+            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrightBrush}"
+                    BorderThickness="1.5" CornerRadius="16" Padding="24" Width="430">
+                <StackPanel>
+                    <TextBlock x:Name="FocusBlockTitle" Text="⟐ İş / Ofis Modu — Odak Koruması"
+                               Foreground="{DynamicResource TextPrimaryBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="FocusBlockDesc" Text="Bu site şu anki çalışma modunda dikkat dağıtıcı olarak işaretli."
+                               Foreground="{DynamicResource TextMutedBrush}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,16"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="← Geri Dön" Style="{StaticResource PillButton}" Height="32" Padding="12,0" Margin="0,0,6,0"
+                                Click="FocusBlockBack_Click"/>
+                        <Button Content="Normal Moda Geç" Style="{StaticResource PillButton}" Height="32" Padding="12,0" Margin="0,0,6,0"
+                                Click="FocusBlockSwitchNormal_Click"/>
+                        <Button Content="Bu Siteye İzin Ver" Style="{StaticResource PillButton}" Height="32" Padding="12,0"
+                                Background="{DynamicResource Accent1Brush}" Foreground="White" BorderThickness="0"
+                                Click="FocusBlockAllowOnce_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <Popup x:Name="WebPanelVolumePopup" PlacementTarget="{Binding ElementName=WebPanelMuteBtn}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="12" Width="230" Margin="0,4,0,0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock Text="Panel Ses Düzeyi" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="WebPanelVolPctLbl" Text="%100" Foreground="{DynamicResource AccentBrightBrush}" FontSize="12" FontWeight="Bold" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Slider x:Name="WebPanelVolSlider" Minimum="0" Maximum="200" Value="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                            ValueChanged="WebPanelVolSlider_ValueChanged" Margin="0,0,0,8"/>
+                    <UniformGrid Columns="4" Margin="0,0,0,8">
+                        <Button Content="%25" Style="{StaticResource PillButton}" Height="24" Margin="0,0,3,0" FontSize="10.5" Tag="25" Click="WebPanelVolPreset_Click"/>
+                        <Button Content="%50" Style="{StaticResource PillButton}" Height="24" Margin="1.5,0" FontSize="10.5" Tag="50" Click="WebPanelVolPreset_Click"/>
+                        <Button Content="%100" Style="{StaticResource PillButton}" Height="24" Margin="1.5,0" FontSize="10.5" Tag="100" Click="WebPanelVolPreset_Click"/>
+                        <Button Content="%150" Style="{StaticResource PillButton}" Height="24" Margin="3,0,0,0" FontSize="10.5" Tag="150" Click="WebPanelVolPreset_Click"/>
+                    </UniformGrid>
+                    <Button x:Name="WebPanelMuteToggleBtn" Content="⊘ Sesi Kapat" Style="{StaticResource PillButton}" Height="26" FontSize="11"
+                            HorizontalAlignment="Stretch" Click="WebPanelMuteToggleBtn_Click"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <Popup x:Name="ShieldsPopup" PlacementTarget="{Binding ElementName=ShieldsBtn}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" HorizontalOffset="-260" VerticalOffset="6">
+            <Border Width="360" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    BorderThickness="1.2" CornerRadius="14" Padding="14,12">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="◈ Aether Kalkanlar" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="14"/>
+                            <TextBlock x:Name="ShieldsHostLbl" Text="Tüm Siteler" Foreground="#94A3B8" FontSize="11.5"/>
+                        </StackPanel>
+                        <Button x:Name="ShieldsSiteToggleBtn" DockPanel.Dock="Right" Content="Kalkan AÇIK"
+                                Height="28" Padding="12,0" FontWeight="Bold" FontSize="11.5" Cursor="Hand"
+                                Background="#10B981" Foreground="#052E16" BorderThickness="0"
+                                VerticalAlignment="Center" Click="ShieldsSiteToggle_Click"/>
+                    </DockPanel>
+
+                    <!-- Live Stats Strip -->
+                    <Border Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" HorizontalAlignment="Center">
+                                <TextBlock x:Name="ShieldsPageAdsLbl" Text="0" Foreground="#F472B6" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Sayfa Reklamı" Foreground="#94A3B8" FontSize="10.5" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" HorizontalAlignment="Center">
+                                <TextBlock x:Name="ShieldsPagePopupsLbl" Text="0" Foreground="#FBBF24" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Pop-up" Foreground="#94A3B8" FontSize="10.5" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" HorizontalAlignment="Center">
+                                <TextBlock x:Name="ShieldsRulesTotalLbl" Text="0" Foreground="#A5B4FC" FontWeight="Bold" FontSize="16" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Aktif Kural" Foreground="#94A3B8" FontSize="10.5" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Quick Protection Checkboxes -->
+                    <CheckBox x:Name="ShAdBlockChk" Content="Genel Reklam &amp; İzleyici Engelleyici" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShPopupChk" Content="Pop-up &amp; İstenmeyen Sekme Engelleyici" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShAggPopupChk" Content="Agresif Reklam Yönlendirme Koruması" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShCookieChk" Content="Çerez (GDPR) Banner Otomatik Reddet" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShSponsorBlockChk" Content="YouTube SponsorBlock (Sponsorları Atla)" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShAutoGameModeChk" Content="Otomatik Oyun Algılama (Eko / Oyun Modu)" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShHttpsChk" Content="Sadece HTTPS Bağlantıları" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,10" Click="ShieldsQuickCheck_Click"/>
+
+                    <!-- Live Blocked Log for Current Tab -->
+                    <TextBlock Text="Bu Sayfada Engellenenler" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <ListBox x:Name="ShieldsBlockedList" Height="82" Background="{DynamicResource BgBrush}"
+                             BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                             Foreground="#CBD5E1" FontSize="11" Margin="0,0,0,8"/>
+
+                    <TextBlock x:Name="ShieldsSyncStatusLbl" Text="" Foreground="#34D399" FontSize="11" Margin="0,0,0,6" TextWrapping="Wrap"/>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ShieldsUpdateListsBtn" Grid.Column="0" Content="↻ Listeleri Şimdi Güncelle" Height="29"
+                                Background="{DynamicResource Accent1Brush}" Foreground="White" FontWeight="SemiBold"
+                                BorderThickness="0" Margin="0,0,6,0" Cursor="Hand" Click="ShieldsUpdateLists_Click"/>
+                        <Button Grid.Column="1" Content="⚙ Ayarlar" Height="29" Style="{StaticResource PillButton}"
+                                Padding="10,0" Click="ShieldsOpenSettings_Click"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- Built-In Chrome-Style Translator Popup -->
+        <Popup x:Name="TranslatePopup" PlacementTarget="{Binding ElementName=TranslateBtn}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" HorizontalOffset="-280" VerticalOffset="6">
+            <Border Width="360" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    BorderThickness="1.2" CornerRadius="14" Padding="14,12">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.55" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <TextBlock Text="🌐 Aether Çevirmen" Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="TranslateStatusLbl" DockPanel.Dock="Right" Text="Hazır" Foreground="#A5B4FC"
+                                   FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                    </DockPanel>
+
+                    <!-- Target Language Row -->
+                    <DockPanel Margin="0,0,0,8">
+                        <TextBlock Text="Hedef Dil:" Foreground="#94A3B8" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="TranslateLangCombo" Height="28" FontSize="12.5" VerticalContentAlignment="Center"
+                                  SelectionChanged="TranslateLangCombo_SelectionChanged"/>
+                    </DockPanel>
+
+                    <!-- Full-Page Translate Actions -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="TranslatePageBtn" Grid.Column="0" Content="🌐 Sayfayı Çevir" Height="30"
+                                Background="{DynamicResource Accent1Brush}" Foreground="White" FontWeight="SemiBold"
+                                BorderThickness="0" Margin="0,0,6,0" Cursor="Hand" Click="TranslatePageNow_Click"/>
+                        <Button x:Name="RevertTranslateBtn" Grid.Column="1" Content="↩ Orijinale Dön" Height="30"
+                                Style="{StaticResource PillButton}" Padding="10,0" Click="RevertTranslate_Click"/>
+                    </Grid>
+
+                    <CheckBox x:Name="AlwaysTranslateCheck" Content="Bu siteyi her zaman otomatik çevir"
+                              Foreground="#CBD5E1" FontSize="11.5" Margin="0,0,0,10"
+                              Click="AlwaysTranslateCheck_Click"/>
+
+                    <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,0,0,10"/>
+
+                    <!-- Quick / Selected Text Translator -->
+                    <TextBlock Text="Hızlı Metin / Seçim Çevirisi" Foreground="#94A3B8" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox x:Name="QuickTranslateInput" Height="56" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" Background="{DynamicResource BgBrush}"
+                             Foreground="#F1F5F9" CaretBrush="White" BorderBrush="{DynamicResource LineBrush}"
+                             BorderThickness="1" Padding="7,5" FontSize="12" Margin="0,0,0,6"
+                             ToolTip="Çevirmek istediğiniz metni yazın veya sayfadan seçin"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <Button Content="🔄 Metni Çevir" Style="{StaticResource PillButton}" Padding="10,4" Margin="0,0,6,0" Click="QuickTranslateNow_Click"/>
+                        <Button Content="📋 Kopyala" Style="{StaticResource PillButton}" Padding="9,4" Margin="0,0,6,0" Click="CopyQuickTranslate_Click"/>
+                        <Button Content="🧹 Temizle" Style="{StaticResource PillButton}" Padding="9,4" Click="ClearQuickTranslate_Click"/>
+                    </StackPanel>
+                    <TextBox x:Name="QuickTranslateOutput" Height="64" IsReadOnly="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" Background="#101524"
+                             Foreground="#E0E7FF" BorderBrush="#312E81"
+                             BorderThickness="1" Padding="7,5" FontSize="12"/>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- Omnibox Autocomplete Popup (Chrome/Brave-style Live Suggestions + Reliable Click/Hover Selection) -->
+        <Popup x:Name="OmniboxPopup" PlacementTarget="{Binding ElementName=OmniboxBorder}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" VerticalOffset="4" Focusable="False">
+            <Border Width="{Binding ActualWidth, ElementName=OmniboxBorder}" Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource AccentBrightBrush}" BorderThickness="1" CornerRadius="12" Padding="6">
+                <ListBox x:Name="OmniboxSuggestList" Background="Transparent" BorderThickness="0" Foreground="#E2E8F0"
+                         MaxHeight="360" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         PreviewMouseDown="OmniboxSuggestList_PreviewMouseDown">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="10,7"/>
+                            <Setter Property="Margin" Value="0,1"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bd" Property="Background" Value="#26324A"/>
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="bd" Property="Background" Value="#3B2E66"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </Border>
+        </Popup>
+
+        <!-- IN-BROWSER FULLSCREEN LOCK OVERLAY (Covers entire screen + taskbar, blocks close/focus loss) -->
+        <Grid x:Name="BrowserLockOverlay" Grid.Row="0" Grid.RowSpan="5" Panel.ZIndex="9999" Visibility="Collapsed"
+              Background="#FA070910" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+            <Border Width="420" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrightBrush}"
+                    BorderThickness="1.5" CornerRadius="20" Padding="34,30">
+                <StackPanel>
+                    <Border Width="52" Height="52" CornerRadius="26" Background="{DynamicResource CardBrush}"
+                            BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="20"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock x:Name="LockTitleText" Text="Aether Tarayıcı Kilitli" FontSize="22" FontWeight="Bold"
+                               Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="LockSubtitleText" Text="Devam etmek için PIN / şifrenizi girin."
+                               FontSize="12.5" Foreground="#94A3B8" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,18"/>
+                    <PasswordBox x:Name="LockPinBox" Height="42" FontSize="16" Padding="12,8"
+                                 Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                 KeyDown="LockPinBox_KeyDown" Margin="0,0,0,10"/>
+                    <TextBlock x:Name="LockErrorText" Text="" Foreground="#F87171" FontSize="12" FontWeight="SemiBold"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="LockAlertStatusText" Text="" Foreground="#FBBF24" FontSize="11.5"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                    <Button x:Name="LockSubmitBtn" Content="Kilidi Aç" Height="40" FontSize="14" FontWeight="Bold"
+                            Background="{DynamicResource Accent1Brush}" Foreground="White" BorderThickness="0"
+                            Cursor="Hand" Click="LockSubmitBtn_Click"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

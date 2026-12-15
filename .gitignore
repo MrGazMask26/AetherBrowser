@@ -1,0 +1,27 @@
+# Build artifacts
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+
+# Local runtime profile, extensions, databases & logs
+Extensions/
+profile_data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log
+*.aetherdl
+*.aetherpart
+*.aetherhls/
+settings.json
+session.json
+cookies*
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

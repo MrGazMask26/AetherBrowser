@@ -1,0 +1,2057 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using AetherV2.Core;
+using AetherV2.Core.Idm;
+using AetherV2.Engine;
+using AetherV2.UI;
+
+namespace AetherV2;
+
+public partial class MainWindow
+{
+    private BrowserTab? _splitTab;
+    private readonly Dictionary<string, BrowserTab> _webPanelTabs = new(StringComparer.OrdinalIgnoreCase);
+    private WebPanelItem? _activeWebPanelItem;
+    private BrowserTab? ActiveWebPanelTab =>
+        _activeWebPanelItem != null && _webPanelTabs.TryGetValue(_activeWebPanelItem.Url, out var t) ? t : null;
+    private string _activeWorkspaceId = "default";
+    private bool _compactModeActive;
+
+    // ------------------------------------------------------------------
+    // #3 Workspaces (Genel / İş-Okul / Medya / Oyun + Özel)
+    // ------------------------------------------------------------------
+    private readonly HashSet<string> _focusAllowedHosts = new(StringComparer.OrdinalIgnoreCase);
+    private string _currentFocusBlockedHost = "";
+
+    private void UpdateModeButton()
+    {
+        var m = App.Settings.GetActiveBrowserMode();
+        ModeBtn.Content = $"{m.Icon} {m.Name} ▾";
+        bool isSpecial = !m.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
+        ModeBtn.BorderBrush = isSpecial
+            ? (Brush)Application.Current.Resources["AccentBrightBrush"]
+            : (Brush)Application.Current.Resources["LineBrush"];
+        ModeBtn.Foreground = isSpecial
+            ? (Brush)Application.Current.Resources["AccentBrightBrush"]
+            : (Brush)Application.Current.Resources["TextPrimaryBrush"];
+    }
+
+    private void ModeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var activeId = App.Settings.Data.ActiveBrowserModeId;
+        foreach (var mode in App.Settings.Data.BrowserModes)
+        {
+            var m = mode;
+            var mi = new MenuItem
+            {
+                Header = $"{m.Icon} {m.Name}",
+                IsCheckable = true,
+                IsChecked = m.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase)
+            };
+            mi.Click += (_, _) => ApplyBrowserMode(m.Id);
+            menu.Items.Add(mi);
+        }
+        menu.Items.Add(new Separator());
+        var mEdit = new MenuItem { Header = "Modları Özelleştir ve Yönet..." };
+        mEdit.Click += (_, _) => OpenBrowserModesManagerDialog();
+        menu.Items.Add(mEdit);
+        menu.PlacementTarget = ModeBtn;
+        menu.IsOpen = true;
+    }
+
+    public void ApplyBrowserMode(string modeId)
+    {
+        var d = App.Settings.Data;
+        var target = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(modeId, StringComparison.OrdinalIgnoreCase));
+        if (target == null) return;
+
+        bool leavingNormal = d.ActiveBrowserModeId.Equals("normal", StringComparison.OrdinalIgnoreCase)
+                             && !target.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
+        if (leavingNormal)
+        {
+            d.SavedNormalMode = new NormalModeSnapshot
+            {
+                Theme = d.Theme,
+                ShowBookmarksBar = d.ShowBookmarksBar,
+                CompactMode = d.CompactMode,
+                SoundPack = d.SoundPack,
+                EcoMode = d.EcoMode,
+                NewTabShowWarThunderSales = d.NewTabShowWarThunderSales,
+                NewTabShowWarThunderEvents = d.NewTabShowWarThunderEvents,
+                NewTabShowWarThunderProfile = d.NewTabShowWarThunderProfile,
+                WorkspaceId = _activeWorkspaceId
+            };
+        }
+
+        d.ActiveBrowserModeId = target.Id;
+        _focusAllowedHosts.Clear();
+
+        if (target.Id.Equals("normal", StringComparison.OrdinalIgnoreCase) && d.SavedNormalMode != null)
+        {
+            var snap = d.SavedNormalMode;
+            d.Theme = snap.Theme;
+            d.ShowBookmarksBar = snap.ShowBookmarksBar;
+            d.CompactMode = snap.CompactMode;
+            d.SoundPack = snap.SoundPack;
+            d.EcoMode = snap.EcoMode;
+            d.NewTabShowWarThunderSales = snap.NewTabShowWarThunderSales;
+            d.NewTabShowWarThunderEvents = snap.NewTabShowWarThunderEvents;
+            d.NewTabShowWarThunderProfile = snap.NewTabShowWarThunderProfile;
+            if (!string.IsNullOrWhiteSpace(snap.WorkspaceId) && d.Workspaces.Any(w => w.Id == snap.WorkspaceId))
+                SwitchWorkspace(snap.WorkspaceId);
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(target.Theme) && SettingsService.Themes.ContainsKey(target.Theme))
+                d.Theme = target.Theme;
+            d.ShowBookmarksBar = target.ShowBookmarksBar;
+            d.CompactMode = target.CompactMode;
+            if (target.MuteUiSounds) d.SoundPack = "off";
+            else if (d.SavedNormalMode != null && d.SoundPack == "off") d.SoundPack = d.SavedNormalMode.SoundPack;
+            d.EcoMode = target.EcoMode;
+            d.NewTabShowWarThunderSales = target.ShowWarThunderWidgets;
+            d.NewTabShowWarThunderEvents = target.ShowWarThunderWidgets;
+            d.NewTabShowWarThunderProfile = target.ShowWarThunderWidgets;
+            if (!string.IsNullOrWhiteSpace(target.TargetWorkspaceId) && d.Workspaces.Any(w => w.Id == target.TargetWorkspaceId))
+                SwitchWorkspace(target.TargetWorkspaceId);
+        }
+
+        App.Settings.Save();
+        App.ApplyTheme(d.Theme);
+
+        foreach (var w in App.OpenWindows)
+        {
+            w._compactModeActive = d.CompactMode;
+            w.BookmarksBarBorder.Visibility = (!d.CompactMode && d.ShowBookmarksBar) ? Visibility.Visible : Visibility.Collapsed;
+            w.SidebarRail.Visibility = d.CompactMode ? Visibility.Collapsed : Visibility.Visible;
+            w.RootGrid.RowDefinitions[1].Height = new GridLength(d.CompactMode ? 36 : 44);
+            foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(d.EcoMode);
+            w.UpdateModeButton();
+            w.RefreshOpenNewTabs();
+            w.CheckFocusBlockerForTab(w.ActiveTab);
+        }
+
+        ShowQuickToast($"{target.Icon} {target.Name} modu etkinleştirildi.");
+        App.ActivityLog.Log("MODE", "INFO", $"Tarayıcı modu değiştirildi: {target.Name}");
+    }
+
+    private void OnDetectedGameChanged(string? gameName)
+    {
+        var d = App.Settings.Data;
+        if (!d.AutoGameModeEnabled) return;
+
+        if (!string.IsNullOrEmpty(gameName))
+        {
+            // Remember current mode only if not already in "fun" mode
+            if (!d.ActiveBrowserModeId.Equals("fun", StringComparison.OrdinalIgnoreCase))
+            {
+                _preAutoGameModeId = d.ActiveBrowserModeId;
+                ApplyBrowserMode("fun");
+            }
+            // Immediately suspend non-audible background tabs for maximum FPS!
+            foreach (var w in App.OpenWindows)
+            {
+                foreach (var t in w._tabs)
+                {
+                    if (t != w.ActiveTab && !t.IsSleeping && !t.IsAudible)
+                        _ = t.SuspendTabAsync();
+                }
+            }
+            ShowQuickToast($"{gameName} algılandı — Otomatik Oyun ve Eko Modu aktif.");
+            App.ActivityLog.Log("GAME", "INFO", $"Oyun algılandı ({gameName}): Otomatik Oyun & Eko Modu etkinleştirildi.");
+        }
+        else if (!string.IsNullOrEmpty(_preAutoGameModeId))
+        {
+            var restoreId = _preAutoGameModeId;
+            _preAutoGameModeId = null;
+            if (d.ActiveBrowserModeId.Equals("fun", StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyBrowserMode(restoreId);
+                ShowQuickToast("Oyun kapandı — önceki tarayıcı moduna dönüldü.");
+            }
+        }
+    }
+
+    private void CheckFocusBlockerForTab(BrowserTab? tab)
+    {
+        if (tab == null || tab != ActiveTab) { FocusBlockPopup.IsOpen = false; return; }
+        var mode = App.Settings.GetActiveBrowserMode();
+        if (!mode.FocusBlockerEnabled || mode.FocusBlockDomains == null || mode.FocusBlockDomains.Count == 0)
+        {
+            FocusBlockPopup.IsOpen = false;
+            return;
+        }
+        if (!Uri.TryCreate(tab.CurrentUrl, UriKind.Absolute, out var u) || !u.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            FocusBlockPopup.IsOpen = false;
+            return;
+        }
+        var host = u.Host.ToLowerInvariant();
+        if (host.StartsWith("www.")) host = host[4..];
+        if (_focusAllowedHosts.Contains(host))
+        {
+            FocusBlockPopup.IsOpen = false;
+            return;
+        }
+
+        bool blocked = mode.FocusBlockDomains.Any(dom =>
+        {
+            var d = (dom ?? "").Trim().ToLowerInvariant();
+            if (d.StartsWith("www.")) d = d[4..];
+            return !string.IsNullOrEmpty(d) && (host == d || host.EndsWith("." + d));
+        });
+
+        if (blocked)
+        {
+            _currentFocusBlockedHost = host;
+            FocusBlockTitle.Text = $"{mode.Icon} {mode.Name} Modu — Odak Koruması";
+            FocusBlockDesc.Text = $"'{host}' şu anki {mode.Name} modunda dikkat dağıtıcı site olarak işaretli. Odaklanmaya devam etmek ister misin?";
+            FocusBlockPopup.IsOpen = true;
+        }
+        else
+        {
+            FocusBlockPopup.IsOpen = false;
+        }
+    }
+
+    private void FocusBlockBack_Click(object sender, RoutedEventArgs e)
+    {
+        FocusBlockPopup.IsOpen = false;
+        var tab = ActiveTab;
+        if (tab == null) return;
+        if (tab.SafeCore?.CanGoBack == true) tab.GoBack();
+        else tab.Navigate(App.Settings.WriteSpeedDialHtml());
+    }
+
+    private void FocusBlockSwitchNormal_Click(object sender, RoutedEventArgs e)
+    {
+        FocusBlockPopup.IsOpen = false;
+        ApplyBrowserMode("normal");
+    }
+
+    private void FocusBlockAllowOnce_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(_currentFocusBlockedHost))
+            _focusAllowedHosts.Add(_currentFocusBlockedHost);
+        FocusBlockPopup.IsOpen = false;
+    }
+
+    // ------------------------------------------------------------------
+    // IDM-Style Floating "Bu Videoyu İndir" Bar + HLS Quality Menu + URL Accelerator
+    // ------------------------------------------------------------------
+    private readonly HashSet<string> _idmDismissedUrls = new(StringComparer.OrdinalIgnoreCase);
+
+    private void UpdateIdmVideoBadge()
+    {
+        var tab = ActiveTab;
+        if (tab == null || !IsActive || WindowState == WindowState.Minimized || _isWebFullscreen || _isBrowserLocked)
+        {
+            IdmVideoBadgePopup.IsOpen = false;
+            return;
+        }
+        var url = tab.CurrentUrl ?? "";
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase) || _idmDismissedUrls.Contains(url))
+        {
+            IdmVideoBadgePopup.IsOpen = false;
+            return;
+        }
+
+        bool isYtWatch = SponsorBlockService.ExtractYouTubeVideoId(url) != null;
+        var videoStreams = tab.CapturedVideos
+            .Where(m => m.StreamType is "MP4" or "HLS" or "DASH" or "WEBM" or "VIDEO")
+            .ToList();
+
+        if (!isYtWatch && videoStreams.Count == 0)
+        {
+            IdmVideoBadgePopup.IsOpen = false;
+            return;
+        }
+
+        IdmVideoBadgeBtn.Content = isYtWatch
+            ? "◈ Bu Videoyu İndir ▾"
+            : (videoStreams.Count > 1 ? $"◈ Bu Videoyu İndir ({videoStreams.Count}) ▾" : "◈ Bu Videoyu İndir ▾");
+        IdmVideoBadgePopup.HorizontalOffset = Math.Max(12, ViewportHost.ActualWidth - 215);
+        IdmVideoBadgePopup.VerticalOffset = 6;
+        IdmVideoBadgePopup.IsOpen = true;
+    }
+
+    private void IdmVideoBadgeClose_Click(object sender, RoutedEventArgs e)
+    {
+        var url = ActiveTab?.CurrentUrl;
+        if (!string.IsNullOrWhiteSpace(url)) _idmDismissedUrls.Add(url);
+        IdmVideoBadgePopup.IsOpen = false;
+    }
+
+    private async void IdmVideoBadgeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        var menu = new ContextMenu();
+        var url = tab.CurrentUrl ?? "";
+        var pageTitle = string.IsNullOrWhiteSpace(tab.CurrentTitle) ? "Video" : tab.CurrentTitle;
+        var pageCookies = await tab.GetCookieHeaderAsync(url);
+
+        IdmRequestContext BuildCtx(string targetUrl, string? refUrl) => new()
+        {
+            Url = targetUrl,
+            Referer = string.IsNullOrWhiteSpace(refUrl) ? url : refUrl,
+            Cookie = pageCookies,
+            CookieHost = IdmRequestContext.HostOf(url)
+        };
+
+        void OpenDownloadsTabAfterStart()
+        {
+            if (App.Settings.Data.MediaCenterAutoOpenOnDownload)
+                MediaCenterPane.Visibility = Visibility.Visible;
+            ShowQuickToast("IDM indirmesi başlatıldı.");
+        }
+
+        // 1. YouTube direct quality choices (always muxes video + audio into a single MP4!)
+        bool isYt = SponsorBlockService.ExtractYouTubeVideoId(url) != null;
+        if (isYt)
+        {
+            foreach (var (lbl, q, audio) in new[]
+            {
+                ("En İyi Kalite — Ses + Görüntü (MP4)", "best", false),
+                ("1080p Full HD — Ses + Görüntü (MP4)", "1080", false),
+                ("720p HD — Ses + Görüntü (MP4)", "720", false),
+                ("480p — Ses + Görüntü (MP4)", "480", false),
+                ("Sadece Ses (MP3)", "best", true)
+            })
+            {
+                var qCap = q; var aCap = audio;
+                var mi = new MenuItem { Header = $"◈ {lbl}" };
+                mi.Click += (_, _) =>
+                {
+                    _downloads.StartVideoDownload(url, pageTitle, url, audioOnly: aCap, quality: qCap);
+                    OpenDownloadsTabAfterStart();
+                };
+                menu.Items.Add(mi);
+            }
+            menu.Items.Add(new Separator());
+        }
+
+        // 2. Direct MP4 / WebM streams (skip raw video-only googlevideo.com chunks on YouTube; auto-mux if separate audio track is captured!)
+        var directStreams = tab.CapturedVideos
+            .Where(m => m.StreamType is "MP4" or "WEBM" or "VIDEO")
+            .Where(m => !isYt || !m.Url.Contains("googlevideo.com", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.SizeBytes)
+            .Take(6)
+            .ToList();
+        var pairedAudio = tab.CapturedVideos
+            .Where(m => m.StreamType is "AUDIO" or "MP3")
+            .OrderByDescending(m => m.SizeBytes)
+            .FirstOrDefault();
+
+        foreach (var st in directStreams)
+        {
+            var captured = st;
+            var sizeTxt = st.SizeBytes > 0 ? $" • {DownloadService.FormatBytes(st.SizeBytes)}" : "";
+            bool looksSplitVideo = pairedAudio != null &&
+                (st.Url.Contains("DASH_", StringComparison.OrdinalIgnoreCase) ||
+                 st.Url.Contains("video", StringComparison.OrdinalIgnoreCase) ||
+                 st.Url.Contains("avc1", StringComparison.OrdinalIgnoreCase));
+            var mi = new MenuItem
+            {
+                Header = looksSplitVideo
+                    ? $"IDM İndir — Ses + Görüntü Birleşik ({st.StreamType}{sizeTxt})"
+                    : $"IDM Hızlı İndir ({st.StreamType}{sizeTxt})"
+            };
+            mi.Click += (_, _) =>
+            {
+                if (looksSplitVideo && pairedAudio != null)
+                    _downloads.StartMuxedAvDownload(captured.Url, pairedAudio.Url, pageTitle, captured.Referer);
+                else
+                    _downloads.StartIdmDirectDownload(BuildCtx(captured.Url, captured.Referer), pageTitle, "MP4");
+                OpenDownloadsTabAfterStart();
+            };
+            menu.Items.Add(mi);
+        }
+
+        // 3. HLS (.m3u8) / DASH (.mpd) streams — Native IDM HLS Engine (parallel segments + AES-128 + separate audio muxing!)
+        var hlsStreams = tab.CapturedVideos
+            .Where(m => m.StreamType is "HLS" or "DASH")
+            .Take(3)
+            .ToList();
+        foreach (var hls in hlsStreams)
+        {
+            var captured = hls;
+            if (hls.StreamType == "HLS")
+            {
+                var variants = await _downloads.ParseHlsVariantsAsync(hls.Url, hls.Referer, pageCookies);
+                if (variants.Count > 0)
+                {
+                    foreach (var v in variants.Take(5))
+                    {
+                        var vCap = v;
+                        var mi = new MenuItem { Header = $"◈ {v.Label} — Ses + Görüntü (MP4)" };
+                        mi.Click += (_, _) =>
+                        {
+                            _downloads.StartIdmHlsDownload(BuildCtx(captured.Url, captured.Referer), pageTitle, targetHeight: vCap.Height);
+                            OpenDownloadsTabAfterStart();
+                        };
+                        menu.Items.Add(mi);
+                    }
+                    continue;
+                }
+                var mHlsBest = new MenuItem { Header = "◈ HLS — En İyi Kalite Ses + Görüntü (MP4)" };
+                mHlsBest.Click += (_, _) =>
+                {
+                    _downloads.StartIdmHlsDownload(BuildCtx(captured.Url, captured.Referer), pageTitle, targetHeight: 0);
+                    OpenDownloadsTabAfterStart();
+                };
+                menu.Items.Add(mHlsBest);
+                continue;
+            }
+            var mRaw = new MenuItem { Header = $"◈ {hls.StreamType} — Ses + Görüntü (MP4)" };
+            mRaw.Click += (_, _) =>
+            {
+                _downloads.StartVideoDownload(captured.Url, pageTitle, captured.Referer, audioOnly: false, quality: "best");
+                OpenDownloadsTabAfterStart();
+            };
+            menu.Items.Add(mRaw);
+        }
+
+        if (menu.Items.Count == 0)
+        {
+            var mFallback = new MenuItem { Header = "Sayfadaki Videoyu Tara ve İndir" };
+            mFallback.Click += (_, _) =>
+            {
+                _downloads.StartVideoDownload(url, pageTitle, url, audioOnly: false, quality: "best");
+                OpenDownloadsTabAfterStart();
+            };
+            menu.Items.Add(mFallback);
+        }
+
+        menu.Items.Add(new Separator());
+        var mOpenPanel = new MenuItem { Header = "Medya Merkezini Aç" };
+        mOpenPanel.Click += (_, _) => MediaCenterPane.Visibility = Visibility.Visible;
+        menu.Items.Add(mOpenPanel);
+
+        menu.PlacementTarget = IdmVideoBadgeBtn;
+        menu.IsOpen = true;
+    }
+
+    private void IdmAddUrlDownload_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "Aether IDM — Yeni Doğrudan İndirme",
+            Width = 460, Height = 200,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White
+        };
+        var sp = new StackPanel { Margin = new Thickness(18) };
+        sp.Children.Add(new TextBlock { Text = "İndirilecek dosya, MP4, HLS (.m3u8) veya YouTube bağlantısı:", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+        var tbUrl = new TextBox
+        {
+            Height = 32, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 12),
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        try
+        {
+            var clip = Clipboard.GetText()?.Trim();
+            if (!string.IsNullOrEmpty(clip) && clip.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                tbUrl.Text = clip;
+        }
+        catch { }
+        sp.Children.Add(tbUrl);
+
+        var startBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Content = "IDM Hızlandırıcı ile İndir", Height = 34, FontWeight = FontWeights.SemiBold,
+            Background = (Brush)Application.Current.Resources["Accent1Brush"], Foreground = Brushes.White, BorderThickness = new Thickness(0)
+        };
+        startBtn.Click += async (_, _) =>
+        {
+            var u = tbUrl.Text.Trim();
+            if (!u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+            var cookies = ActiveTab != null ? await ActiveTab.GetCookieHeaderAsync(u) : "";
+            var ctx = new IdmRequestContext { Url = u, Referer = ActiveTab?.CurrentUrl ?? u, Cookie = cookies, CookieHost = IdmRequestContext.HostOf(u) };
+            if (IdmHlsDownloader.LooksLikeHls(u))
+                _downloads.StartIdmHlsDownload(ctx, "Video", targetHeight: 0);
+            else if (u.Contains(".mpd", StringComparison.OrdinalIgnoreCase) ||
+                     u.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
+                     u.Contains("youtu.be", StringComparison.OrdinalIgnoreCase) ||
+                     u.Contains("twitch.tv", StringComparison.OrdinalIgnoreCase))
+                _downloads.StartVideoDownload(u, "Video", u, audioOnly: false, quality: "best");
+            else
+                _downloads.StartIdmDirectDownload(ctx, "", "Diğer");
+            dlg.Close();
+        };
+        sp.Children.Add(startBtn);
+        dlg.Content = sp;
+        dlg.ShowDialog();
+    }
+
+    private void OpenBrowserModesManagerDialog()
+    {
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "Aether — Tarayıcı Modları Stüdyosu",
+            Width = 690,
+            Height = 560,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White
+        };
+
+        var root = new Grid { Margin = new Thickness(16) };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        // Left: mode list + add button
+        var leftDock = new DockPanel { Margin = new Thickness(0, 0, 14, 0) };
+        var newModeBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Content = "+ Yeni Mod Ekle",
+            Height = 32,
+            Margin = new Thickness(0, 8, 0, 0),
+            Background = (Brush)Application.Current.Resources["Accent1Brush"],
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            FontWeight = FontWeights.SemiBold
+        };
+        DockPanel.SetDock(newModeBtn, Dock.Bottom);
+        leftDock.Children.Add(newModeBtn);
+
+        var modeList = new ListBox
+        {
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            Foreground = Brushes.White
+        };
+        leftDock.Children.Add(modeList);
+        Grid.SetColumn(leftDock, 0);
+        root.Children.Add(leftDock);
+
+        // Right: editor panel
+        var editorScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var editorPanel = new StackPanel();
+        editorScroll.Content = editorPanel;
+        Grid.SetColumn(editorScroll, 1);
+        root.Children.Add(editorScroll);
+
+        BrowserModeDef? selectedMode = App.Settings.GetActiveBrowserMode();
+
+        void PopulateList(string? selectId = null)
+        {
+            modeList.Items.Clear();
+            foreach (var m in App.Settings.Data.BrowserModes)
+            {
+                bool isAct = m.Id.Equals(App.Settings.Data.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase);
+                var li = new ListBoxItem
+                {
+                    Content = $"{m.Icon} {m.Name}" + (isAct ? "  ●" : ""),
+                    Tag = m,
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Foreground = isAct ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.White,
+                    FontWeight = isAct ? FontWeights.SemiBold : FontWeights.Normal
+                };
+                modeList.Items.Add(li);
+                if (m.Id.Equals(selectId ?? selectedMode?.Id, StringComparison.OrdinalIgnoreCase))
+                    modeList.SelectedItem = li;
+            }
+        }
+
+        void RenderEditor(BrowserModeDef m)
+        {
+            editorPanel.Children.Clear();
+            bool isNormal = m.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
+
+            var titleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = $"{m.Icon} {m.Name}",
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var applyNowBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = "Bu Moda Geç",
+                Height = 28,
+                Padding = new Thickness(12, 0, 12, 0),
+                Background = (Brush)Application.Current.Resources["Accent1Brush"],
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0),
+                FontWeight = FontWeights.SemiBold
+            };
+            DockPanel.SetDock(applyNowBtn, Dock.Right);
+            applyNowBtn.Click += (_, _) =>
+            {
+                ApplyBrowserMode(m.Id);
+                PopulateList(m.Id);
+            };
+            titleRow.Children.Add(applyNowBtn);
+            editorPanel.Children.Add(titleRow);
+
+            if (isNormal)
+            {
+                editorPanel.Children.Add(new TextBlock
+                {
+                    Text = "Normal mod, tarayıcının kendi standart ayarlarını (tema, duvar kağıdı, widget'lar, yer imi çubuğu ve sesler) korur. Başka bir moda geçip tekrar Normal'e döndüğünde tüm varsayılan ayarların eksiksiz geri yüklenir.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    FontSize = 12.5,
+                    Margin = new Thickness(0, 6, 0, 0)
+                });
+                return;
+            }
+
+            // Icon + Name
+            var nameGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+            nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var iconBox = new TextBox
+            {
+                Text = m.Icon, Height = 30, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 8, 0),
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+            };
+            var nameBox = new TextBox
+            {
+                Text = m.Name, Height = 30, Padding = new Thickness(8, 4, 8, 4),
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+            };
+            Grid.SetColumn(iconBox, 0); Grid.SetColumn(nameBox, 1);
+            nameGrid.Children.Add(iconBox); nameGrid.Children.Add(nameBox);
+            editorPanel.Children.Add(new TextBlock { Text = "Simge & Mod Adı", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            editorPanel.Children.Add(nameGrid);
+
+            // Theme selector
+            editorPanel.Children.Add(new TextBlock { Text = "Tema", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            var themeCombo = new ComboBox
+            {
+                Height = 30, Margin = new Thickness(0, 0, 0, 10),
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White,
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+            };
+            themeCombo.Items.Add("Mevcut Temayı Koru");
+            foreach (var tk in SettingsService.Themes.Keys) themeCombo.Items.Add(tk);
+            themeCombo.SelectedItem = string.IsNullOrWhiteSpace(m.Theme) || !SettingsService.Themes.ContainsKey(m.Theme)
+                ? "Mevcut Temayı Koru"
+                : m.Theme;
+            editorPanel.Children.Add(themeCombo);
+
+            // Target Workspace
+            editorPanel.Children.Add(new TextBlock { Text = "Otomatik Çalışma Alanı", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            var wsCombo = new ComboBox
+            {
+                Height = 30, Margin = new Thickness(0, 0, 0, 12),
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White,
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+            };
+            wsCombo.Items.Add(new ComboBoxItem { Content = "Değiştirme (Mevcut Alan)", Tag = "" });
+            int wsSelIdx = 0;
+            int wi = 1;
+            foreach (var ws in App.Settings.Data.Workspaces)
+            {
+                wsCombo.Items.Add(new ComboBoxItem { Content = $"{ws.Icon} {ws.Name}", Tag = ws.Id });
+                if (ws.Id.Equals(m.TargetWorkspaceId, StringComparison.OrdinalIgnoreCase)) wsSelIdx = wi;
+                wi++;
+            }
+            wsCombo.SelectedIndex = wsSelIdx;
+            editorPanel.Children.Add(wsCombo);
+
+            CheckBox MakeChk(string label, bool val) => new()
+            {
+                Content = label, IsChecked = val, Foreground = Brushes.White, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 7)
+            };
+            var chkNoLiveBg = MakeChk("Canlı Duvar Kağıdını Gizle (Sade / Ofis Arka Planı)", m.DisableLiveWallpaper);
+            var chkWt = MakeChk("War Thunder Widget'larını Göster", m.ShowWarThunderWidgets);
+            var chkBm = MakeChk("Yer İmleri Çubuğunu Göster", m.ShowBookmarksBar);
+            var chkCompact = MakeChk("Kompakt Modu Aç (Üst Araç Çubuğunu Gizle)", m.CompactMode);
+            var chkMuteUi = MakeChk("Arayüz Seslerini Sustur", m.MuteUiSounds);
+            var chkEco = MakeChk("Eko / Düşük RAM ve GPU Modunu Aç (Oyunlar için)", m.EcoMode);
+            var chkFocus = MakeChk("Odak Korumasını Aç (Dikkat Dağıtıcı Site Uyarısı)", m.FocusBlockerEnabled);
+            editorPanel.Children.Add(chkNoLiveBg);
+            editorPanel.Children.Add(chkWt);
+            editorPanel.Children.Add(chkBm);
+            editorPanel.Children.Add(chkCompact);
+            editorPanel.Children.Add(chkMuteUi);
+            editorPanel.Children.Add(chkEco);
+            editorPanel.Children.Add(chkFocus);
+
+            editorPanel.Children.Add(new TextBlock { Text = "Odak Koruması Siteleri (virgülle ayırın)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 4, 0, 4) });
+            var domainsBox = new TextBox
+            {
+                Text = string.Join(", ", m.FocusBlockDomains ?? []),
+                Height = 30, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 0, 14),
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+            };
+            editorPanel.Children.Add(domainsBox);
+
+            var actionRow = new StackPanel { Orientation = Orientation.Horizontal };
+            var saveBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = "Kaydet ve Uygula", Height = 32, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 8, 0),
+                Background = (Brush)Application.Current.Resources["Accent1Brush"], Foreground = Brushes.White, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold
+            };
+            saveBtn.Click += (_, _) =>
+            {
+                m.Icon = string.IsNullOrWhiteSpace(iconBox.Text) ? "✨" : iconBox.Text.Trim();
+                m.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "Özel Mod" : nameBox.Text.Trim();
+                var th = themeCombo.SelectedItem as string ?? "";
+                m.Theme = th == "Mevcut Temayı Koru" ? "" : th;
+                m.TargetWorkspaceId = (wsCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+                m.DisableLiveWallpaper = chkNoLiveBg.IsChecked == true;
+                m.ShowWarThunderWidgets = chkWt.IsChecked == true;
+                m.ShowBookmarksBar = chkBm.IsChecked == true;
+                m.CompactMode = chkCompact.IsChecked == true;
+                m.MuteUiSounds = chkMuteUi.IsChecked == true;
+                m.EcoMode = chkEco.IsChecked == true;
+                m.FocusBlockerEnabled = chkFocus.IsChecked == true;
+                m.FocusBlockDomains = domainsBox.Text
+                    .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim().ToLowerInvariant())
+                    .Distinct()
+                    .ToList();
+                App.Settings.Save();
+                ApplyBrowserMode(m.Id);
+                PopulateList(m.Id);
+            };
+            actionRow.Children.Add(saveBtn);
+
+            if (!m.IsBuiltIn)
+            {
+                var delBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["PillButton"],
+                    Content = "Modu Sil", Height = 32, Padding = new Thickness(12, 0, 12, 0)
+                };
+                delBtn.Click += (_, _) =>
+                {
+                    bool wasActive = App.Settings.Data.ActiveBrowserModeId.Equals(m.Id, StringComparison.OrdinalIgnoreCase);
+                    App.Settings.Data.BrowserModes.Remove(m);
+                    App.Settings.Save();
+                    if (wasActive) ApplyBrowserMode("normal");
+                    selectedMode = App.Settings.GetActiveBrowserMode();
+                    PopulateList(selectedMode.Id);
+                    RenderEditor(selectedMode);
+                };
+                actionRow.Children.Add(delBtn);
+            }
+            editorPanel.Children.Add(actionRow);
+        }
+
+        modeList.SelectionChanged += (_, _) =>
+        {
+            if (modeList.SelectedItem is ListBoxItem li && li.Tag is BrowserModeDef m)
+            {
+                selectedMode = m;
+                RenderEditor(m);
+            }
+        };
+
+        newModeBtn.Click += (_, _) =>
+        {
+            var created = new BrowserModeDef
+            {
+                Id = "mode_" + Guid.NewGuid().ToString("N")[..6],
+                Name = "Yeni Mod",
+                Icon = "🌙",
+                Theme = "Nordic Matte",
+                IsBuiltIn = false
+            };
+            App.Settings.Data.BrowserModes.Add(created);
+            App.Settings.Save();
+            selectedMode = created;
+            PopulateList(created.Id);
+            RenderEditor(created);
+        };
+
+        PopulateList(selectedMode.Id);
+        RenderEditor(selectedMode);
+        dlg.Content = root;
+        dlg.ShowDialog();
+    }
+
+    private void UpdateWorkspaceButton()
+    {
+        var ws = App.Settings.Data.Workspaces.FirstOrDefault(w => w.Id == _activeWorkspaceId)
+                 ?? App.Settings.Data.Workspaces.FirstOrDefault()
+                 ?? new WorkspaceDef();
+        WorkspaceBtn.Content = $"{ws.Icon} {ws.Name} ▾";
+    }
+
+    private void WorkspaceBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        foreach (var ws in App.Settings.Data.Workspaces)
+        {
+            var w = ws;
+            int cnt = _tabs.Count(t => t.WorkspaceId == w.Id);
+            var mi = new MenuItem { Header = $"{w.Icon} {w.Name} ({cnt} sekme)", IsCheckable = true, IsChecked = w.Id == _activeWorkspaceId };
+            mi.Click += (_, _) => SwitchWorkspace(w.Id);
+            menu.Items.Add(mi);
+        }
+        menu.Items.Add(new Separator());
+        var mContainer = new MenuItem { Header = "Yeni Konteyner Sekmesi Aç (İzole Hesap)" };
+        foreach (var cDef in App.Settings.Data.Containers)
+        {
+            var cn = cDef.Name;
+            int openInC = _tabs.Count(t => t.ContainerName.Equals(cn, StringComparison.OrdinalIgnoreCase));
+            var sub = new MenuItem { Header = openInC > 0 ? $"{cDef.Icon} {cn} ({openInC} sekme)" : $"{cDef.Icon} {cn}" };
+            sub.Click += (_, _) =>
+            {
+                AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true, containerName: cn);
+                ScheduleSessionSave();
+            };
+            mContainer.Items.Add(sub);
+        }
+        mContainer.Items.Add(new Separator());
+        var mManageContainers = new MenuItem { Header = "Konteynerleri Yönet..." };
+        mManageContainers.Click += (_, _) => OpenContainersManagerDialog();
+        mContainer.Items.Add(mManageContainers);
+        menu.Items.Add(mContainer);
+
+        var mSnap = new MenuItem { Header = "Mevcut Sekmeleri Oturum Paketi Olarak Dondur" };
+        mSnap.Click += (_, _) => SaveNamedSessionSnapshot();
+        menu.Items.Add(mSnap);
+
+        if (App.Settings.Data.SavedSessions.Count > 0)
+        {
+            var mRestore = new MenuItem { Header = "Dondurulmuş Oturum Paketleri" };
+            foreach (var s in App.Settings.Data.SavedSessions.Take(10))
+            {
+                var snap = s;
+                var sm = new MenuItem { Header = $"◈ {snap.Name} ({snap.Tabs.Count} sekme • {snap.CreatedAt})" };
+                sm.Click += (_, _) => RestoreNamedSession(snap);
+                mRestore.Items.Add(sm);
+            }
+            menu.Items.Add(mRestore);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void SwitchWorkspace(string workspaceId)
+    {
+        _activeWorkspaceId = workspaceId;
+        App.Settings.Data.ActiveWorkspaceId = workspaceId;
+        App.Settings.Save();
+        UpdateWorkspaceButton();
+        App.ActivityLog.Log("TAB", "INFO", $"Çalışma alanı değiştirildi: {workspaceId}");
+
+        // Apply per-workspace custom theme if configured!
+        if (App.Settings.Data.WorkspaceThemes.TryGetValue(workspaceId, out var wsTheme) && !string.IsNullOrWhiteSpace(wsTheme))
+        {
+            App.Settings.Data.Theme = wsTheme;
+            App.Settings.Save();
+            App.ApplyTheme(wsTheme);
+            ApplyAestheticPreferences();
+        }
+
+        int firstInWs = _tabs.FindIndex(t => t.WorkspaceId == workspaceId);
+        if (firstInWs >= 0) SwitchToTab(firstInWs);
+        else AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+        RebuildTabStrips();
+    }
+
+    // ------------------------------------------------------------------
+    // #2 Split View (Side-by-Side Dual Pane with GridSplitter)
+    // ------------------------------------------------------------------
+    private void ToggleSplitView_Click(object sender, RoutedEventArgs e)
+    {
+        if (_splitTab != null) { CloseSplitView_Click(sender, e); return; }
+        OpenInSplitView(App.Settings.WriteSpeedDialHtml());
+    }
+
+    private void OpenInSplitView(string url)
+    {
+        CloseSplitView();
+        var st = new BrowserTab(_profileDir, url, _activeWorkspaceId);
+        st.TitleChanged += OnSplitTabTitleChanged;
+        st.PeekLinkRequested += OnTabPeekLinkRequested;
+        st.EngineCrashed += OnTabEngineCrashed;
+        _splitTab = st;
+        SplitTabHost.Children.Clear();
+        SplitTabHost.Children.Add(st);
+        SplitTabTitleLbl.Text = $"◫ {url}";
+        SplitViewSplitter.Visibility = Visibility.Visible;
+        SplitTabContainer.Visibility = Visibility.Visible;
+        PrimarySplitCol.Width = new GridLength(1, GridUnitType.Star);
+        SecondarySplitCol.Width = new GridLength(1, GridUnitType.Star);
+        ActiveTab?.SyncViewportBounds();
+        st.SyncViewportBounds();
+        App.ActivityLog.Log("UI", "INFO", $"Bölünmüş ekran (Split View) açıldı: {url}");
+    }
+
+    private void OnSplitTabTitleChanged(BrowserTab tab, string title)
+    {
+        if (tab == _splitTab)
+            SplitTabTitleLbl.Text = $"◫ {title}";
+    }
+
+    private void CloseSplitView()
+    {
+        var oldSplit = _splitTab;
+        _splitTab = null;
+
+        if (oldSplit != null)
+        {
+            oldSplit.TitleChanged -= OnSplitTabTitleChanged;
+            oldSplit.PeekLinkRequested -= OnTabPeekLinkRequested;
+            oldSplit.EngineCrashed -= OnTabEngineCrashed;
+            SplitTabHost.Children.Clear();
+            // Defer native WebView2 HWND disposal to Background priority so it never races
+            // with an incoming click/focus transition on the primary tab!
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+            {
+                try { oldSplit.CloseEngine(); } catch { }
+            });
+        }
+
+        SplitViewSplitter.Visibility = Visibility.Collapsed;
+        SplitTabContainer.Visibility = Visibility.Collapsed;
+        PrimarySplitCol.Width = new GridLength(1, GridUnitType.Star);
+        SecondarySplitCol.Width = new GridLength(0);
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    private void CloseSplitView_Click(object sender, RoutedEventArgs e) => CloseSplitView();
+
+    // ------------------------------------------------------------------
+    // #8 Customizable Resizable Sidebar Web Panels (Persistent Multi-Panel + Mobile UA + Zoom + Mute)
+    // ------------------------------------------------------------------
+    private UIElement BuildWebPanelLogoElement(WebPanelItem item, double size)
+    {
+        var fav = App.Favicons.GetIcon(item.Url);
+        if (fav != null)
+        {
+            return new Image
+            {
+                Source = fav,
+                Width = size,
+                Height = size,
+                VerticalAlignment = VerticalAlignment.Center,
+                SnapsToDevicePixels = true
+            };
+        }
+        var ch = !string.IsNullOrWhiteSpace(item.Name)
+            ? item.Name.Trim()[..1].ToUpperInvariant()
+            : (!string.IsNullOrWhiteSpace(item.Icon) ? item.Icon : "◈");
+        return new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(4),
+            Background = (Brush)Application.Current.Resources["CardBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = ch,
+                FontSize = Math.Max(9, size * 0.62),
+                FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)Application.Current.Resources["AccentBrightBrush"],
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+    }
+
+    private void RebuildWebPanelSwitcher()
+    {
+        WebPanelSwitcher.Children.Clear();
+        var panels = App.Settings.Data.WebPanels;
+        bool onHome = WebPanelHomeView.Visibility == Visibility.Visible;
+        WebPanelHomeBtn.Foreground = onHome
+            ? (Brush)Application.Current.Resources["AccentBrightBrush"]
+            : (Brush)Application.Current.Resources["TextMutedBrush"];
+
+        for (int i = 0; i < panels.Count; i++)
+        {
+            int idx = i;
+            var item = panels[i];
+            bool isActive = !onHome && _activeWebPanelItem != null &&
+                            _activeWebPanelItem.Url.Equals(item.Url, StringComparison.OrdinalIgnoreCase);
+            bool isLoaded = _webPanelTabs.TryGetValue(item.Url, out var loadedTab);
+            bool isAudible = isLoaded && loadedTab!.IsAudible && !loadedTab.IsMuted;
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var logo = BuildWebPanelLogoElement(item, 14);
+            if (logo is FrameworkElement lfe) lfe.Margin = new Thickness(0, 0, 5, 0);
+            row.Children.Add(logo);
+            row.Children.Add(new TextBlock
+            {
+                Text = item.Name,
+                FontSize = 11,
+                FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (isAudible)
+            {
+                row.Children.Add(new TextBlock
+                {
+                    Text = " ♪",
+                    FontSize = 10.5,
+                    Foreground = (Brush)Application.Current.Resources["AccentBrightBrush"],
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+            else if (isLoaded)
+            {
+                row.Children.Add(new System.Windows.Shapes.Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    Fill = new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+                    Margin = new Thickness(5, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            var b = new Button
+            {
+                Content = row,
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(7, 2, 7, 2),
+                Margin = new Thickness(0, 0, 4, 0),
+                BorderBrush = isActive
+                    ? (Brush)Application.Current.Resources["AccentBrightBrush"]
+                    : (Brush)Application.Current.Resources["LineBrush"],
+                BorderThickness = new Thickness(isActive ? 1.4 : 1),
+                ToolTip = $"{item.Name} ({item.Url})" + (isLoaded ? " • Bellekte Açık" : " • Hazır") + "\nSağ tık: Düzenle / Sırala / Sil"
+            };
+            b.Click += (_, _) => OpenWebPanelItem(item);
+
+            var cm = new ContextMenu();
+            var mEdit = new MenuItem { Header = "Düzenle..." };
+            mEdit.Click += (_, _) => ShowAddOrEditWebPanelDialog(item);
+            cm.Items.Add(mEdit);
+
+            var mMob = new MenuItem { Header = item.MobileMode ? "Masaüstü Görünüme Geç" : "Mobil Görünüme Geç" };
+            mMob.Click += (_, _) =>
+            {
+                item.MobileMode = !item.MobileMode;
+                App.Settings.Save();
+                if (_webPanelTabs.TryGetValue(item.Url, out var tab))
+                    tab.SetMobileUserAgent(item.MobileMode, reloadIfReady: true);
+                UpdateWebPanelToolbarState();
+            };
+            cm.Items.Add(mMob);
+
+            if (idx > 0)
+            {
+                var mLeft = new MenuItem { Header = "← Sola Taşı" };
+                mLeft.Click += (_, _) => MoveWebPanel(idx, -1);
+                cm.Items.Add(mLeft);
+            }
+            if (idx < panels.Count - 1)
+            {
+                var mRight = new MenuItem { Header = "→ Sağa Taşı" };
+                mRight.Click += (_, _) => MoveWebPanel(idx, +1);
+                cm.Items.Add(mRight);
+            }
+            cm.Items.Add(new Separator());
+            if (isLoaded)
+            {
+                var mUnload = new MenuItem { Header = "Bellekten Boşalt (Kapat)" };
+                mUnload.Click += (_, _) => UnloadWebPanelTab(item.Url);
+                cm.Items.Add(mUnload);
+            }
+            var mDel = new MenuItem { Header = "Paneli Sil" };
+            mDel.Click += (_, _) => DeleteWebPanel(idx);
+            cm.Items.Add(mDel);
+            b.ContextMenu = cm;
+
+            WebPanelSwitcher.Children.Add(b);
+        }
+
+        if (WebPanelHomeView.Visibility == Visibility.Visible)
+            RebuildWebPanelLauncherGrid();
+    }
+
+    private void RebuildWebPanelLauncherGrid()
+    {
+        WebPanelLauncherGrid.Children.Clear();
+        foreach (var item in App.Settings.Data.WebPanels)
+        {
+            var captured = item;
+            bool isLoaded = _webPanelTabs.TryGetValue(item.Url, out var loadedTab);
+            bool isAudible = isLoaded && loadedTab!.IsAudible && !loadedTab.IsMuted;
+            string host = Uri.TryCreate(item.Url, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : item.Url;
+
+            var card = new Border
+            {
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 10, 10, 10),
+                Margin = new Thickness(4),
+                Cursor = Cursors.Hand
+            };
+            var sp = new StackPanel();
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var logo = BuildWebPanelLogoElement(item, 24);
+            DockPanel.SetDock(logo, Dock.Left);
+            top.Children.Add(logo);
+
+            var statusPill = new Border
+            {
+                Background = isLoaded ? new SolidColorBrush(Color.FromArgb(45, 52, 211, 153)) : new SolidColorBrush(Color.FromArgb(24, 148, 163, 184)),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1, 6, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = isAudible ? "♪ Ses" : (isLoaded ? "● Açık" : "Hazır"),
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = isLoaded ? new SolidColorBrush(Color.FromRgb(52, 211, 153)) : new SolidColorBrush(Color.FromRgb(148, 163, 184))
+                }
+            };
+            DockPanel.SetDock(statusPill, Dock.Right);
+            top.Children.Add(statusPill);
+            sp.Children.Add(top);
+
+            sp.Children.Add(new TextBlock
+            {
+                Text = item.Name,
+                Foreground = Brushes.White,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            sp.Children.Add(new TextBlock
+            {
+                Text = host,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 10.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 1, 0, 0)
+            });
+
+            card.Child = sp;
+            card.MouseEnter += (_, _) => card.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+            card.MouseLeave += (_, _) => card.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
+            card.MouseLeftButtonUp += (_, _) => OpenWebPanelItem(captured);
+            WebPanelLauncherGrid.Children.Add(card);
+        }
+
+        // "+ Yeni Panel Ekle" card
+        var addCard = new Border
+        {
+            Background = Brushes.Transparent,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 14, 10, 14),
+            Margin = new Thickness(4),
+            Cursor = Cursors.Hand
+        };
+        var addSp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        addSp.Children.Add(new TextBlock { Text = "+", FontSize = 18, FontWeight = FontWeights.Light, Foreground = (Brush)Application.Current.Resources["AccentBrightBrush"], HorizontalAlignment = HorizontalAlignment.Center });
+        addSp.Children.Add(new TextBlock { Text = "Yeni Panel Ekle", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) });
+        addCard.Child = addSp;
+        addCard.MouseEnter += (_, _) => addCard.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        addCard.MouseLeave += (_, _) => addCard.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
+        addCard.MouseLeftButtonUp += (_, _) => ShowAddOrEditWebPanelDialog(null);
+        WebPanelLauncherGrid.Children.Add(addCard);
+    }
+
+    private void ShowWebPanelHome()
+    {
+        WebPanelPane.Width = Math.Clamp(App.Settings.Data.WebPanelWidth, 280, 780);
+        foreach (var kv in _webPanelTabs)
+            kv.Value.Visibility = Visibility.Collapsed;
+        WebPanelHomeView.Visibility = Visibility.Visible;
+        WebPanelStatusStrip.Visibility = Visibility.Collapsed;
+        WebPanelControlsRow.Visibility = Visibility.Collapsed;
+        WebPanelPane.Visibility = Visibility.Visible;
+        RebuildWebPanelSwitcher();
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    private void WebPanelHome_Click(object sender, RoutedEventArgs e) => ShowWebPanelHome();
+    private void WebPanelForward_Click(object sender, RoutedEventArgs e) => ActiveWebPanelTab?.GoForward();
+
+    private void UpdateWebPanelToolbarState()
+    {
+        var item = _activeWebPanelItem;
+        var tab = ActiveWebPanelTab;
+        if (item == null || WebPanelHomeView.Visibility == Visibility.Visible)
+        {
+            WebPanelStatusStrip.Visibility = Visibility.Collapsed;
+            WebPanelControlsRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+        WebPanelStatusStrip.Visibility = Visibility.Visible;
+        WebPanelControlsRow.Visibility = Visibility.Visible;
+        WebPanelActiveTitle.Text = item.Name;
+        var curUrl = tab?.CurrentUrl;
+        if (string.IsNullOrWhiteSpace(curUrl)) curUrl = item.Url;
+        WebPanelActiveHost.Text = Uri.TryCreate(curUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : "";
+        WebPanelLiveDot.Fill = tab?.IsAudible == true && !tab.IsMuted
+            ? (Brush)Application.Current.Resources["AccentBrightBrush"]
+            : new SolidColorBrush(Color.FromRgb(52, 211, 153));
+        WebPanelMobileBtn.Content = item.MobileMode ? "Mobil" : "Masaüstü";
+        WebPanelZoomLbl.Text = $"%{Math.Clamp(item.ZoomPercent <= 0 ? 100 : item.ZoomPercent, 60, 150)}";
+        int vol = tab != null ? tab.VolumePercent : Math.Clamp(item.VolumePercent <= 0 ? 100 : item.VolumePercent, 0, 200);
+        bool muted = tab?.IsMuted == true || vol == 0;
+        WebPanelMuteBtn.Content = muted ? "⊘ %0" : $"◉ %{vol}";
+    }
+
+    private void ToggleWebPanel_Click(object sender, RoutedEventArgs e)
+    {
+        if (WebPanelPane.Visibility == Visibility.Visible)
+        {
+            CloseWebPanel_Click(sender, e);
+            return;
+        }
+        WebPanelPane.Width = Math.Clamp(App.Settings.Data.WebPanelWidth, 280, 780);
+        // On first open (no panel selected yet), show the Launcher Home so the user chooses which app to open!
+        if (_activeWebPanelItem != null)
+            OpenWebPanelItem(_activeWebPanelItem);
+        else
+            ShowWebPanelHome();
+    }
+
+    private void OpenWebPanelItem(WebPanelItem item)
+    {
+        var prevTab = ActiveWebPanelTab;
+        _activeWebPanelItem = item;
+        WebPanelPane.Width = Math.Clamp(App.Settings.Data.WebPanelWidth, 280, 780);
+        WebPanelHomeView.Visibility = Visibility.Collapsed;
+
+        if (!_webPanelTabs.TryGetValue(item.Url, out var tab))
+        {
+            tab = new BrowserTab(_profileDir, item.Url, _activeWorkspaceId);
+            tab.SetMobileUserAgent(item.MobileMode, reloadIfReady: false);
+            tab.SetZoom(Math.Clamp((item.ZoomPercent <= 0 ? 100 : item.ZoomPercent) / 100.0, 0.6, 1.5));
+            int savedVol = Math.Clamp(item.VolumePercent < 0 ? 100 : item.VolumePercent, 0, 200);
+            if (savedVol != 100) tab.SetVolume(savedVol, savedVol == 0);
+            tab.EngineCrashed += OnTabEngineCrashed;
+            tab.AudioStateChanged += _ => Dispatcher.BeginInvoke(() => { RebuildWebPanelSwitcher(); UpdateWebPanelToolbarState(); });
+            tab.UrlChanged += (_, _) => Dispatcher.BeginInvoke(UpdateWebPanelToolbarState);
+            _webPanelTabs[item.Url] = tab;
+            WebPanelHost.Children.Add(tab);
+        }
+
+        foreach (var kv in _webPanelTabs)
+            kv.Value.Visibility = ReferenceEquals(kv.Value, tab) ? Visibility.Visible : Visibility.Collapsed;
+
+        tab.ResumeTab();
+        tab.SyncViewportBounds();
+
+        if (prevTab != null && !ReferenceEquals(prevTab, tab) && !prevTab.IsAudible &&
+            (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode))
+        {
+            _ = prevTab.SuspendTabAsync();
+        }
+
+        WebPanelPane.Visibility = Visibility.Visible;
+        RebuildWebPanelSwitcher();
+        UpdateWebPanelToolbarState();
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    private void CloseWebPanel_Click(object sender, RoutedEventArgs e)
+    {
+        WebPanelPane.Visibility = Visibility.Collapsed;
+        if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
+        {
+            foreach (var t in _webPanelTabs.Values)
+                if (!t.IsAudible) _ = t.SuspendTabAsync();
+        }
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    private void CloseAllWebPanels()
+    {
+        foreach (var t in _webPanelTabs.Values)
+            try { t.CloseEngine(); } catch { }
+        _webPanelTabs.Clear();
+        WebPanelHost.Children.Clear();
+    }
+
+    private void UnloadWebPanelTab(string url)
+    {
+        if (_webPanelTabs.TryGetValue(url, out var tab))
+        {
+            WebPanelHost.Children.Remove(tab);
+            tab.CloseEngine();
+            _webPanelTabs.Remove(url);
+        }
+        RebuildWebPanelSwitcher();
+    }
+
+    private void MoveWebPanel(int idx, int delta)
+    {
+        var list = App.Settings.Data.WebPanels;
+        int target = idx + delta;
+        if (idx < 0 || idx >= list.Count || target < 0 || target >= list.Count) return;
+        var it = list[idx];
+        list.RemoveAt(idx);
+        list.Insert(target, it);
+        App.Settings.Save();
+        RebuildWebPanelSwitcher();
+    }
+
+    private void DeleteWebPanel(int idx)
+    {
+        var list = App.Settings.Data.WebPanels;
+        if (idx < 0 || idx >= list.Count) return;
+        var it = list[idx];
+        UnloadWebPanelTab(it.Url);
+        list.RemoveAt(idx);
+        App.Settings.Save();
+        if (_activeWebPanelItem == it)
+        {
+            _activeWebPanelItem = list.FirstOrDefault();
+            if (_activeWebPanelItem != null) OpenWebPanelItem(_activeWebPanelItem);
+            else CloseWebPanel_Click(this, new RoutedEventArgs());
+        }
+        else RebuildWebPanelSwitcher();
+    }
+
+    private void WebPanelSwitcher_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if (sender is ScrollViewer sv && sv.ScrollableWidth > 0)
+        {
+            sv.ScrollToHorizontalOffset(sv.HorizontalOffset - e.Delta * 0.5);
+            e.Handled = true;
+        }
+    }
+
+    private void WebPanelResizeThumb_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        double nextW = Math.Clamp(WebPanelPane.Width - e.HorizontalChange, 280, 780);
+        WebPanelPane.Width = nextW;
+    }
+
+    private void WebPanelResizeThumb_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        App.Settings.Data.WebPanelWidth = (int)Math.Round(WebPanelPane.Width);
+        App.Settings.Save();
+        ActiveTab?.SyncViewportBounds();
+        ActiveWebPanelTab?.SyncViewportBounds();
+    }
+
+    private void WebPanelBack_Click(object sender, RoutedEventArgs e) => ActiveWebPanelTab?.GoBack();
+    private void WebPanelReload_Click(object sender, RoutedEventArgs e) => ActiveWebPanelTab?.Reload();
+
+    private void WebPanelMobileToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeWebPanelItem == null) return;
+        _activeWebPanelItem.MobileMode = !_activeWebPanelItem.MobileMode;
+        App.Settings.Save();
+        ActiveWebPanelTab?.SetMobileUserAgent(_activeWebPanelItem.MobileMode, reloadIfReady: true);
+        UpdateWebPanelToolbarState();
+    }
+
+    private bool _syncingWebPanelVol;
+
+    private void WebPanelMute_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveWebPanelTab;
+        if (tab == null) return;
+        _syncingWebPanelVol = true;
+        int cur = tab.IsMuted ? 0 : tab.VolumePercent;
+        WebPanelVolSlider.Value = Math.Clamp(cur, 0, 200);
+        WebPanelVolPctLbl.Text = $"%{cur}";
+        WebPanelMuteToggleBtn.Content = tab.IsMuted ? "◉ Sesi Aç" : "⊘ Sesi Kapat";
+        _syncingWebPanelVol = false;
+        WebPanelVolumePopup.IsOpen = !WebPanelVolumePopup.IsOpen;
+    }
+
+    private void WebPanelVolSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncingWebPanelVol) return;
+        var tab = ActiveWebPanelTab;
+        if (tab == null) return;
+        int pct = (int)Math.Round(e.NewValue);
+        tab.SetVolume(pct, pct == 0);
+        if (_activeWebPanelItem != null)
+        {
+            _activeWebPanelItem.VolumePercent = pct;
+            App.Settings.Save();
+        }
+        WebPanelVolPctLbl.Text = $"%{pct}";
+        WebPanelMuteToggleBtn.Content = tab.IsMuted ? "◉ Sesi Aç" : "⊘ Sesi Kapat";
+        UpdateWebPanelToolbarState();
+    }
+
+    private void WebPanelVolPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int pct))
+            WebPanelVolSlider.Value = pct;
+    }
+
+    private void WebPanelMuteToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveWebPanelTab;
+        if (tab == null) return;
+        bool newMuted = !tab.IsMuted;
+        int restoreVol = !newMuted && tab.VolumePercent == 0 ? 100 : tab.VolumePercent;
+        tab.SetVolume(restoreVol, newMuted);
+        if (_activeWebPanelItem != null)
+        {
+            _activeWebPanelItem.VolumePercent = newMuted ? 0 : restoreVol;
+            App.Settings.Save();
+        }
+        _syncingWebPanelVol = true;
+        int disp = newMuted ? 0 : restoreVol;
+        WebPanelVolSlider.Value = Math.Clamp(disp, 0, 200);
+        WebPanelVolPctLbl.Text = $"%{disp}";
+        WebPanelMuteToggleBtn.Content = newMuted ? "🔊 Sesi Aç" : "🔇 Sesi Kapat";
+        _syncingWebPanelVol = false;
+        UpdateWebPanelToolbarState();
+    }
+
+    private void WebPanelZoomIn_Click(object sender, RoutedEventArgs e) => AdjustActiveWebPanelZoom(+10);
+    private void WebPanelZoomOut_Click(object sender, RoutedEventArgs e) => AdjustActiveWebPanelZoom(-10);
+
+    private void AdjustActiveWebPanelZoom(int deltaPct)
+    {
+        if (_activeWebPanelItem == null) return;
+        int cur = _activeWebPanelItem.ZoomPercent <= 0 ? 100 : _activeWebPanelItem.ZoomPercent;
+        _activeWebPanelItem.ZoomPercent = Math.Clamp(cur + deltaPct, 60, 150);
+        App.Settings.Save();
+        ActiveWebPanelTab?.SetZoom(_activeWebPanelItem.ZoomPercent / 100.0);
+        UpdateWebPanelToolbarState();
+    }
+
+    private void WebPanelOpenFullTab_Click(object sender, RoutedEventArgs e)
+    {
+        var url = ActiveWebPanelTab?.CurrentUrl;
+        if (string.IsNullOrWhiteSpace(url)) url = _activeWebPanelItem?.Url;
+        if (!string.IsNullOrWhiteSpace(url))
+            AddNewTab(url, switchTo: true);
+    }
+
+    private void AddWebPanelBtn_Click(object sender, RoutedEventArgs e) => ShowAddOrEditWebPanelDialog(null);
+
+    private void ShowAddOrEditWebPanelDialog(WebPanelItem? editing)
+    {
+        bool isEdit = editing != null;
+        var dlg = new Window
+        {
+            Title = isEdit ? "Web Panelini Düzenle" : "Yeni Web Paneli Ekle",
+            Owner = this,
+            Width = 400,
+            Height = 310,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White,
+            ResizeMode = ResizeMode.NoResize
+        };
+
+        var sp = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
+        var nameBox = new TextBox
+        {
+            Text = editing?.Name ?? "",
+            Padding = new Thickness(8, 6, 8, 6),
+            Margin = new Thickness(0, 3, 0, 8),
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        var iconBox = new TextBox
+        {
+            Text = editing?.Icon ?? "🌐",
+            Width = 64,
+            Padding = new Thickness(8, 6, 8, 6),
+            Margin = new Thickness(0, 3, 8, 8),
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        var urlBox = new TextBox
+        {
+            Text = editing?.Url ?? "",
+            Padding = new Thickness(8, 6, 8, 6),
+            Margin = new Thickness(0, 3, 0, 10),
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        var mobileChk = new CheckBox
+        {
+            Content = "Mobil görünüm kullan (dar yan panelde daha okunaklı)",
+            IsChecked = editing?.MobileMode ?? false,
+            Foreground = Brushes.LightGray,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+
+        if (!isEdit && ActiveTab != null && ActiveTab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            var fillBtn = new Button
+            {
+                Content = "Aktif Sekmeyi Doldur",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            fillBtn.Click += (_, _) =>
+            {
+                urlBox.Text = ActiveTab.CurrentUrl;
+                var t = ActiveTab.CurrentTitle ?? "";
+                nameBox.Text = t.Length > 18 ? t[..18].Trim() : t;
+            };
+            sp.Children.Add(fillBtn);
+        }
+
+        var topRow = new Grid();
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var iconCol = new StackPanel();
+        iconCol.Children.Add(new TextBlock { Text = "Simge", FontSize = 11, Foreground = Brushes.Gray });
+        iconCol.Children.Add(iconBox);
+        var nameCol = new StackPanel();
+        nameCol.Children.Add(new TextBlock { Text = "Panel Adı", FontSize = 11, Foreground = Brushes.Gray });
+        nameCol.Children.Add(nameBox);
+        Grid.SetColumn(nameCol, 1);
+        topRow.Children.Add(iconCol);
+        topRow.Children.Add(nameCol);
+        sp.Children.Add(topRow);
+
+        sp.Children.Add(new TextBlock { Text = "Web Adresi (URL)", FontSize = 11, Foreground = Brushes.Gray });
+        sp.Children.Add(urlBox);
+        sp.Children.Add(mobileChk);
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancelBtn = new Button { Content = "İptal", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 8, 0) };
+        cancelBtn.Click += (_, _) => dlg.Close();
+        var saveBtn = new Button { Content = isEdit ? "Kaydet" : "Ekle", Style = (Style)Application.Current.Resources["PillButton"] };
+        saveBtn.Click += (_, _) =>
+        {
+            var u = (urlBox.Text ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(u)) return;
+            if (!u.Contains("://")) u = "https://" + u;
+            var n = (nameBox.Text ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(n))
+                n = Uri.TryCreate(u, UriKind.Absolute, out var uri) ? uri.Host.Replace("www.", "") : u;
+            var ic = (iconBox.Text ?? "").Trim();
+            bool mob = mobileChk.IsChecked == true;
+
+            if (editing != null)
+            {
+                string oldUrl = editing.Url;
+                editing.Name = n;
+                editing.Icon = ic;
+                editing.Url = u;
+                editing.MobileMode = mob;
+                if (!oldUrl.Equals(u, StringComparison.OrdinalIgnoreCase))
+                    UnloadWebPanelTab(oldUrl);
+                else if (_webPanelTabs.TryGetValue(u, out var tab))
+                    tab.SetMobileUserAgent(mob, reloadIfReady: true);
+                App.Settings.Save();
+                OpenWebPanelItem(editing);
+            }
+            else
+            {
+                var created = new WebPanelItem { Name = n, Icon = ic, Url = u, MobileMode = mob, ZoomPercent = 100 };
+                App.Settings.Data.WebPanels.Add(created);
+                App.Settings.Save();
+                OpenWebPanelItem(created);
+            }
+            dlg.Close();
+        };
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(saveBtn);
+        sp.Children.Add(btnRow);
+
+        dlg.Content = sp;
+        dlg.Loaded += (_, _) => nameBox.Focus();
+        dlg.ShowDialog();
+    }
+
+    // ------------------------------------------------------------------
+    // #9 Arc Peek / Zen Glance Floating Preview
+    // ------------------------------------------------------------------
+    private void OnTabPeekLinkRequested(BrowserTab _, string url)
+    {
+        var peek = new PeekPreviewWindow(_profileDir, url) { Owner = this };
+        peek.OpenInFullTabRequested += targetUrl => AddNewTab(targetUrl, switchTo: true);
+        peek.Show();
+    }
+
+    // ------------------------------------------------------------------
+    // #10 Live Tab Hover Thumbnail Preview
+    // ------------------------------------------------------------------
+    private async void ShowTabPreview(UIElement target, BrowserTab tab)
+    {
+        try
+        {
+            TabPreviewTitle.Text = tab.CurrentTitle;
+            TabPreviewUrl.Text = tab.CurrentUrl.EndsWith("newtab.html") ? "Aether Hızlı Başlangıç" : tab.CurrentUrl;
+            TabPreviewImg.Source = tab.LastThumbnail;
+            TabPreviewPopup.PlacementTarget = target;
+            TabPreviewPopup.IsOpen = true;
+            if (tab == ActiveTab && !tab.IsSleeping)
+            {
+                var thumb = await tab.CaptureThumbnailAsync();
+                if (TabPreviewPopup.IsOpen && thumb != null) TabPreviewImg.Source = thumb;
+            }
+        }
+        catch { }
+    }
+
+    private void HideTabPreview() => TabPreviewPopup.IsOpen = false;
+
+    // ------------------------------------------------------------------
+    // #11 Full-Page Screenshot & #19 Offline Archiver (.mhtml / PDF)
+    // ------------------------------------------------------------------
+    private async void FullPageScreenshot_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (ActiveTab == null) return;
+            var dir = Path.Combine(App.Settings.Data.DownloadsDir, "EkranGoruntuleri");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"{DownloadService.SanitizeName(ActiveTab.CurrentTitle, "Sayfa")}_{DateTime.Now:HHmmss}.png");
+            bool ok = await ActiveTab.CaptureFullPageScreenshotAsync(file);
+            if (ok)
+            {
+                AppendMediaLog("SUCCESS", $"Tam sayfa ekran görüntüsü kaydedildi: {file}");
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\"") { UseShellExecute = true });
+            }
+            else MessageBox.Show("Ekran görüntüsü alınamadı.", "Ekran Görüntüsü");
+        }
+        catch (Exception ex)
+        {
+            App.LogError("FullPageScreenshot", ex);
+        }
+    }
+
+    private async Task SaveActivePageOfflineAsync()
+    {
+        if (ActiveTab == null) return;
+        var dir = Path.Combine(App.Settings.Data.DownloadsDir, "OkumaListesi");
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, $"{DownloadService.SanitizeName(ActiveTab.CurrentTitle, "Makale")}_{DateTime.Now:yyyyMMdd_HHmm}.mhtml");
+        bool ok = await ActiveTab.SaveOfflineMhtmlAsync(file);
+        if (ok)
+        {
+            App.Settings.Data.ReadingList.Insert(0, new ReadingListItem
+            {
+                Title = ActiveTab.CurrentTitle,
+                Url = ActiveTab.CurrentUrl,
+                LocalPath = file,
+                SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+            });
+            App.Settings.Save();
+            MessageBox.Show($"Sayfa çevrimdışı okuma listesine kaydedildi!\n{file}", "Çevrimdışı Arşiv");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // #13 Smart Force Dark Mode, #20 Auto-Group by Domain, #25 Snapshots, #28 Chains, #30 Compact Mode
+    // ------------------------------------------------------------------
+    private void ToggleForceDarkForActiveSite()
+    {
+        if (ActiveTab == null || !Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u)) return;
+        var host = u.Host;
+        var idx = App.Settings.Data.ForceDarkDomains.FindIndex(d => string.Equals(d, host, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            App.Settings.Data.ForceDarkDomains.RemoveAt(idx);
+            ActiveTab.SetForceDarkMode(false);
+        }
+        else
+        {
+            App.Settings.Data.ForceDarkDomains.Add(host);
+            ActiveTab.SetForceDarkMode(true);
+        }
+        App.Settings.Save();
+    }
+
+    private void AutoGroupTabsByDomain()
+    {
+        string[] palette = ["#8F95F7", "#38BDF8", "#F472B6", "#34D399", "#FBBF24", "#FB923C"];
+        var groups = _tabs
+            .Where(t => t.WorkspaceId == _activeWorkspaceId && Uri.TryCreate(t.CurrentUrl, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http"))
+            .GroupBy(t => new Uri(t.CurrentUrl).Host.Replace("www.", ""), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() >= 2).ToList();
+        int ci = 0;
+        foreach (var g in groups)
+        {
+            var col = palette[ci++ % palette.Length];
+            foreach (var t in g) { t.GroupName = g.Key; t.GroupColor = col; }
+        }
+        NormalizeContiguousTabGroups();
+        RebuildTabStrips();
+        ScheduleSessionSave();
+    }
+
+    private void OpenContainersManagerDialog()
+    {
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "Aether — Çoklu Hesap Konteyner Yöneticisi",
+            Width = 540,
+            Height = 530,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White
+        };
+
+        var root = new Grid { Margin = new Thickness(18) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var hdr = new TextBlock
+        {
+            Text = "Her konteyner tamamen izole çerez ve oturum profili kullanır (aynı sitede birden fazla hesap açabilirsiniz).",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        Grid.SetRow(hdr, 0);
+        root.Children.Add(hdr);
+
+        var listHost = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            Content = listHost,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+
+        void RefreshList()
+        {
+            listHost.Children.Clear();
+            foreach (var c in App.Settings.Data.Containers.ToList())
+            {
+                var def = c;
+                Color cc;
+                try { cc = (Color)ColorConverter.ConvertFromString(def.Color); }
+                catch { cc = Color.FromRgb(56, 189, 248); }
+
+                var card = new Border
+                {
+                    Background = (Brush)Application.Current.Resources["CardBrush"],
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(110, cc.R, cc.G, cc.B)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 0, 0, 8)
+                };
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                int openCnt = _tabs.Count(t => t.ContainerName.Equals(def.Name, StringComparison.OrdinalIgnoreCase));
+                var info = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                info.Children.Add(new Border
+                {
+                    Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+                    Background = new SolidColorBrush(cc), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center
+                });
+                info.Children.Add(new TextBlock
+                {
+                    Text = $"{def.Icon} {def.Name}" + (openCnt > 0 ? $"  ({openCnt} açık sekme)" : ""),
+                    Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+                });
+                Grid.SetColumn(info, 0);
+                row.Children.Add(info);
+
+                var btns = new StackPanel { Orientation = Orientation.Horizontal };
+                var openBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["PillButton"],
+                    Content = "+ Sekme", Height = 26, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 6, 0)
+                };
+                openBtn.Click += (_, _) =>
+                {
+                    AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true, containerName: def.Name);
+                    ScheduleSessionSave();
+                    dlg.Close();
+                };
+                btns.Children.Add(openBtn);
+
+                var clearBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["PillButton"],
+                    Content = "Temizle", Height = 26, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 6, 0),
+                    ToolTip = "Bu konteynerin çerez & oturum verilerini temizle"
+                };
+                clearBtn.Click += async (_, _) =>
+                {
+                    var sampleTab = _tabs.FirstOrDefault(t => t.ContainerName.Equals(def.Name, StringComparison.OrdinalIgnoreCase));
+                    if (sampleTab == null)
+                    {
+                        ShowQuickToast($"'{def.Name}' çerezlerini temizlemek için önce bu konteynerde bir sekme açın.");
+                        return;
+                    }
+                    if (await sampleTab.ClearContainerBrowsingDataAsync())
+                    {
+                        foreach (var ct in _tabs.Where(t => t.ContainerName.Equals(def.Name, StringComparison.OrdinalIgnoreCase)))
+                            ct.Reload();
+                        ShowQuickToast($"🧹 '{def.Name}' konteyner çerezleri temizlendi.");
+                    }
+                };
+                btns.Children.Add(clearBtn);
+
+                if (App.Settings.Data.Containers.Count > 1)
+                {
+                    var delBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["PillButton"],
+                        Content = "Sil", Height = 26, Padding = new Thickness(8, 0, 8, 0),
+                        ToolTip = "Konteyneri sil"
+                    };
+                    delBtn.Click += (_, _) =>
+                    {
+                        App.Settings.Data.Containers.Remove(def);
+                        App.Settings.Save();
+                        RefreshList();
+                        RebuildTabStrips();
+                    };
+                    btns.Children.Add(delBtn);
+                }
+
+                Grid.SetColumn(btns, 1);
+                row.Children.Add(btns);
+
+                // Per-container theme selector row
+                var themeRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+                themeRow.Children.Add(new TextBlock
+                {
+                    Text = "Özel Tema:",
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
+                });
+                var themeCombo = new ComboBox
+                {
+                    Height = 26,
+                    FontSize = 11.5,
+                    Background = (Brush)Application.Current.Resources["BgBrush"],
+                    Foreground = Brushes.White,
+                    BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+                };
+                themeCombo.Items.Add("Tarayıcı Varsayılanı");
+                foreach (var tk in SettingsService.Themes.Keys) themeCombo.Items.Add(tk);
+                themeCombo.SelectedItem = string.IsNullOrWhiteSpace(def.Theme) || !SettingsService.Themes.ContainsKey(def.Theme)
+                    ? "Tarayıcı Varsayılanı"
+                    : def.Theme;
+                themeCombo.SelectionChanged += (_, _) =>
+                {
+                    var sel = themeCombo.SelectedItem as string ?? "";
+                    def.Theme = sel == "Tarayıcı Varsayılanı" ? "" : sel;
+                    App.Settings.Save();
+                    foreach (var w in App.OpenWindows)
+                    {
+                        w.ApplyEffectiveThemeForActiveTab(force: true);
+                        w.RebuildTabStrips();
+                    }
+                };
+                themeRow.Children.Add(themeCombo);
+
+                var cardStack = new StackPanel();
+                cardStack.Children.Add(row);
+                cardStack.Children.Add(themeRow);
+                card.Child = cardStack;
+                listHost.Children.Add(card);
+            }
+        }
+        RefreshList();
+
+        // Add new custom container form
+        var addBox = new Border
+        {
+            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10)
+        };
+        var addSp = new StackPanel();
+        addSp.Children.Add(new TextBlock { Text = "Yeni Özel Konteyner Ekle", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) });
+
+        var inputRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+
+        var iconBox = new TextBox
+        {
+            Text = "◈", Height = 30, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 6, 0),
+            Background = (Brush)Application.Current.Resources["BgBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        var nameBox = new TextBox
+        {
+            Text = "", Height = 30, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 6, 0),
+            Background = (Brush)Application.Current.Resources["BgBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"], ToolTip = "Konteyner adı (örn: Banka, Sosyal, Yan Hesap)"
+        };
+        var colorBox = new TextBox
+        {
+            Text = "#22D3EE", Height = 30, Padding = new Thickness(6, 4, 6, 4),
+            Background = (Brush)Application.Current.Resources["BgBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        Grid.SetColumn(iconBox, 0); Grid.SetColumn(nameBox, 1); Grid.SetColumn(colorBox, 2);
+        inputRow.Children.Add(iconBox); inputRow.Children.Add(nameBox); inputRow.Children.Add(colorBox);
+        addSp.Children.Add(inputRow);
+
+        var newThemeCombo = new ComboBox
+        {
+            Height = 28,
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 8),
+            Background = (Brush)Application.Current.Resources["BgBrush"],
+            Foreground = Brushes.White,
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+        };
+        newThemeCombo.Items.Add("Tema: Tarayıcı Varsayılanı");
+        foreach (var tk in SettingsService.Themes.Keys) newThemeCombo.Items.Add(tk);
+        newThemeCombo.SelectedIndex = 0;
+        addSp.Children.Add(newThemeCombo);
+
+        var addBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Content = "+ Konteyner Oluştur", Height = 32, FontWeight = FontWeights.SemiBold,
+            Background = (Brush)Application.Current.Resources["Accent1Brush"], Foreground = Brushes.White, BorderThickness = new Thickness(0)
+        };
+        addBtn.Click += (_, _) =>
+        {
+            var n = nameBox.Text.Trim();
+            if (string.IsNullOrEmpty(n)) return;
+            if (App.Settings.Data.Containers.Any(x => x.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+            {
+                ShowQuickToast($"'{n}' adında bir konteyner zaten var.");
+                return;
+            }
+            var hex = colorBox.Text.Trim();
+            try { _ = (Color)ColorConverter.ConvertFromString(hex); } catch { hex = "#38BDF8"; }
+            var ic = string.IsNullOrWhiteSpace(iconBox.Text) ? "📦" : iconBox.Text.Trim();
+            var chosenTheme = newThemeCombo.SelectedIndex <= 0 ? "" : (newThemeCombo.SelectedItem as string ?? "");
+            App.Settings.Data.Containers.Add(new ContainerDef { Name = n, Icon = ic, Color = hex, Theme = chosenTheme });
+            App.Settings.Save();
+            nameBox.Text = "";
+            newThemeCombo.SelectedIndex = 0;
+            RefreshList();
+            RebuildTabStrips();
+        };
+        addSp.Children.Add(addBtn);
+        addBox.Child = addSp;
+        Grid.SetRow(addBox, 2);
+        root.Children.Add(addBox);
+
+        dlg.Content = root;
+        dlg.ShowDialog();
+    }
+
+    private void SaveNamedSessionSnapshot()
+    {
+        var wsTabs = _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId && t.CurrentUrl.StartsWith("http")).ToList();
+        if (wsTabs.Count == 0) { MessageBox.Show("Dondurulacak web sekmesi yok.", "Oturum Paketi"); return; }
+        var name = $"Oturum {DateTime.Now:dd.MM HH:mm}";
+        App.Settings.Data.SavedSessions.Insert(0, new NamedSession
+        {
+            Name = name,
+            CreatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+            Tabs = wsTabs.Select(t => new SavedTabState
+            {
+                Url = t.CurrentUrl, IsPinned = t.IsPinned, GroupName = t.GroupName, GroupColor = t.GroupColor,
+                WorkspaceId = t.WorkspaceId, ContainerName = t.ContainerName
+            }).ToList()
+        });
+        App.Settings.Save();
+        MessageBox.Show($"'{name}' ({wsTabs.Count} sekme) paket olarak donduruldu!\nÇalışma Alanı menüsünden veya Ctrl+K ile istediğin zaman geri açabilirsin.", "Oturum Paketi");
+    }
+
+    private void RestoreNamedSession(NamedSession snap)
+    {
+        foreach (var st in snap.Tabs)
+        {
+            var t = AddNewTab(st.Url, switchTo: false, containerName: st.ContainerName);
+            t.IsPinned = st.IsPinned; t.GroupName = st.GroupName; t.GroupColor = st.GroupColor;
+        }
+        RebuildTabStrips();
+    }
+
+    private void RunCommandChain(CommandChainItem chain)
+    {
+        foreach (var act in chain.Actions)
+        {
+            switch (act)
+            {
+                case "compact_on": if (!_compactModeActive) ToggleCompactMode(); break;
+                case "sleep_bg": SleepAllBackgroundTabs(); break;
+                case "split_view": if (_splitTab == null) OpenInSplitView(App.Settings.WriteSpeedDialHtml()); break;
+                case "open_notes": OpenNotes_Click(this, new RoutedEventArgs()); break;
+            }
+        }
+    }
+
+    private void ToggleCompactMode()
+    {
+        _compactModeActive = !_compactModeActive;
+        App.Settings.Data.CompactMode = _compactModeActive;
+        App.Settings.Save();
+        if (_compactModeActive)
+        {
+            BookmarksBarBorder.Visibility = Visibility.Collapsed;
+            SidebarRail.Visibility = Visibility.Collapsed;
+            RootGrid.RowDefinitions[1].Height = new GridLength(36);
+        }
+        else
+        {
+            ApplyAestheticPreferences();
+        }
+        ActiveTab?.SyncViewportBounds();
+    }
+
+    // ------------------------------------------------------------------
+    // Sidebar Studio Window Launchers (#1, #5, #12, #16, #17, #24, #26, #27, #29)
+    // ------------------------------------------------------------------
+    private void OpenExtensions_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab != null) new ExtensionsWindow(ActiveTab) { Owner = this }.Show();
+    }
+    private void OpenVault_Click(object sender, RoutedEventArgs e) => new PasswordVaultWindow { Owner = this }.Show();
+    private void OpenGxControl_Click(object sender, RoutedEventArgs e) => new GxControlWindow(_tabs, SleepAllBackgroundTabs) { Owner = this }.Show();
+    private void OpenNotes_Click(object sender, RoutedEventArgs e) =>
+        new NotesAndReadingWindow(ActiveTab?.CurrentUrl ?? "", ActiveTab?.CurrentTitle ?? "", u => AddNewTab(u, true)) { Owner = this }.Show();
+    private void OpenUserScripts() => new UserScriptsWindow { Owner = this }.Show();
+    private void OpenImportAndBackup() => new ImportAndBackupWindow(RebuildBookmarksBar) { Owner = this }.Show();
+    private void OpenRss_Click(object sender, RoutedEventArgs e) => new RssReaderWindow(u => AddNewTab(u, true)) { Owner = this }.Show();
+    private void OpenAi_Click(object sender, RoutedEventArgs e) =>
+        new AiAssistantWindow(
+            getPageContext: async () =>
+            {
+                if (ActiveTab == null) return ("", "", "");
+                var txt = await ActiveTab.GetPageTextForAiAsync();
+                return (ActiveTab.CurrentTitle ?? "", ActiveTab.CurrentUrl ?? "", txt);
+            },
+            onExecuteBrowserAction: ExecuteAgentCommand)
+        { Owner = this }.Show();
+}
