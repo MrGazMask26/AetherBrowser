@@ -15,6 +15,8 @@ public class CommandPaletteWindow : Window
     private readonly List<PaletteItem> _allItems;
     private readonly TextBox _searchBox;
     private readonly ListBox _list;
+    private bool _isClosing;
+    public bool ClosedByDeactivate { get; private set; }
 
     public CommandPaletteWindow(List<PaletteItem> items)
     {
@@ -72,7 +74,7 @@ public class CommandPaletteWindow : Window
             }
             else if (e.Key == Key.Escape)
             {
-                Close();
+                CloseSafely(restoreOwner: true);
                 e.Handled = true;
             }
         };
@@ -92,7 +94,7 @@ public class CommandPaletteWindow : Window
 
         var hint = new TextBlock
         {
-            Text = "⚡ Açık sekmeler, komutlar, yer imleri ve geçmişte ara • Enter: Çalıştır • ESC: Kapat",
+            Text = "◈ Açık sekmeler, komutlar, yer imleri ve geçmişte ara • Enter: Çalıştır • ESC: Kapat",
             Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7C8599")),
             FontSize = 11,
             Margin = new Thickness(4, 6, 0, 0)
@@ -103,8 +105,34 @@ public class CommandPaletteWindow : Window
         outer.Child = grid;
         Content = outer;
 
-        Deactivated += (_, _) => { try { Close(); } catch { } };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseSafely(restoreOwner: true);
+                e.Handled = true;
+            }
+        };
+        Deactivated += (_, _) =>
+        {
+            if (_isClosing) return;
+            ClosedByDeactivate = true;
+            CloseSafely(restoreOwner: false);
+        };
         Loaded += (_, _) => { Filter(""); _searchBox.Focus(); };
+    }
+
+    private void CloseSafely(bool restoreOwner)
+    {
+        if (_isClosing) return;
+        _isClosing = true;
+        try
+        {
+            if (restoreOwner && Owner != null && Owner.IsVisible && Owner.WindowState != WindowState.Minimized)
+                Owner.Activate();
+        }
+        catch { }
+        try { Close(); } catch { }
     }
 
     private void Filter(string query)
@@ -136,7 +164,7 @@ public class CommandPaletteWindow : Window
     {
         if (_list.SelectedItem is ListBoxItem li && li.Tag is PaletteItem pi)
         {
-            Close();
+            CloseSafely(restoreOwner: true);
             pi.Execute();
         }
     }

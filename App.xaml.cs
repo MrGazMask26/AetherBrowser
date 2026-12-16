@@ -1,9 +1,11 @@
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using AetherV2.Core;
+using AetherV2.UI;
 
 namespace AetherV2;
 
@@ -21,6 +23,7 @@ public partial class App : Application
     private CancellationTokenSource? _pipeCts;
     private static readonly object CrashLogLock = new();
     private const long MaxCrashLogBytes = 512 * 1024;
+    private static readonly ConditionalWeakTable<Window, object> HookedWindows = new();
 
     public static void LogError(string context, Exception ex)
     {
@@ -63,6 +66,27 @@ public partial class App : Application
         };
 
         Win11Dwm.SetAppUserModelId("Aether.Browser.2");
+
+        // Automatically apply native Windows 11 dark titlebar, rounded corners & safe owner focus restoration on close
+        // (Fixes WPF + WebView2 Z-order bug where closing any child window sends MainWindow behind other apps!)
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+            new RoutedEventHandler((s, _) =>
+            {
+                if (s is not Window w) return;
+                Win11Dwm.ApplyDarkTitleBar(w);
+                if (HookedWindows.TryGetValue(w, out object? _)) return;
+                HookedWindows.Add(w, new object());
+                w.Closing += (sender, _) =>
+                {
+                    if (sender is not Window closingWin) return;
+                    if (closingWin is CommandPaletteWindow cp && cp.ClosedByDeactivate) return;
+                    var owner = closingWin.Owner;
+                    if (owner != null && owner.IsVisible && owner.WindowState != WindowState.Minimized)
+                    {
+                        try { owner.Activate(); } catch { }
+                    }
+                };
+            }));
 
         string? cliUrl = null;
         string? cliBookPath = null;

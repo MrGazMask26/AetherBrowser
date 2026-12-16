@@ -141,6 +141,7 @@ public static class SettingsPageGenerator
             searchEngine = d.SearchEngine,
             showBookmarksBar = d.ShowBookmarksBar,
             showSidebarRail = d.ShowSidebarRail,
+            sidebarPosition = d.SidebarPosition,
             verticalTabs = d.VerticalTabs,
             shieldsAdBlock = d.ShieldsAdBlock,
             shieldsPopups = d.ShieldsPopups,
@@ -188,6 +189,7 @@ public static class SettingsPageGenerator
             dirMusic = d.DirMusic,
             dirManhwa = d.DirManhwa,
             dirEbooks = d.DirEbooks,
+            askDownloadLocation = d.AskDownloadLocation,
             speedDialItems = d.SpeedDialItems.Select(x => new { title = x.Title, url = x.Url }).ToList(),
             allBookmarks = d.Bookmarks.Select(x => new { title = x.Title, url = x.Url }).ToList(),
             webPanels = d.WebPanels.Select(x => new { name = x.Name, icon = x.Icon, url = x.Url, mobile = x.MobileMode }).ToList(),
@@ -665,8 +667,12 @@ public static class SettingsPageGenerator
           <div id="tgBookmarks" class="toggle" onclick="toggleBool('showBookmarksBar', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>Sağ Kenar Çubuğu (Sidebar Rail)</b><span>Hızlı araçlar rayını göster / gizle</span></div>
+          <div class="row-info"><b>Kenar Çubuğu (Sidebar Rail)</b><span>Hızlı araçlar rayını göster / gizle</span></div>
           <div id="tgSidebar" class="toggle" onclick="toggleBool('showSidebarRail', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Kenar Çubuğu Konumu</b><span>Araç çubuğunu Sol, Sağ, Üst veya Alt kenara yerleştir (çubuğa sağ tıklayarak da değişebilir)</span></div>
+          <div class="seg-row" id="sidebarPosSeg"></div>
         </div>
       </div>
     </section>
@@ -1113,15 +1119,52 @@ public static class SettingsPageGenerator
           <div class="row-info"><b>CBZ Sonrası Ham Görsel Klasörünü Sil</b><span>Disk alanı tasarrufu için geçici görsel klasörünü temizle</span></div>
           <div id="tgDelRaw" class="toggle" onclick="toggleBool('manhwaDeleteRaw', this)"></div>
         </div>
+      </div>
+
+      <div class="card">
+        <h3>İndirme Lokasyonları</h3>
         <div class="row">
-          <div class="row-info"><b>İndirme Klasörlerini Hızlı Aç</b><span id="dlDirLbl"></span></div>
-          <div class="seg-row">
-            <button class="action-btn" onclick="send('open_folder', { value: 'all' })">📂 Tümü</button>
-            <button class="action-btn" onclick="send('open_folder', { value: 'videos' })">🎬 Video</button>
-            <button class="action-btn" onclick="send('open_folder', { value: 'music' })">🎵 Müzik</button>
-            <button class="action-btn" onclick="send('open_folder', { value: 'manhwa' })">📚 Manhwa</button>
-            <button class="action-btn" onclick="send('open_folder', { value: 'ebooks' })">📖 E-Kitap</button>
+          <div class="row-info"><b>Her İndirmeden Önce Konum Sor</b><span>Açıkken her dosya indirmesinde Windows "Farklı Kaydet" penceresi açılır</span></div>
+          <div id="tgAskDl" class="toggle" onclick="toggleBool('askDownloadLocation', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Genel İndirme Klasörü</b><span id="dlDirLbl" style="word-break:break-all;"></span></div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="action-btn primary" onclick="send('pick_download_folder', { value: 'all' })">Değiştir...</button>
+            <button class="action-btn" onclick="send('open_folder', { value: 'all' })">Aç</button>
           </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Video Klasörü</b><span id="dlDirVideosLbl" style="word-break:break-all;"></span></div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="action-btn primary" onclick="send('pick_download_folder', { value: 'videos' })">Değiştir...</button>
+            <button class="action-btn" onclick="send('open_folder', { value: 'videos' })">Aç</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Müzik Klasörü</b><span id="dlDirMusicLbl" style="word-break:break-all;"></span></div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="action-btn primary" onclick="send('pick_download_folder', { value: 'music' })">Değiştir...</button>
+            <button class="action-btn" onclick="send('open_folder', { value: 'music' })">Aç</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Manhwa / Manga Klasörü</b><span id="dlDirManhwaLbl" style="word-break:break-all;"></span></div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="action-btn primary" onclick="send('pick_download_folder', { value: 'manhwa' })">Değiştir...</button>
+            <button class="action-btn" onclick="send('open_folder', { value: 'manhwa' })">Aç</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>E-Kitap Klasörü</b><span id="dlDirEbooksLbl" style="word-break:break-all;"></span></div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="action-btn primary" onclick="send('pick_download_folder', { value: 'ebooks' })">Değiştir...</button>
+            <button class="action-btn" onclick="send('open_folder', { value: 'ebooks' })">Aç</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Varsayılan Klasörlere Sıfırla</b><span>Tüm indirme yollarını standart Downloads\Aether yapısına geri döndürür</span></div>
+          <button class="action-btn" onclick="send('reset_download_dirs')">Varsayılana Sıfırla</button>
         </div>
       </div>
     </section>
@@ -1437,7 +1480,15 @@ public static class SettingsPageGenerator
   document.getElementById('brandTitleInput').value = STATE.customBrandTitle || 'AETHER';
   document.getElementById('homeUrlInput').value = STATE.homeUrl || 'https://www.google.com';
   document.getElementById('subLangsInput').value = STATE.subtitleLangs || 'tr,en';
-  document.getElementById('dlDirLbl').textContent = STATE.downloadsDir || '';
+  function renderDownloadDirs(d) {
+    document.getElementById('dlDirLbl').textContent = d.downloadsDir || '';
+    document.getElementById('dlDirVideosLbl').textContent = d.dirVideos || '';
+    document.getElementById('dlDirMusicLbl').textContent = d.dirMusic || '';
+    document.getElementById('dlDirManhwaLbl').textContent = d.dirManhwa || '';
+    document.getElementById('dlDirEbooksLbl').textContent = d.dirEbooks || '';
+  }
+  window.updateDownloadDirs = renderDownloadDirs;
+  renderDownloadDirs(STATE);
 
   const boolMap = [
     ['tgVertical', 'verticalTabs'], ['tgBookmarks', 'showBookmarksBar'], ['tgSidebar', 'showSidebarRail'],
@@ -1449,7 +1500,7 @@ public static class SettingsPageGenerator
     ['tgAdBlock', 'shieldsAdBlock'], ['tgPopups', 'shieldsPopups'], ['tgAggPopups', 'shieldsAggressivePopups'], ['tgHttps', 'shieldsHttpsOnly'],
     ['tgCookieBanner', 'cookieBannerBlocker'], ['tgSponsorBlock', 'sponsorBlockEnabled'], ['tgStripTrack', 'stripTrackingParams'],
     ['tgAntiFp', 'antiFingerprint'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'],
-    ['tgSubs', 'autoDownloadSubtitles'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'],
+    ['tgSubs', 'autoDownloadSubtitles'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'], ['tgAskDl', 'askDownloadLocation'],
     ['tgSleepStartup', 'sleepOnStartup'], ['tgSleepAudio', 'sleepProtectAudioTabs'],
     ['tgSleepPinned', 'sleepProtectPinnedTabs'], ['tgSleepWs', 'sleepProtectActiveWorkspace'],
     ['tgSleepFade', 'sleepFadeVisual'],
@@ -1840,6 +1891,7 @@ public static class SettingsPageGenerator
     });
   }
   buildSeg('tabStyleSeg', [['brave', 'Brave Yuvarlak'], ['pill', 'Modern Hap'], ['minimal', 'Minimalist'], ['gx', 'Opera GX Neon']], 'tabStyle');
+  buildSeg('sidebarPosSeg', [['right', 'Sağ'], ['left', 'Sol'], ['top', 'Üst'], ['bottom', 'Alt']], 'sidebarPosition');
   buildSeg('iconStyleSeg', [['fluent', 'Win11 Fluent'], ['minimal', 'Minimalist'], ['classic', 'Klasik']], 'iconStyle');
   buildSeg('omniAlignSeg', [['left', 'Tam Genişlik'], ['center', 'Ortalanmış (Arc)']], 'omniboxAlign');
   buildSeg('tabWidthSeg', [[150, 'Dar (150px)'], [210, 'Standart (210px)'], [260, 'Geniş (260px)']], 'tabMaxWidth');

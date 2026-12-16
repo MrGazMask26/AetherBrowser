@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 
 namespace AetherV2.Core.Idm;
 
+public sealed record IdmSubtitleCandidate(string Url, string Label, string Language, string Referer);
+
 /// <summary>Browser session handed to the download engine (IDM-style: URL + Referer + User-Agent + Cookies).</summary>
 public sealed class IdmRequestContext
 {
@@ -21,6 +23,12 @@ public sealed class IdmRequestContext
     public Func<string, CancellationToken, Task<byte[]?>>? BrowserFetchAsync { get; set; }
     /// <summary>HLS playlists already captured directly from WebView2 responses (bypasses single-use/TLS blocks).</summary>
     public Dictionary<string, string> CachedPlaylists { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>External subtitle tracks (.vtt / .srt / .ass) captured from the page or player iframes.</summary>
+    public List<IdmSubtitleCandidate> SubtitleCandidates { get; } = [];
+    /// <summary>Preferred subtitle language codes (e.g. "tr,en").</summary>
+    public string PreferredSubLangs { get; set; } = "tr,en";
+    /// <summary>Whether to automatically fetch and embed subtitles into the output MP4/MKV.</summary>
+    public bool IncludeSubtitles { get; set; } = true;
 
     public IdmRequestContext Clone(string? newUrl = null)
     {
@@ -28,10 +36,13 @@ public sealed class IdmRequestContext
         {
             Url = newUrl ?? Url, Referer = Referer, UserAgent = UserAgent, Cookie = Cookie,
             CookieHost = string.IsNullOrEmpty(CookieHost) ? HostOf(Url) : CookieHost,
-            BrowserFetchAsync = BrowserFetchAsync
+            BrowserFetchAsync = BrowserFetchAsync,
+            PreferredSubLangs = PreferredSubLangs,
+            IncludeSubtitles = IncludeSubtitles
         };
         foreach (var kv in ExtraHeaders) c.ExtraHeaders[kv.Key] = kv.Value;
         foreach (var kv in CachedPlaylists) c.CachedPlaylists[kv.Key] = kv.Value;
+        c.SubtitleCandidates.AddRange(SubtitleCandidates);
         return c;
     }
 

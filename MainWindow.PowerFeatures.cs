@@ -640,7 +640,7 @@ public partial class MainWindow
             Filter = "Aether Profil Yedeği (*.aetherbackup)|*.aetherbackup",
             FileName = $"Aether_Backup_{DateTime.Now:yyyyMMdd_HHmm}.aetherbackup"
         };
-        if (sd.ShowDialog() != true) return;
+        if (sd.ShowDialog(this) != true) return;
         try
         {
             var json = System.Text.Json.JsonSerializer.Serialize(App.Settings.Data, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
@@ -658,7 +658,7 @@ public partial class MainWindow
             Title = "Aether Profil Yedeğini Geri Yükle",
             Filter = "Aether Profil Yedeği (*.aetherbackup;*.json)|*.aetherbackup;*.json"
         };
-        if (od.ShowDialog() != true) return;
+        if (od.ShowDialog(this) != true) return;
         try
         {
             var parsed = System.Text.Json.JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(od.FileName));
@@ -2503,27 +2503,64 @@ public partial class MainWindow
     }
 
     // ------------------------------------------------------------------
+    // Single-Instance Child Window Guard (Prevents duplicate tool windows!)
+    // ------------------------------------------------------------------
+    private T OpenOrFocusWindow<T>(Func<T> factory) where T : Window
+    {
+        var existing = Application.Current.Windows.OfType<T>().FirstOrDefault(w => w.IsLoaded || w.IsVisible);
+        if (existing != null)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            existing.Focus();
+            return existing;
+        }
+        var win = factory();
+        if (win.Owner == null && win != this) win.Owner = this;
+        win.Show();
+        return win;
+    }
+
+    // ------------------------------------------------------------------
     // Sidebar Studio Window Launchers (#1, #5, #12, #16, #17, #24, #26, #27, #29)
     // ------------------------------------------------------------------
     private void OpenExtensions_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveTab != null) new ExtensionsWindow(ActiveTab) { Owner = this }.Show();
+        if (ActiveTab != null) OpenOrFocusWindow(() => new ExtensionsWindow(ActiveTab));
     }
-    private void OpenVault_Click(object sender, RoutedEventArgs e) => new PasswordVaultWindow { Owner = this }.Show();
-    private void OpenGxControl_Click(object sender, RoutedEventArgs e) => new GxControlWindow(_tabs, SleepAllBackgroundTabs) { Owner = this }.Show();
+    private void OpenVault_Click(object sender, RoutedEventArgs e) =>
+        OpenOrFocusWindow(() => new PasswordVaultWindow());
+    private void OpenGxControl_Click(object sender, RoutedEventArgs e) =>
+        OpenOrFocusWindow(() => new GxControlWindow(
+            _tabs,
+            getActiveTab: () => ActiveTab,
+            sleepBg: SleepAllBackgroundTabs,
+            sleepOtherWorkspaces: () => SleepInactiveWorkspaces(manual: true),
+            wakeAll: () =>
+            {
+                foreach (var t in _tabs)
+                    if (t.IsSleeping) t.WakeTab();
+                RebuildTabStrips();
+            },
+            closeTab: t => { int idx = _tabs.IndexOf(t); if (idx >= 0) CloseTab(idx); },
+            onToggleTabSleep: t =>
+            {
+                if (t == ActiveTab) return;
+                if (t.IsSleeping) t.WakeTab(); else t.SleepTab();
+                RebuildTabStrips();
+            }));
     private void OpenNotes_Click(object sender, RoutedEventArgs e) =>
-        new NotesAndReadingWindow(ActiveTab?.CurrentUrl ?? "", ActiveTab?.CurrentTitle ?? "", u => AddNewTab(u, true)) { Owner = this }.Show();
-    private void OpenUserScripts() => new UserScriptsWindow { Owner = this }.Show();
-    private void OpenImportAndBackup() => new ImportAndBackupWindow(RebuildBookmarksBar) { Owner = this }.Show();
-    private void OpenRss_Click(object sender, RoutedEventArgs e) => new RssReaderWindow(u => AddNewTab(u, true)) { Owner = this }.Show();
+        OpenOrFocusWindow(() => new NotesAndReadingWindow(ActiveTab?.CurrentUrl ?? "", ActiveTab?.CurrentTitle ?? "", u => AddNewTab(u, true)));
+    private void OpenUserScripts() => OpenOrFocusWindow(() => new UserScriptsWindow());
+    private void OpenImportAndBackup() => OpenOrFocusWindow(() => new ImportAndBackupWindow(RebuildBookmarksBar));
+    private void OpenRss_Click(object sender, RoutedEventArgs e) => OpenOrFocusWindow(() => new RssReaderWindow(u => AddNewTab(u, true)));
     private void OpenAi_Click(object sender, RoutedEventArgs e) =>
-        new AiAssistantWindow(
+        OpenOrFocusWindow(() => new AiAssistantWindow(
             getPageContext: async () =>
             {
                 if (ActiveTab == null) return ("", "", "");
                 var txt = await ActiveTab.GetPageTextForAiAsync();
                 return (ActiveTab.CurrentTitle ?? "", ActiveTab.CurrentUrl ?? "", txt);
             },
-            onExecuteBrowserAction: ExecuteAgentCommand)
-        { Owner = this }.Show();
+            onExecuteBrowserAction: ExecuteAgentCommand));
 }

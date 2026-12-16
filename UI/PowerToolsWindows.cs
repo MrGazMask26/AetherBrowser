@@ -21,7 +21,7 @@ public class PeekPreviewWindow : Window
 
     public PeekPreviewWindow(string profileDir, string url)
     {
-        Title = "👁 Aether Peek Önizleme";
+        Title = "Aether — Peek Önizleme";
         Width = 960; Height = 640;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];
@@ -109,13 +109,13 @@ public class ExtensionsWindow : Window
         btnFolder.Click += async (_, _) =>
         {
             var dlg = new OpenFolderDialog { Title = "manifest.json içeren eklenti klasörünü seçin" };
-            if (dlg.ShowDialog() == true) await InstallLocalAsync(dlg.FolderName);
+            if (dlg.ShowDialog(this) == true) await InstallLocalAsync(dlg.FolderName);
         };
         var btnCrx = new Button { Content = "+ .CRX / .ZIP", Style = (Style)Application.Current.Resources["PillButton"], Height = 29, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0), ToolTip = "Yerel .crx, .zip veya .nex eklenti arşivi kur" };
         btnCrx.Click += async (_, _) =>
         {
             var dlg = new OpenFileDialog { Filter = "Eklenti Arşivleri (*.crx;*.zip;*.nex)|*.crx;*.zip;*.nex|Tümü|*.*" };
-            if (dlg.ShowDialog() == true) await InstallLocalAsync(dlg.FileName);
+            if (dlg.ShowDialog(this) == true) await InstallLocalAsync(dlg.FileName);
         };
         var btnEdgeStore = new Button { Content = "Edge Add-ons", Style = (Style)Application.Current.Resources["PillButton"], Height = 29, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0) };
         btnEdgeStore.Click += (_, _) =>
@@ -613,133 +613,594 @@ public class ExtensionPopupWindow : Window
     }
 }
 
-// #5 Encrypted Local Password Vault (AES-256-GCM)
+// #5 Encrypted Local Password Vault (AES-256-GCM / DPAPI) — Modern Card UI + Password Generator + Strength Meter + CSV Import/Export
 public class PasswordVaultWindow : Window
 {
-    private readonly ListBox _list;
+    private readonly StackPanel _cardsPanel;
     private readonly TextBox _search;
+    private readonly TextBlock _statsLbl;
+    private readonly TextBlock _statusLbl;
+    private readonly TextBox _tbSite;
+    private readonly TextBox _tbUser;
+    private readonly TextBox _tbPass;
+    private readonly Border _strengthBar;
+    private readonly TextBlock _strengthLbl;
+    private readonly Button _saveBtn;
+    private long _editingId = -1;
+    private bool _maskInput = true;
+    private string _rawInputPass = "";
 
     public PasswordVaultWindow()
     {
         Title = "Aether — Şifreli Şifre Kasası (AES-256-GCM)";
-        Width = 720; Height = 500;
+        Width = 820; Height = 580;
+        MinWidth = 680; MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];
         Foreground = Brushes.White;
-        SourceInitialized += (_, _) => Win11Dwm.ApplyWin11Frame(this, false);
 
-        var root = new DockPanel { Margin = new Thickness(16) };
-        var form = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-        form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        form.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        form.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var surface = (Brush)Application.Current.Resources["SurfaceBrush"];
+        var cardBg = (Brush)Application.Current.Resources["CardBrush"];
+        var line = (Brush)Application.Current.Resources["LineBrush"];
+        var accent = (Brush)Application.Current.Resources["Accent1Brush"];
+        var pillStyle = (Style)Application.Current.Resources["PillButton"];
+        var muted = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
 
-        var tbSite = new TextBox { Text = "site.com", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(6, 4, 6, 4), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White };
-        var tbUser = new TextBox { Text = "kullanici@mail.com", Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(6, 4, 6, 4), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White };
-        var tbPass = new PasswordBox { Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(6, 4, 6, 4), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White };
-        var btnAdd = new Button { Content = "+ Kaydet", Style = (Style)Application.Current.Resources["PillButton"] };
-        btnAdd.Click += (_, _) =>
-        {
-            if (string.IsNullOrWhiteSpace(tbSite.Text) || string.IsNullOrWhiteSpace(tbPass.Password)) return;
-            App.Vault.AddVaultEntry(tbSite.Text, tbUser.Text, tbPass.Password);
-            tbPass.Clear();
-            Refresh();
-        };
-        Grid.SetColumn(tbSite, 0); Grid.SetColumn(tbUser, 1); Grid.SetColumn(tbPass, 2); Grid.SetColumn(btnAdd, 3);
-        form.Children.Add(tbSite); form.Children.Add(tbUser); form.Children.Add(tbPass); form.Children.Add(btnAdd);
-        DockPanel.SetDock(form, Dock.Top);
+        var root = new DockPanel { Margin = new Thickness(18, 14, 18, 14) };
 
-        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        _search = new TextBox { Width = 240, Padding = new Thickness(6, 4, 6, 4), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, ToolTip = "Site veya kullanıcı ara" };
-        _search.TextChanged += (_, _) => Refresh();
-        var btns = new StackPanel { Orientation = Orientation.Horizontal };
-        var bCopy = new Button { Content = "📋 Şifreyi Kopyala", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 0) };
-        bCopy.Click += (_, _) => { if (_list?.SelectedItem is ListBoxItem li && li.Tag is VaultEntry v) { Clipboard.SetText(v.Password); MessageBox.Show($"'{v.Site}' şifresi panoya kopyalandı.", "Şifre Kasası"); } };
-        var bDel = new Button { Content = "🗑 Sil", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 0) };
-        bDel.Click += (_, _) => { if (_list?.SelectedItem is ListBoxItem li && li.Tag is VaultEntry v) { App.Vault.DeleteVaultEntry(v.Id); Refresh(); } };
-        var bExp = new Button { Content = "📤 CSV Dışa Aktar", Style = (Style)Application.Current.Resources["PillButton"] };
+        // Header
+        var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var titleSp = new StackPanel();
+        titleSp.Children.Add(new TextBlock { Text = "Şifreli Şifre Kasası", FontSize = 18, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
+        _statsLbl = new TextBlock { Text = "AES-256-GCM Yerel Şifreleme • 0 kayıt", FontSize = 11.5, Foreground = muted, Margin = new Thickness(0, 2, 0, 0) };
+        titleSp.Children.Add(_statsLbl);
+        hdr.Children.Add(titleSp);
+
+        var hdrBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var bImp = new Button { Content = "CSV İçe Aktar", Style = pillStyle, Margin = new Thickness(0, 0, 6, 0) };
+        bImp.Click += (_, _) => ImportCsv();
+        var bExp = new Button { Content = "CSV Dışa Aktar", Style = pillStyle };
         bExp.Click += (_, _) =>
         {
             var sd = new SaveFileDialog { FileName = "aether_passwords.csv", Filter = "CSV|*.csv" };
-            if (sd.ShowDialog() == true) { App.Vault.ExportVaultCsv(sd.FileName); MessageBox.Show("CSV olarak dışa aktarıldı.", "Şifre Kasası"); }
+            if (sd.ShowDialog(this) == true)
+            {
+                App.Vault.ExportVaultCsv(sd.FileName);
+                SetStatus($"CSV olarak dışa aktarıldı: {Path.GetFileName(sd.FileName)}", "#34D399");
+            }
         };
-        btns.Children.Add(bCopy); btns.Children.Add(bDel); btns.Children.Add(bExp);
-        DockPanel.SetDock(btns, Dock.Right);
-        bar.Children.Add(btns); bar.Children.Add(_search);
-        DockPanel.SetDock(bar, Dock.Top);
+        hdrBtns.Children.Add(bImp); hdrBtns.Children.Add(bExp);
+        DockPanel.SetDock(hdrBtns, Dock.Right);
+        hdr.Children.Insert(0, hdrBtns);
+        DockPanel.SetDock(hdr, Dock.Top);
 
-        _list = new ListBox { Background = (Brush)Application.Current.Resources["SurfaceBrush"], BorderBrush = (Brush)Application.Current.Resources["LineBrush"], Foreground = Brushes.White };
-        root.Children.Add(form); root.Children.Add(bar); root.Children.Add(_list);
+        // Add / Edit Form Card
+        var formCard = new Border { Background = surface, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 12) };
+        var formSp = new StackPanel();
+        var formGrid = new Grid();
+        formGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+        formGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+        formGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+        formGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _tbSite = MakeField("Site (ör. github.com)");
+        _tbUser = MakeField("Kullanıcı adı / E-posta");
+        _tbPass = MakeField("Şifre");
+        _tbPass.TextChanged += (_, _) =>
+        {
+            if (!_maskInput) _rawInputPass = _tbPass.Text;
+            else _rawInputPass = _tbPass.Text;
+            UpdateStrength(_rawInputPass);
+        };
+
+        var passDock = new DockPanel { Margin = new Thickness(0, 0, 8, 0) };
+        var bGen = new Button { Content = "Üret", Style = pillStyle, ToolTip = "18 karakterli güçlü rastgele şifre üret", Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(4, 0, 0, 0) };
+        bGen.Click += (_, _) =>
+        {
+            var generated = GenerateStrongPassword(18);
+            _maskInput = false;
+            _tbPass.Text = generated;
+            SetStatus("Güçlü 18 karakterli şifre üretildi.", "#A78BFA");
+        };
+        DockPanel.SetDock(bGen, Dock.Right);
+        passDock.Children.Add(bGen);
+        passDock.Children.Add(_tbPass);
+
+        _saveBtn = new Button
+        {
+            Content = "+ Kaydet",
+            Background = accent,
+            Foreground = Brushes.White,
+            FontWeight = FontWeights.SemiBold,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(14, 6, 14, 6),
+            Cursor = Cursors.Hand
+        };
+        _saveBtn.Click += (_, _) => SaveForm();
+
+        Grid.SetColumn(_tbSite, 0); Grid.SetColumn(_tbUser, 1); Grid.SetColumn(passDock, 2); Grid.SetColumn(_saveBtn, 3);
+        formGrid.Children.Add(_tbSite); formGrid.Children.Add(_tbUser); formGrid.Children.Add(passDock); formGrid.Children.Add(_saveBtn);
+        formSp.Children.Add(formGrid);
+
+        // Strength Meter Row
+        var strRow = new DockPanel { Margin = new Thickness(0, 7, 0, 0) };
+        _strengthLbl = new TextBlock { Text = "Şifre Gücü: —", FontSize = 10.5, Foreground = muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        DockPanel.SetDock(_strengthLbl, Dock.Left);
+        var track = new Border { Height = 5, CornerRadius = new CornerRadius(3), Background = (Brush)Application.Current.Resources["BgBrush"], VerticalAlignment = VerticalAlignment.Center };
+        _strengthBar = new Border { Height = 5, Width = 0, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, Background = Brushes.Transparent };
+        track.Child = _strengthBar;
+        strRow.Children.Add(_strengthLbl);
+        strRow.Children.Add(track);
+        formSp.Children.Add(strRow);
+
+        formCard.Child = formSp;
+        DockPanel.SetDock(formCard, Dock.Top);
+
+        // Search Row
+        var searchBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        _search = MakeField("Site veya kullanıcı adıyla anında ara...");
+        _search.Margin = new Thickness(0);
+        _search.TextChanged += (_, _) => Refresh();
+        searchBar.Children.Add(_search);
+        DockPanel.SetDock(searchBar, Dock.Top);
+
+        // Footer Status Bar
+        _statusLbl = new TextBlock { Text = "Kasa yerel DPAPI + AES-256-GCM ile korunuyor.", FontSize = 11, Foreground = muted, Margin = new Thickness(2, 8, 0, 0) };
+        DockPanel.SetDock(_statusLbl, Dock.Bottom);
+
+        // Cards Scroll List
+        _cardsPanel = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = _cardsPanel
+        };
+
+        root.Children.Add(hdr);
+        root.Children.Add(formCard);
+        root.Children.Add(searchBar);
+        root.Children.Add(_statusLbl);
+        root.Children.Add(scroll);
         Content = root;
+
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Refresh();
+    }
+
+    private TextBox MakeField(string tooltip) => new()
+    {
+        Margin = new Thickness(0, 0, 8, 0),
+        Padding = new Thickness(9, 6, 9, 6),
+        Background = (Brush)Application.Current.Resources["BgBrush"],
+        Foreground = Brushes.White,
+        CaretBrush = Brushes.White,
+        BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+        BorderThickness = new Thickness(1),
+        FontSize = 12,
+        ToolTip = tooltip
+    };
+
+    private void SaveForm()
+    {
+        var site = _tbSite.Text.Trim();
+        var user = _tbUser.Text.Trim();
+        var pass = _tbPass.Text;
+        if (string.IsNullOrWhiteSpace(site) || string.IsNullOrWhiteSpace(pass))
+        {
+            SetStatus("Site ve şifre alanları zorunludur.", "#F87171");
+            return;
+        }
+        if (_editingId > 0)
+        {
+            App.Vault.DeleteVaultEntry(_editingId);
+            _editingId = -1;
+            _saveBtn.Content = "+ Kaydet";
+        }
+        App.Vault.AddVaultEntry(site, user, pass);
+        _tbSite.Clear(); _tbUser.Clear(); _tbPass.Clear();
+        SetStatus($"'{site}' şifreli kasaya kaydedildi.", "#34D399");
+        Refresh();
+    }
+
+    private void ImportCsv()
+    {
+        var od = new OpenFileDialog { Title = "CSV Şifre Dosyası Seç (Chrome / Edge / Aether)", Filter = "CSV|*.csv" };
+        if (od.ShowDialog(this) != true) return;
+        int imported = 0;
+        try
+        {
+            foreach (var raw in File.ReadLines(od.FileName).Skip(1))
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var cols = raw.Split(',');
+                if (cols.Length < 3) continue;
+                string site = cols[0].Trim().Trim('"');
+                string user = cols[1].Trim().Trim('"');
+                string pass = cols[2].Trim().Trim('"');
+                // Chrome CSV format: name,url,username,password
+                if (cols.Length >= 4 && cols[1].Contains("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    site = cols[1].Trim().Trim('"');
+                    user = cols[2].Trim().Trim('"');
+                    pass = cols[3].Trim().Trim('"');
+                }
+                if (!string.IsNullOrWhiteSpace(site) && !string.IsNullOrWhiteSpace(pass))
+                {
+                    App.Vault.AddVaultEntry(site, user, pass);
+                    imported++;
+                }
+            }
+            SetStatus($"{imported} şifre kaydı içe aktarıldı.", "#34D399");
+            Refresh();
+        }
+        catch (Exception ex) { SetStatus($"İçe aktarma hatası: {ex.Message}", "#F87171"); }
+    }
+
+    private void UpdateStrength(string pass)
+    {
+        var (score, label, hex) = EvaluateStrength(pass);
+        _strengthLbl.Text = $"Şifre Gücü: {label}";
+        _strengthLbl.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        _strengthBar.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        _strengthBar.Width = score * 55;
+    }
+
+    private static (int Score, string Label, string Hex) EvaluateStrength(string p)
+    {
+        if (string.IsNullOrEmpty(p)) return (0, "—", "#64748B");
+        int s = 0;
+        if (p.Length >= 8) s++;
+        if (p.Length >= 13) s++;
+        if (p.Any(char.IsUpper) && p.Any(char.IsLower)) s++;
+        if (p.Any(char.IsDigit) && p.Any(c => !char.IsLetterOrDigit(c))) s++;
+        return s switch
+        {
+            <= 1 => (1, "Zayıf", "#EF4444"),
+            2 => (2, "Orta", "#F59E0B"),
+            3 => (3, "İyi", "#38BDF8"),
+            _ => (4, "Güçlü", "#10B981")
+        };
+    }
+
+    private static string GenerateStrongPassword(int len)
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*_-+";
+        var bytes = new byte[len];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+        var sb = new System.Text.StringBuilder(len);
+        for (int i = 0; i < len; i++) sb.Append(chars[bytes[i] % chars.Length]);
+        return sb.ToString();
+    }
+
+    private void SetStatus(string msg, string hex)
+    {
+        _statusLbl.Text = msg;
+        _statusLbl.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
     }
 
     private void Refresh()
     {
-        _list.Items.Clear();
-        foreach (var e in App.Vault.GetVaultEntries(_search.Text))
-            _list.Items.Add(new ListBoxItem { Content = $"🔐 {e.Site}   •   {e.Username}   •   ••••••••   ({e.UpdatedAt})", Tag = e });
+        _cardsPanel.Children.Clear();
+        var entries = App.Vault.GetVaultEntries(_search.Text);
+        int weakCount = entries.Count(e => EvaluateStrength(e.Password).Score <= 1);
+        _statsLbl.Text = $"AES-256-GCM Yerel Şifreleme • {entries.Count} kayıt" + (weakCount > 0 ? $" • {weakCount} zayıf şifre" : " • Tüm şifreler güvenli");
+
+        var cardBg = (Brush)Application.Current.Resources["CardBrush"];
+        var line = (Brush)Application.Current.Resources["LineBrush"];
+        var pillStyle = (Style)Application.Current.Resources["PillButton"];
+        var muted = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+
+        if (entries.Count == 0)
+        {
+            _cardsPanel.Children.Add(new TextBlock
+            {
+                Text = "Kayıtlı şifre bulunamadı. Yukarıdaki formdan yeni bir şifre ekleyebilir veya CSV içe aktarabilirsin.",
+                Foreground = muted, FontSize = 12, Margin = new Thickness(6, 20, 6, 0), HorizontalAlignment = HorizontalAlignment.Center
+            });
+            return;
+        }
+
+        foreach (var entry in entries)
+        {
+            var e = entry;
+            var (_, sLabel, sHex) = EvaluateStrength(e.Password);
+            var card = new Border
+            {
+                Background = cardBg, BorderBrush = line, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 7)
+            };
+            var dock = new DockPanel();
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            bool revealed = false;
+            var passLbl = new TextBlock { Text = "••••••••••••", Foreground = muted, FontSize = 11.5, FontFamily = new FontFamily("Consolas"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+
+            var bEye = new Button { Content = "Göster", Style = pillStyle, Padding = new Thickness(7, 3, 7, 3), FontSize = 10.5, Margin = new Thickness(0, 0, 4, 0) };
+            bEye.Click += (_, _) =>
+            {
+                revealed = !revealed;
+                passLbl.Text = revealed ? e.Password : "••••••••••••";
+                passLbl.Foreground = revealed ? Brushes.White : muted;
+                bEye.Content = revealed ? "Gizle" : "Göster";
+            };
+            var bCopyUser = new Button { Content = "Kullanıcı", Style = pillStyle, Padding = new Thickness(7, 3, 7, 3), FontSize = 10.5, Margin = new Thickness(0, 0, 4, 0), ToolTip = "Kullanıcı adını kopyala" };
+            bCopyUser.Click += (_, _) => { Clipboard.SetText(e.Username ?? ""); SetStatus($"'{e.Site}' kullanıcı adı kopyalandı.", "#38BDF8"); };
+
+            var bCopyPass = new Button { Content = "Şifre Kopyala", Style = pillStyle, Padding = new Thickness(8, 3, 8, 3), FontSize = 10.5, Margin = new Thickness(0, 0, 4, 0) };
+            bCopyPass.Click += (_, _) => { Clipboard.SetText(e.Password); SetStatus($"'{e.Site}' şifresi panoya kopyalandı.", "#34D399"); };
+
+            var bEdit = new Button { Content = "Düzenle", Style = pillStyle, Padding = new Thickness(7, 3, 7, 3), FontSize = 10.5, Margin = new Thickness(0, 0, 4, 0) };
+            bEdit.Click += (_, _) =>
+            {
+                _editingId = e.Id;
+                _tbSite.Text = e.Site;
+                _tbUser.Text = e.Username;
+                _tbPass.Text = e.Password;
+                _saveBtn.Content = "Güncelle";
+                SetStatus($"'{e.Site}' düzenleniyor...", "#A78BFA");
+            };
+
+            var bDel = new Button { Content = "Sil", Style = pillStyle, Padding = new Thickness(7, 3, 7, 3), FontSize = 10.5, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F87171")) };
+            bDel.Click += (_, _) =>
+            {
+                App.Vault.DeleteVaultEntry(e.Id);
+                SetStatus($"'{e.Site}' kasadan silindi.", "#F87171");
+                Refresh();
+            };
+
+            actions.Children.Add(passLbl);
+            actions.Children.Add(bEye);
+            actions.Children.Add(bCopyUser);
+            actions.Children.Add(bCopyPass);
+            actions.Children.Add(bEdit);
+            actions.Children.Add(bDel);
+            DockPanel.SetDock(actions, Dock.Right);
+            dock.Children.Add(actions);
+
+            // Left info
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var initial = string.IsNullOrWhiteSpace(e.Site) ? "?" : e.Site.Trim().ToUpperInvariant()[0].ToString();
+            var avatar = new Border
+            {
+                Width = 32, Height = 32, CornerRadius = new CornerRadius(8),
+                Background = (Brush)Application.Current.Resources["Accent1Brush"],
+                Margin = new Thickness(0, 0, 10, 0),
+                Child = new TextBlock { Text = initial, Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            };
+            left.Children.Add(avatar);
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var topLine = new StackPanel { Orientation = Orientation.Horizontal };
+            topLine.Children.Add(new TextBlock { Text = e.Site, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White, Margin = new Thickness(0, 0, 8, 0) });
+            topLine.Children.Add(new Border
+            {
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(sHex)),
+                CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1, 5, 1), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = sLabel, Foreground = Brushes.White, FontSize = 9.5, FontWeight = FontWeights.Bold }
+            });
+            info.Children.Add(topLine);
+            info.Children.Add(new TextBlock { Text = $"{e.Username}  •  {e.UpdatedAt}", FontSize = 11, Foreground = muted, Margin = new Thickness(0, 2, 0, 0) });
+            left.Children.Add(info);
+            dock.Children.Add(left);
+
+            card.Child = dock;
+            _cardsPanel.Children.Add(card);
+        }
     }
 }
 
-// #12 Opera GX Resource Monitor & Network Limiter
+// #12 Aether GX Control — Modern RAM, Workspace Sleep, Eco Mode, Auto Game Mode & Network/IDM Limiter
 public class GxControlWindow : Window
 {
     private readonly List<BrowserTab> _tabs;
+    private readonly Func<BrowserTab?> _getActiveTab;
     private readonly Action _sleepBg;
-    private readonly ListBox _list;
+    private readonly Action _sleepOtherWorkspaces;
+    private readonly Action _wakeAll;
+    private readonly Action<BrowserTab> _closeTab;
+    private readonly Action<BrowserTab> _toggleTabSleep;
+    private readonly StackPanel _tabsPanel;
+    private readonly TextBlock _kpiRam;
+    private readonly TextBlock _kpiTabs;
+    private readonly TextBlock _kpiMode;
+    private readonly TextBlock _kpiSpeed;
+    private readonly TextBlock _statusLbl;
 
-    public GxControlWindow(List<BrowserTab> tabs, Action sleepBg)
+    public GxControlWindow(
+        List<BrowserTab> tabs,
+        Func<BrowserTab?> getActiveTab,
+        Action sleepBg,
+        Action sleepOtherWorkspaces,
+        Action wakeAll,
+        Action<BrowserTab> closeTab,
+        Action<BrowserTab> onToggleTabSleep)
     {
-        _tabs = tabs; _sleepBg = sleepBg;
-        Title = "⚡ Aether GX Control — RAM & Ağ Limitörü";
-        Width = 620; Height = 460;
+        _tabs = tabs;
+        _getActiveTab = getActiveTab;
+        _sleepBg = sleepBg;
+        _sleepOtherWorkspaces = sleepOtherWorkspaces;
+        _wakeAll = wakeAll;
+        _closeTab = closeTab;
+        _toggleTabSleep = onToggleTabSleep;
+
+        Title = "Aether — GX Control (RAM, Uyku & Ağ Merkezi)";
+        Width = 780; Height = 580;
+        MinWidth = 660; MinHeight = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];
         Foreground = Brushes.White;
-        SourceInitialized += (_, _) => Win11Dwm.ApplyWin11Frame(this, false);
 
-        var root = new DockPanel { Margin = new Thickness(16) };
-        var top = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var bRef = new Button { Content = "↻ Bellek Tara", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 6) };
-        bRef.Click += async (_, _) => await RefreshAsync();
-        var bGc = new Button { Content = "🧹 V8 Garbage Collect", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 6) };
-        bGc.Click += async (_, _) => { foreach (var t in _tabs) await t.CollectGarbageAsync(); await RefreshAsync(); };
-        var bSleep = new Button { Content = "💤 Arka Plan Sekmelerini Uyut", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 6) };
-        bSleep.Click += async (_, _) => { _sleepBg(); await RefreshAsync(); };
-        top.Children.Add(bRef); top.Children.Add(bGc); top.Children.Add(bSleep);
+        var surface = (Brush)Application.Current.Resources["SurfaceBrush"];
+        var cardBg = (Brush)Application.Current.Resources["CardBrush"];
+        var line = (Brush)Application.Current.Resources["LineBrush"];
+        var pillStyle = (Style)Application.Current.Resources["PillButton"];
+        var muted = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
 
-        var netBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-        netBar.Children.Add(new TextBlock { Text = "🌐 Ağ Limitörü: ", VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")), Margin = new Thickness(0, 0, 6, 0) });
-        foreach (var (lbl, mode) in new[] { ("Sınırsız", "none"), ("4G", "4g"), ("3G", "3g"), ("Yavaş (50KB/s)", "slow") })
+        var root = new DockPanel { Margin = new Thickness(18, 14, 18, 14) };
+
+        // KPI Row (4 Live Cards)
+        var kpiGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        for (int i = 0; i < 4; i++) kpiGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Border MakeKpi(string label, out TextBlock valLbl, string accentHex, int col)
         {
-            var b = new Button { Content = lbl, Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 5, 0) };
-            var m = mode;
-            b.Click += async (_, _) => { foreach (var t in _tabs) await t.SetNetworkThrottleAsync(m); MessageBox.Show($"Ağ profili uygulandı: {lbl}", "GX Control"); };
-            netBar.Children.Add(b);
+            valLbl = new TextBlock { Text = "—", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(accentHex)), Margin = new Thickness(0, 2, 0, 0) };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = muted });
+            sp.Children.Add(valLbl);
+            var b = new Border { Background = surface, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(col == 0 ? 0 : 6, 0, 0, 0), Child = sp };
+            Grid.SetColumn(b, col);
+            return b;
         }
+        kpiGrid.Children.Add(MakeKpi("Süreç + JS Belleği", out _kpiRam, "#38BDF8", 0));
+        kpiGrid.Children.Add(MakeKpi("Canlı / Uyuyan Sekme", out _kpiTabs, "#A78BFA", 1));
+        kpiGrid.Children.Add(MakeKpi("Aktif Mod & Eko", out _kpiMode, "#34D399", 2));
+        kpiGrid.Children.Add(MakeKpi("IDM Hız Limiti", out _kpiSpeed, "#F59E0B", 3));
+        DockPanel.SetDock(kpiGrid, Dock.Top);
 
-        DockPanel.SetDock(top, Dock.Top);
-        DockPanel.SetDock(netBar, Dock.Top);
-        _list = new ListBox { Background = (Brush)Application.Current.Resources["SurfaceBrush"], BorderBrush = (Brush)Application.Current.Resources["LineBrush"], Foreground = Brushes.White };
-        root.Children.Add(top); root.Children.Add(netBar); root.Children.Add(_list);
+        // Quick Actions + Live Switches Card
+        var ctrlCard = new Border { Background = surface, BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(11), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 12) };
+        var ctrlSp = new StackPanel();
+
+        var actionRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        void AddAct(string txt, Func<Task> fn)
+        {
+            var b = new Button { Content = txt, Style = pillStyle, Margin = new Thickness(0, 0, 6, 4) };
+            b.Click += async (_, _) => { await fn(); };
+            actionRow.Children.Add(b);
+        }
+        AddAct("↻ Yenile", RefreshAsync);
+        AddAct("V8 Bellek Temizle (GC)", async () => { foreach (var t in _tabs.Where(x => !x.IsSleeping)) await t.CollectGarbageAsync(); SetStatus("Tüm aktif sekmelerde V8 bellek temizlendi.", "#34D399"); await RefreshAsync(); });
+        AddAct("Diğer Alanları Uyut", async () => { _sleepOtherWorkspaces(); SetStatus("Diğer çalışma alanlarındaki sekmeler uykuya alındı.", "#A78BFA"); await RefreshAsync(); });
+        AddAct("Tüm Arka Planı Uyut", async () => { _sleepBg(); SetStatus("Tüm arka plan sekmeleri uykuya alındı.", "#A78BFA"); await RefreshAsync(); });
+        AddAct("Tümünü Uyandır", async () => { _wakeAll(); SetStatus("Uyuyan sekmeler uyandırıldı.", "#38BDF8"); await RefreshAsync(); });
+        ctrlSp.Children.Add(actionRow);
+
+        // Live Toggles synced with App.Settings
+        var d = App.Settings.Data;
+        var toggleRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var chkEco = new CheckBox { Content = "Eko Modu (Düşük RAM & GPU)", IsChecked = d.EcoMode, Margin = new Thickness(0, 0, 16, 4), FontSize = 11.5 };
+        chkEco.Click += (_, _) => { d.EcoMode = chkEco.IsChecked == true; App.Settings.Save(); SetStatus("Eko Modu güncellendi.", "#34D399"); _ = RefreshAsync(); };
+        var chkGame = new CheckBox { Content = "Otomatik Oyun Algılama", IsChecked = d.AutoGameModeEnabled, Margin = new Thickness(0, 0, 16, 4), FontSize = 11.5 };
+        chkGame.Click += (_, _) => { d.AutoGameModeEnabled = chkGame.IsChecked == true; App.Settings.Save(); SetStatus("Otomatik Oyun Algılama güncellendi.", "#34D399"); };
+        var chkAutoWs = new CheckBox { Content = "Alan Değiştirince Diğerlerini Uyut", IsChecked = d.AutoSleepInactiveWorkspaces, Margin = new Thickness(0, 0, 0, 4), FontSize = 11.5 };
+        chkAutoWs.Click += (_, _) => { d.AutoSleepInactiveWorkspaces = chkAutoWs.IsChecked == true; App.Settings.Save(); SetStatus("Çalışma alanı otomatik uyutma güncellendi.", "#34D399"); };
+        toggleRow.Children.Add(chkEco); toggleRow.Children.Add(chkGame); toggleRow.Children.Add(chkAutoWs);
+        ctrlSp.Children.Add(toggleRow);
+
+        // IDM Speed Limiter + Tab Network Throttle
+        var limRow = new WrapPanel();
+        limRow.Children.Add(new TextBlock { Text = "IDM Hız Limiti: ", VerticalAlignment = VerticalAlignment.Center, Foreground = muted, FontSize = 11.5, Margin = new Thickness(0, 0, 6, 4) });
+        foreach (var (lbl, kbps) in new[] { ("Sınırsız", 0), ("2 MB/s", 2048), ("5 MB/s", 5120), ("10 MB/s", 10240) })
+        {
+            var b = new Button { Content = lbl, Style = pillStyle, Margin = new Thickness(0, 0, 5, 4), Padding = new Thickness(8, 3, 8, 3), FontSize = 11 };
+            int k = kbps;
+            b.Click += (_, _) => { d.IdmSpeedLimitKBps = k; App.Settings.Save(); SetStatus($"IDM indirme hız limiti: {lbl}", "#F59E0B"); _ = RefreshAsync(); };
+            limRow.Children.Add(b);
+        }
+        limRow.Children.Add(new TextBlock { Text = "   |   Sekme Ağ Profili: ", VerticalAlignment = VerticalAlignment.Center, Foreground = muted, FontSize = 11.5, Margin = new Thickness(4, 0, 6, 4) });
+        foreach (var (lbl, mode) in new[] { ("Sınırsız", "none"), ("4G", "4g"), ("3G", "3g"), ("50 KB/s", "slow") })
+        {
+            var b = new Button { Content = lbl, Style = pillStyle, Margin = new Thickness(0, 0, 5, 4), Padding = new Thickness(8, 3, 8, 3), FontSize = 11 };
+            string m = mode;
+            b.Click += async (_, _) =>
+            {
+                foreach (var t in _tabs.Where(x => !x.IsSleeping)) await t.SetNetworkThrottleAsync(m);
+                SetStatus($"Sekme ağ profili uygulandı: {lbl}", "#38BDF8");
+            };
+            limRow.Children.Add(b);
+        }
+        ctrlSp.Children.Add(limRow);
+        ctrlCard.Child = ctrlSp;
+        DockPanel.SetDock(ctrlCard, Dock.Top);
+
+        _statusLbl = new TextBlock { Text = "Hazır — tüm canlı değerler Aether ayarlarıyla senkronizedir.", FontSize = 11, Foreground = muted, Margin = new Thickness(2, 8, 0, 0) };
+        DockPanel.SetDock(_statusLbl, Dock.Bottom);
+
+        _tabsPanel = new StackPanel();
+        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _tabsPanel };
+
+        root.Children.Add(kpiGrid);
+        root.Children.Add(ctrlCard);
+        root.Children.Add(_statusLbl);
+        root.Children.Add(scroll);
         Content = root;
+
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Loaded += async (_, _) => await RefreshAsync();
+    }
+
+    private void SetStatus(string msg, string hex)
+    {
+        _statusLbl.Text = msg;
+        _statusLbl.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
     }
 
     private async Task RefreshAsync()
     {
-        _list.Items.Clear();
-        double total = 0;
-        foreach (var t in _tabs)
+        _tabsPanel.Children.Clear();
+        var active = _getActiveTab();
+        double totalJs = 0;
+        int sleeping = 0;
+
+        var cardBg = (Brush)Application.Current.Resources["CardBrush"];
+        var line = (Brush)Application.Current.Resources["LineBrush"];
+        var pillStyle = (Style)Application.Current.Resources["PillButton"];
+        var muted = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+
+        foreach (var tab in _tabs.ToList())
         {
+            var t = tab;
+            if (t.IsSleeping) sleeping++;
             double mb = t.IsSleeping ? 0 : await t.GetJsMemoryMbAsync();
-            total += mb;
-            var status = t.IsSleeping ? "💤 Uyuyor (0 MB)" : $"{mb:F1} MB JS Heap";
-            _list.Items.Add(new ListBoxItem { Content = $"[{status}]  {t.CurrentTitle}" });
+            totalJs += mb;
+
+            var card = new Border
+            {
+                Background = cardBg, BorderBrush = t == active ? (Brush)Application.Current.Resources["AccentBrightBrush"] : line,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 6)
+            };
+            var dock = new DockPanel();
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            right.Children.Add(new TextBlock
+            {
+                Text = t.IsSleeping ? "Uyuyor (0 MB)" : $"{mb:F1} MB JS",
+                Foreground = t.IsSleeping ? muted : new SolidColorBrush((Color)ColorConverter.ConvertFromString(mb > 120 ? "#F87171" : "#38BDF8")),
+                FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
+            });
+
+            if (t != active)
+            {
+                var bSleep = new Button { Content = t.IsSleeping ? "Uyandır" : "Uyut", Style = pillStyle, Padding = new Thickness(7, 2, 7, 2), FontSize = 10.5, Margin = new Thickness(0, 0, 4, 0) };
+                bSleep.Click += async (_, _) => { _toggleTabSleep(t); await RefreshAsync(); };
+                right.Children.Add(bSleep);
+            }
+            var bClose = new Button { Content = "Kapat", Style = pillStyle, Padding = new Thickness(7, 2, 7, 2), FontSize = 10.5, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F87171")) };
+            bClose.Click += async (_, _) => { _closeTab(t); await RefreshAsync(); };
+            right.Children.Add(bClose);
+
+            DockPanel.SetDock(right, Dock.Right);
+            dock.Children.Add(right);
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var wsTag = string.IsNullOrWhiteSpace(t.ContainerName) ? t.WorkspaceId : $"{t.WorkspaceId} • {t.ContainerName}";
+            info.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(t.CurrentTitle) ? t.CurrentUrl : t.CurrentTitle, Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            info.Children.Add(new TextBlock { Text = $"{wsTag}" + (t == active ? " • Aktif Sekme" : "") + (t.IsAudible ? " • Ses Çalıyor" : ""), Foreground = muted, FontSize = 10.5, Margin = new Thickness(0, 1, 0, 0) });
+            dock.Children.Add(info);
+
+            card.Child = dock;
+            _tabsPanel.Children.Add(card);
         }
-        _list.Items.Insert(0, new ListBoxItem { Content = $"📊 Toplam Aktif Sekme JS Belleği: {total:F1} MB ({_tabs.Count} sekme)", FontWeight = FontWeights.Bold });
+
+        double procMb = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0);
+        _kpiRam.Text = $"{procMb:F0} MB + {totalJs:F0} JS";
+        _kpiTabs.Text = $"{_tabs.Count - sleeping} / {sleeping} ({_tabs.Count})";
+        var d = App.Settings.Data;
+        var modeName = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(d.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase))?.Name ?? "Normal";
+        _kpiMode.Text = modeName + (d.EcoMode ? " • Eko" : "");
+        _kpiSpeed.Text = d.IdmSpeedLimitKBps <= 0 ? "Sınırsız" : $"{d.IdmSpeedLimitKBps / 1024.0:0.#} MB/s";
     }
 }
 
@@ -751,7 +1212,7 @@ public class NotesAndReadingWindow : Window
 
     public NotesAndReadingWindow(string currentUrl, string currentTitle, Action<string> openUrl)
     {
-        Title = "📝 Notlar & Çevrimdışı Okuma Listesi";
+        Title = "Aether — Notlar & Çevrimdışı Okuma Listesi";
         Width = 740; Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];
@@ -817,7 +1278,7 @@ public class UserScriptsWindow : Window
 
     public UserScriptsWindow()
     {
-        Title = "📜 UserScript & Özel CSS Stüdyosu";
+        Title = "Aether — UserScript & Özel CSS Stüdyosu";
         Width = 720; Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];
@@ -871,7 +1332,7 @@ public class ImportAndBackupWindow : Window
 {
     public ImportAndBackupWindow(Action onBookmarksUpdated)
     {
-        Title = "📦 Tarayıcı İçe Aktarma & Şifreli (E2EE) Yedekleme";
+        Title = "Aether — İçe Aktarma & Şifreli (E2EE) Yedekleme";
         Width = 600; Height = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];
@@ -936,7 +1397,7 @@ public class RssReaderWindow : Window
 
     public RssReaderWindow(Action<string> openUrl)
     {
-        Title = "📡 Aether RSS / Atom Haber & Manga Takipçisi";
+        Title = "Aether — RSS / Atom Haber & Manga Takipçisi";
         Width = 740; Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = (Brush)Application.Current.Resources["BgBrush"];

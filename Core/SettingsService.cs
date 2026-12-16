@@ -264,6 +264,7 @@ public class SettingsData
     public string HomeUrl { get; set; } = "https://www.google.com";
     public bool ShowBookmarksBar { get; set; } = true;
     public bool ShowSidebarRail { get; set; } = true;
+    public string SidebarPosition { get; set; } = "right"; // right | left | top | bottom
     public bool VerticalTabs { get; set; } = false;
     public bool CompactMode { get; set; } = false;
     public bool ShieldsAdBlock { get; set; } = true;
@@ -389,11 +390,12 @@ public class SettingsData
     public string DirMusic { get; set; } = "";
     public string DirManhwa { get; set; } = "";
     public string DirEbooks { get; set; } = "";
+    public bool AskDownloadLocation { get; set; } = false;
     public string DefaultVideoQuality { get; set; } = "best"; // best | 2160 | 1080 | 720 | 480 | 360
     public int IdmSpeedLimitKBps { get; set; } = 0; // 0 = unlimited, 2048 = 2 MB/s, 5120 = 5 MB/s, 10240 = 10 MB/s
     public string GitHubUpdateRepo { get; set; } = "MrGazMask26/AetherBrowser";
     public string UiLanguage { get; set; } = "auto"; // auto | tr | en | de | es | fr | ru
-    public bool AutoDownloadSubtitles { get; set; } = false;
+    public bool AutoDownloadSubtitles { get; set; } = true;
     public string SubtitleLangs { get; set; } = "tr,en";
     public int ParallelFragments { get; set; } = 12;
     public bool ManhwaPackCbz { get; set; } = true;
@@ -554,6 +556,31 @@ public class SettingsService
         if (string.IsNullOrWhiteSpace(Data.DirMusic)) Data.DirMusic = Path.Combine(Data.DownloadsDir, "Muzik");
         if (string.IsNullOrWhiteSpace(Data.DirManhwa)) Data.DirManhwa = Path.Combine(Data.DownloadsDir, "Manhwa");
         if (string.IsNullOrWhiteSpace(Data.DirEbooks)) Data.DirEbooks = Path.Combine(Data.DownloadsDir, "E-Kitap");
+    }
+
+    public void ResetDownloadDirsToDefault()
+    {
+        var defaultDl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Aether");
+        Data.DownloadsDir = defaultDl;
+        Data.DirVideos = Path.Combine(defaultDl, "Videolar");
+        Data.DirMusic = Path.Combine(defaultDl, "Muzik");
+        Data.DirManhwa = Path.Combine(defaultDl, "Manhwa");
+        Data.DirEbooks = Path.Combine(defaultDl, "E-Kitap");
+        Save();
+    }
+
+    public string ResolveDownloadDirForFile(string fileName)
+    {
+        EnsureDownloadDirs();
+        var ext = Path.GetExtension(fileName ?? "").ToLowerInvariant();
+        return ext switch
+        {
+            ".mp4" or ".mkv" or ".webm" or ".mov" or ".avi" or ".ts" => Data.DirVideos,
+            ".mp3" or ".m4a" or ".flac" or ".ogg" or ".opus" or ".wav" or ".aac" => Data.DirMusic,
+            ".cbz" or ".cbr" => Data.DirManhwa,
+            ".epub" or ".pdf" or ".mobi" => Data.DirEbooks,
+            _ => Data.DownloadsDir
+        };
     }
 
     public static ThemePreset GetTheme(string name)

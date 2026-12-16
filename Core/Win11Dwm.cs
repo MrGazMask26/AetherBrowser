@@ -43,6 +43,21 @@ public static class Win11Dwm
 
     public static bool IsLeftMouseButtonDown() => (GetAsyncKeyState(0x01) & 0x8000) != 0;
 
+    /// <summary>Applies native Windows 11 dark titlebar and rounded corners to any WPF Window.</summary>
+    public static void ApplyDarkTitleBar(Window window)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int dark = 1;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            int round = DWMWCP_ROUND;
+            _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+        }
+        catch { }
+    }
+
     /// <summary>
     /// Writes Windows 10/11 per-app GPU preference (HKCU\Software\Microsoft\DirectX\UserGpuPreferences)
     /// for both Aether.exe and Edge WebView2 (msedgewebview2.exe):

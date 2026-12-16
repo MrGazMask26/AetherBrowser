@@ -162,6 +162,7 @@ public class BrowserTab : Grid
     public List<CapturedMediaItem> CapturedVideos { get; } = [];
     private readonly HashSet<string> _capturedUrlSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _cachedHlsPlaylists = new(StringComparer.OrdinalIgnoreCase);
+    private string _lastCapturedHlsUrl = "";
 
     public Dictionary<string, string> GetCachedHlsPlaylistsSnapshot() =>
         new(_cachedHlsPlaylists, StringComparer.OrdinalIgnoreCase);
@@ -613,13 +614,49 @@ public class BrowserTab : Grid
             {
                 try
                 {
-                    Directory.CreateDirectory(App.Settings.Data.DownloadsDir);
                     var fileName = Path.GetFileName(args.ResultFilePath);
+                    var targetDir = App.Settings.ResolveDownloadDirForFile(fileName);
+                    Directory.CreateDirectory(targetDir);
+
+                    if (App.Settings.Data.AskDownloadLocation)
+                    {
+                        var deferral = args.GetDeferral();
+                        var op = args.DownloadOperation;
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            try
+                            {
+                                var sfd = new Microsoft.Win32.SaveFileDialog
+                                {
+                                    Title = "İndirme Konumunu Seç",
+                                    InitialDirectory = targetDir,
+                                    FileName = string.IsNullOrWhiteSpace(fileName) ? "dosya" : fileName,
+                                    Filter = "Tüm Dosyalar (*.*)|*.*"
+                                };
+                                if (sfd.ShowDialog(Window.GetWindow(this)) == true && !string.IsNullOrWhiteSpace(sfd.FileName))
+                                {
+                                    var chosenDir = Path.GetDirectoryName(sfd.FileName);
+                                    if (!string.IsNullOrWhiteSpace(chosenDir)) Directory.CreateDirectory(chosenDir);
+                                    args.ResultFilePath = sfd.FileName;
+                                    args.Handled = true;
+                                    NativeDownloadStarted?.Invoke(this, op);
+                                }
+                                else
+                                {
+                                    args.Cancel = true;
+                                }
+                            }
+                            catch { args.Cancel = true; }
+                            finally { deferral.Complete(); }
+                        });
+                        return;
+                    }
+
                     if (!string.IsNullOrWhiteSpace(fileName))
-                        args.ResultFilePath = Path.Combine(App.Settings.Data.DownloadsDir, fileName);
+                        args.ResultFilePath = Path.Combine(targetDir, fileName);
                     args.Handled = true;
-                    var op = args.DownloadOperation;
-                    Dispatcher.BeginInvoke(() => NativeDownloadStarted?.Invoke(this, op));
+                    var downloadOp = args.DownloadOperation;
+                    Dispatcher.BeginInvoke(() => NativeDownloadStarted?.Invoke(this, downloadOp));
                 }
                 catch { }
             };
@@ -772,6 +809,7 @@ public class BrowserTab : Grid
                     {
                         var respRef = args.Response;
                         var capUrl = reqUrl;
+                        _lastCapturedHlsUrl = capUrl;
                         _ = Task.Run(async () =>
                         {
                             try
@@ -946,6 +984,8 @@ public class BrowserTab : Grid
             || url.Contains(".ogg", StringComparison.OrdinalIgnoreCase)
             || url.Contains(".vtt", StringComparison.OrdinalIgnoreCase)
             || url.Contains(".srt", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".ass", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(".ssa", StringComparison.OrdinalIgnoreCase)
             || url.Contains(".pdf", StringComparison.OrdinalIgnoreCase)
             || url.Contains(".epub", StringComparison.OrdinalIgnoreCase)
             || url.Contains("videoplayback", StringComparison.OrdinalIgnoreCase);
@@ -1056,6 +1096,52 @@ public class BrowserTab : Grid
                 var vUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
                 if (!string.IsNullOrWhiteSpace(vUrl) && vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     DetectMediaUrl(vUrl, CoreWebView2WebResourceContext.Media, CurrentUrl, "video/mp4", 0);
+            }
+            else if (type == "sub_detected")
+            {
+                var subUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                var pageUrl = root.TryGetProperty("pageUrl", out var pp) ? (pp.GetString() ?? "") : CurrentUrl;
+                var label = root.TryGetProperty("label", out var lp) ? (lp.GetString() ?? "") : "";
+                var lang = root.TryGetProperty("lang", out var lgp) ? (lgp.GetString() ?? "") : "";
+                if (!string.IsNullOrWhiteSpace(subUrl) && subUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    DetectMediaUrl(subUrl, CoreWebView2WebResourceContext.Fetch, string.IsNullOrWhiteSpace(pageUrl) ? CurrentUrl : pageUrl, "text/vtt", 0);
+                    if (!string.IsNullOrWhiteSpace(label) || !string.IsNullOrWhiteSpace(lang))
+                    {
+                        var idx = CapturedVideos.FindIndex(v => v.Url.Equals(subUrl, StringComparison.OrdinalIgnoreCase));
+                        if (idx >= 0)
+                        {
+                            var found = CapturedVideos[idx];
+                            var tag = string.IsNullOrWhiteSpace(label) ? lang : (string.IsNullOrWhiteSpace(lang) ? label : $"{label} ({lang})");
+                            CapturedVideos[idx] = found with { Title = $"{tag} - {found.Title}" };
+                        }
+                    }
+                }
+            }
+            else if (type == "hls_decrypted")
+            {
+                var body = root.TryGetProperty("body", out var bp) ? (bp.GetString() ?? "") : "";
+                var hintUrl = root.TryGetProperty("hintUrl", out var hp) ? (hp.GetString() ?? "") : "";
+                var pageUrl = root.TryGetProperty("pageUrl", out var pp) ? (pp.GetString() ?? "") : "";
+                if (!string.IsNullOrWhiteSpace(body) && body.Contains("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_cachedHlsPlaylists.Count > 32) _cachedHlsPlaylists.Clear();
+                    bool isMaster = body.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase);
+                    bool isMedia = body.Contains("#EXTINF", StringComparison.OrdinalIgnoreCase);
+                    if (isMaster) _cachedHlsPlaylists["__decrypted_master__"] = body;
+                    if (isMedia) _cachedHlsPlaylists["__decrypted_media__"] = body;
+                    if (!string.IsNullOrWhiteSpace(hintUrl) && hintUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _cachedHlsPlaylists[hintUrl] = body;
+                        _cachedHlsPlaylists["__decrypted_base__"] = hintUrl;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(pageUrl) && pageUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _cachedHlsPlaylists.TryAdd("__decrypted_base__", pageUrl);
+                    }
+                    if (!string.IsNullOrWhiteSpace(_lastCapturedHlsUrl) && !_cachedHlsPlaylists.ContainsKey(_lastCapturedHlsUrl))
+                        _cachedHlsPlaylists[_lastCapturedHlsUrl] = body;
+                }
             }
             else if (type == "open_tab")
             {
@@ -2974,10 +3060,138 @@ public class BrowserTab : Grid
                 list.forEach(applyTo);
             };
             window.addEventListener('message', e => {
-                if (e.data && typeof e.data === 'object' && typeof e.data.__aetherSetVol === 'number') {
-                    applyAll(e.data.__aetherSetVol);
+                if (e.data && typeof e.data === 'object') {
+                    if (typeof e.data.__aetherSetVol === 'number') {
+                        applyAll(e.data.__aetherSetVol);
+                    } else if (e.data.__aetherHlsDecrypted && window === window.top && typeof e.data.body === 'string') {
+                        post({ type: 'hls_decrypted', body: e.data.body, hintUrl: e.data.hintUrl || '', pageUrl: e.data.pageUrl || '' });
+                    } else if (e.data.__aetherSubDetected && window === window.top && typeof e.data.url === 'string') {
+                        post({ type: 'sub_detected', url: e.data.url, label: e.data.label || '', lang: e.data.lang || '', pageUrl: e.data.pageUrl || '' });
+                    }
                 }
             });
+
+            // 5. Decrypted HLS (#EXTM3U) Sniffer — captures JS-decrypted/obfuscated playlists in top-level & cross-origin player iframes
+            (function() {
+                const seenHls = new Set();
+                function emitHls(txt, hintUrl) {
+                    if (typeof txt !== 'string' || txt.length < 24 || txt.length > 2000000) return;
+                    const idx = txt.indexOf('#EXTM3U');
+                    if (idx < 0 || idx > 128) return;
+                    if (txt.indexOf('#EXTINF') < 0 && txt.indexOf('#EXT-X-STREAM-INF') < 0) return;
+                    const clean = idx > 0 ? txt.slice(idx) : txt;
+                    const sig = clean.length + ':' + clean.slice(0, 140) + ':' + clean.slice(-60);
+                    if (seenHls.has(sig)) return;
+                    if (seenHls.size > 24) seenHls.clear();
+                    seenHls.add(sig);
+                    const payload = { body: clean, hintUrl: hintUrl || '', pageUrl: location.href };
+                    if (window === window.top) post({ type: 'hls_decrypted', ...payload });
+                    else { try { window.top.postMessage({ __aetherHlsDecrypted: true, ...payload }, '*'); } catch(e) {} }
+                }
+
+                // Hook TextDecoder.prototype.decode (catches AES/XOR/WebCrypto decrypted m3u8 bytes)
+                try {
+                    const origDecode = TextDecoder.prototype.decode;
+                    TextDecoder.prototype.decode = function() {
+                        const res = origDecode.apply(this, arguments);
+                        if (typeof res === 'string' && res.length >= 24 && res.length <= 2000000) {
+                            const c0 = res.charCodeAt(0);
+                            if (c0 === 35 || c0 === 65279 || c0 <= 32) emitHls(res, '');
+                        }
+                        return res;
+                    };
+                } catch(e) {}
+
+                // Hook window.atob (catches Base64-decoded m3u8 playlists)
+                try {
+                    const origAtob = window.atob;
+                    window.atob = function(str) {
+                        const res = origAtob.call(this, str);
+                        if (typeof res === 'string' && res.length >= 24 && res.indexOf('#EXTM3U') >= 0) emitHls(res, '');
+                        return res;
+                    };
+                } catch(e) {}
+
+                // Hook URL.createObjectURL (catches Blob-wrapped decrypted m3u8 playlists)
+                try {
+                    const origCreateObj = URL.createObjectURL;
+                    URL.createObjectURL = function(obj) {
+                        try {
+                            if (obj && typeof obj.text === 'function' && obj.size >= 24 && obj.size <= 2000000) {
+                                const t = (obj.type || '').toLowerCase();
+                                if (!t || t.includes('mpegurl') || t.includes('text') || t.includes('octet-stream')) {
+                                    obj.text().then(txt => emitHls(txt, '')).catch(() => {});
+                                }
+                            }
+                        } catch(e) {}
+                        return origCreateObj.apply(this, arguments);
+                    };
+                } catch(e) {}
+
+                const seenSubs = new Set();
+                function emitSub(subUrl, label, lang) {
+                    if (!subUrl || typeof subUrl !== 'string') return;
+                    let abs = subUrl;
+                    try { abs = new URL(subUrl, location.href).href; } catch(e) {}
+                    if (!abs.startsWith('http://') && !abs.startsWith('https://')) return;
+                    if (seenSubs.has(abs)) return;
+                    seenSubs.add(abs);
+                    const p = { url: abs, label: label || '', lang: lang || '', pageUrl: location.href };
+                    if (window === window.top) post({ type: 'sub_detected', ...p });
+                    else { try { window.top.postMessage({ __aetherSubDetected: true, ...p }, '*'); } catch(e) {} }
+                }
+                function scanTracks() {
+                    try {
+                        document.querySelectorAll('track[src]').forEach(tr => {
+                            const src = tr.getAttribute('src') || tr.src || '';
+                            if (src) emitSub(src, tr.label || tr.getAttribute('label') || '', tr.srclang || tr.getAttribute('srclang') || '');
+                        });
+                    } catch(e) {}
+                }
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanTracks, { once: true });
+                else scanTracks();
+                setTimeout(scanTracks, 1800);
+                setTimeout(scanTracks, 4500);
+                try {
+                    const tmo = new MutationObserver(() => scanTracks());
+                    tmo.observe(document.documentElement || document, { childList: true, subtree: true });
+                } catch(e) {}
+
+                // Hook XMLHttpRequest (catches decrypted/sub-playlist & WebVTT/SRT/ASS XHR responses inside cross-origin iframes)
+                try {
+                    const origOpen = XMLHttpRequest.prototype.open;
+                    const origSend = XMLHttpRequest.prototype.send;
+                    XMLHttpRequest.prototype.open = function(method, url) {
+                        try { this.__aetherUrl = typeof url === 'string' ? url : String(url || ''); } catch(e) {}
+                        return origOpen.apply(this, arguments);
+                    };
+                    XMLHttpRequest.prototype.send = function() {
+                        try {
+                            this.addEventListener('load', () => {
+                                try {
+                                    if (!this.responseType || this.responseType === 'text') {
+                                        const rt = this.responseText;
+                                        if (typeof rt === 'string' && rt.length >= 24 && rt.length <= 2000000) {
+                                            let absUrl = this.responseURL || this.__aetherUrl || '';
+                                            try { absUrl = new URL(absUrl, location.href).href; } catch(e) {}
+                                            const c0 = rt.charCodeAt(0);
+                                            if (c0 === 35 || c0 === 65279 || c0 <= 32) {
+                                                emitHls(rt, absUrl);
+                                            }
+                                            const head = rt.slice(0, 64).trimStart();
+                                            if (head.startsWith('WEBVTT') || head.startsWith('[Script Info]') ||
+                                                /\.(vtt|srt|ass|ssa)(\?|$)/i.test(absUrl)) {
+                                                emitSub(absUrl, '', '');
+                                            }
+                                        }
+                                    }
+                                } catch(e) {}
+                            });
+                        } catch(e) {}
+                        return origSend.apply(this, arguments);
+                    };
+                } catch(e) {}
+            })();
             try {
                 const mo = new MutationObserver(() => {
                     if (curVol !== 100) {

@@ -181,5 +181,18 @@ public static class SettingsTranslations
         ["Sabitlenmiş (Pinned) Sekmeleri Koru"] = L("Protect Pinned Tabs", "Angeheftete Tabs schützen", "Proteger pestañas fijadas", "Protéger les onglets épinglés", "Защищать закреплённые вкладки"),
         ["Aktif Çalışma Alanını Koru"] = L("Protect Active Workspace", "Aktiven Arbeitsbereich schützen", "Proteger espacio de trabajo activo", "Protéger l'espace de travail actif", "Защищать активную рабочую область"),
         ["Uyuyan Sekmeleri Soluk + 💤 Göster"] = L("Fade Sleeping Tabs + 💤 Badge", "Schlafende Tabs verblassen", "Atenuar pestañas suspendidas", "Estomper les onglets en veille", "Затемнять спящие вкладки"),
+        ["İndirme Lokasyonları"] = L("Download Locations", "Download-Speicherorte", "Ubicaciones de descarga", "Emplacements de téléchargement", "Папки загрузок"),
+        ["Her İndirmeden Önce Konum Sor"] = L("Ask Where to Save Each File Before Downloading", "Vor jedem Download Speicherort fragen", "Preguntar dónde guardar cada archivo", "Demander où enregistrer chaque fichier", "Спрашивать место сохранения перед загрузкой"),
+        ["Genel İndirme Klasörü"] = L("General Downloads Folder", "Allgemeiner Download-Ordner", "Carpeta general de descargas", "Dossier général de téléchargements", "Общая папка загрузок"),
+        ["Video Klasörü"] = L("Videos Folder", "Video-Ordner", "Carpeta de vídeos", "Dossier Vidéos", "Папка видео"),
+        ["Müzik Klasörü"] = L("Music Folder", "Musik-Ordner", "Carpeta de música", "Dossier Musique", "Папка музыки"),
+        ["Manhwa / Manga Klasörü"] = L("Manhwa / Manga Folder", "Manhwa / Manga-Ordner", "Carpeta de Manhwa / Manga", "Dossier Manhwa / Manga", "Папка Манхва / Манга"),
+        ["E-Kitap Klasörü"] = L("E-Books Folder", "E-Book-Ordner", "Carpeta de libros electrónicos", "Dossier E-Books", "Папка электронных книг"),
+        ["Varsayılan Klasörlere Sıfırla"] = L("Reset to Default Folders", "Standardordner wiederherstellen", "Restablecer carpetas predeterminadas", "Réinitialiser les dossiers par défaut", "Сбросить папки по умолчанию"),
+        ["Değiştir..."] = L("Change...", "Ändern...", "Cambiar...", "Modifier...", "Изменить..."),
+        ["Aç"] = L("Open", "Öffnen", "Abrir", "Ouvrir", "Открыть"),
+        ["Varsayılana Sıfırla"] = L("Reset to Default", "Zurücksetzen", "Restablecer", "Réinitialiser", "Сбросить"),
+        ["Kenar Çubuğu (Sidebar Rail)"] = L("Sidebar Rail", "Seitenleiste", "Barra lateral", "Barre latérale", "Боковая панель"),
+        ["Kenar Çubuğu Konumu"] = L("Sidebar Position", "Position der Seitenleiste", "Posición de la barra lateral", "Position de la barre latérale", "Положение боковой панели"),
     };
 }

@@ -426,7 +426,7 @@ public class DownloadService
             if (downloadSubs)
             {
                 var langs = string.IsNullOrWhiteSpace(App.Settings.Data.SubtitleLangs) ? "tr,en" : App.Settings.Data.SubtitleLangs;
-                args.Append($"--write-subs --write-auto-subs --sub-langs \"{langs}\" --sub-format vtt/srt ");
+                args.Append($"--write-subs --write-auto-subs --embed-subs --sub-langs \"{langs}\" --sub-format vtt/srt ");
             }
             args.Append($"-f \"{fmt}\" --merge-output-format mp4 --remux-video mp4 -o \"{outTpl}\" \"{targetInput}\"");
         }
@@ -831,7 +831,7 @@ public class DownloadService
                 Log("WARN", $"IDM HLS 403 aldı, yt-dlp + tarayıcı başlıkları ile yeniden deneniyor...");
                 item.Status = "403 koruması aşılıyor (yt-dlp)...";
                 var qStr = targetHeight > 0 ? targetHeight.ToString() : "best";
-                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: false, quality: qStr, downloadSubs: false, isSearchQuery: false,
+                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: false, quality: qStr, downloadSubs: App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                     extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
             }
             catch (IdmNotSupportedException nse)
@@ -840,7 +840,7 @@ public class DownloadService
                 Log("INFO", $"Yerel HLS desteklemiyor ({nse.Message}), yt-dlp devralıyor...");
                 item.Status = "yt-dlp devralıyor...";
                 var qStr = targetHeight > 0 ? targetHeight.ToString() : "best";
-                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: false, quality: qStr, downloadSubs: false, isSearchQuery: false,
+                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: false, quality: qStr, downloadSubs: App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                     extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
             }
             catch (Exception ex)
@@ -885,7 +885,7 @@ public class DownloadService
                     {
                         Log("WARN", "Doğrudan akış 403 döndü, yt-dlp devralıyor...");
                         item.Status = "403 koruması aşılıyor (yt-dlp)...";
-                        await RunYtDlpAsync(item, ctx.Url, safeTitle, ctx.Referer, destDir, audioOnly: false, quality: "best", downloadSubs: false, isSearchQuery: false,
+                        await RunYtDlpAsync(item, ctx.Url, safeTitle, ctx.Referer, destDir, audioOnly: false, quality: "best", downloadSubs: App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                             extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
                         return;
                     }
@@ -932,13 +932,33 @@ public class DownloadService
                 });
 
                 var finalPath = await dl.RunAsync(probe, ct);
+                string subNote = "";
+                if (item.Kind == "Video" && ctx.IncludeSubtitles && ctx.SubtitleCandidates.Count > 0)
+                {
+                    var subTmp = finalPath + ".aethersubs";
+                    try
+                    {
+                        item.Status = "Altyazılar indiriliyor & videoya gömülüyor...";
+                        var subs = await IdmSubtitleHelper.DownloadSubtitlesAsync(ctx, null, subTmp, ct);
+                        if (subs.Count > 0)
+                        {
+                            var ffmpeg = FindTool("ffmpeg.exe");
+                            bool embedded = !string.IsNullOrWhiteSpace(ffmpeg) &&
+                                await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subs, ct);
+                            IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
+                            subNote = embedded ? $" • {subs.Count} altyazı gömüldü" : $" • {subs.Count} altyazı eklendi";
+                        }
+                    }
+                    catch { }
+                    finally { try { if (Directory.Exists(subTmp)) Directory.Delete(subTmp, true); } catch { } }
+                }
                 item.OutputPath = finalPath;
                 item.Percent = 100;
                 item.IsDone = true;
                 long sz = File.Exists(finalPath) ? new FileInfo(finalPath).Length : 0;
                 double avgMb = sz / 1_048_576.0 / Math.Max(0.1, sw.Elapsed.TotalSeconds);
-                item.Status = $"✓ Tamamlandı ({FormatBytes(sz)} • ort. {avgMb:0.0} MB/s)";
-                Log("SUCCESS", $"IDM indirme tamamlandı: {finalPath}");
+                item.Status = $"✓ Tamamlandı ({FormatBytes(sz)} • ort. {avgMb:0.0} MB/s{subNote})";
+                Log("SUCCESS", $"IDM indirme tamamlandı: {finalPath}{subNote}");
             }
             catch (Exception ex)
             {

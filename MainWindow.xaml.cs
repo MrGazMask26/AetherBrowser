@@ -377,6 +377,7 @@ public partial class MainWindow : Window
 
         BookmarksBarBorder.Visibility = d.ShowBookmarksBar ? Visibility.Visible : Visibility.Collapsed;
         SidebarRail.Visibility = d.ShowSidebarRail ? Visibility.Visible : Visibility.Collapsed;
+        ApplySidebarPosition();
         BackBtn.Visibility = d.ShowBackForwardBtns ? Visibility.Visible : Visibility.Collapsed;
         ForwardBtn.Visibility = d.ShowBackForwardBtns ? Visibility.Visible : Visibility.Collapsed;
         ReloadBtn.Visibility = d.ShowReloadBtn ? Visibility.Visible : Visibility.Collapsed;
@@ -4277,26 +4278,23 @@ public partial class MainWindow : Window
 
     private void OpenTaskManager()
     {
-        var win = new TaskManagerWindow(
+        OpenOrFocusWindow(() => new TaskManagerWindow(
             getTabs: () => _tabs,
             getActiveTab: () => ActiveTab,
             focusTab: t => { int i = _tabs.IndexOf(t); if (i >= 0) SwitchToTab(i); },
             sleepTab: t => { if (t != ActiveTab) { t.SleepTab(); RebuildTabStrips(); } },
             closeTab: t => { int i = _tabs.IndexOf(t); if (i >= 0) CloseTab(i); },
-            sleepAllBg: SleepAllBackgroundTabs)
-        { Owner = this };
-        win.Show();
+            sleepAllBg: SleepAllBackgroundTabs));
     }
 
     private void OpenClipboardHistory()
     {
         App.ClipboardHistory.PollClipboard(_isBrowserLocked);
-        var win = new ClipboardHistoryWindow(App.ClipboardHistory, text =>
+        OpenOrFocusWindow(() => new ClipboardHistoryWindow(App.ClipboardHistory, text =>
         {
             if (ActiveTab != null && !ActiveTab.IsSleeping)
                 _ = ActiveTab.InsertTextAsync(text);
-        }) { Owner = this };
-        win.Show();
+        }));
     }
 
     private async Task<(bool Ok, string Message)> CaptureActiveVideoFrameAsync()
@@ -4621,6 +4619,54 @@ public partial class MainWindow : Window
 
     private async void QuickTranslateNow_Click(object sender, RoutedEventArgs e) => await RunQuickTranslateAsync();
 
+    private void TranslateQuickLang_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string code) return;
+        EnsureTranslateComboInitialized();
+        for (int i = 0; i < TranslateLangCombo.Items.Count; i++)
+        {
+            if (TranslateLangCombo.Items[i] is ComboBoxItem ci &&
+                string.Equals(ci.Tag?.ToString(), code, StringComparison.OrdinalIgnoreCase))
+            {
+                TranslateLangCombo.SelectedIndex = i;
+                break;
+            }
+        }
+        App.Settings.Data.TranslateTargetLang = code;
+        App.Settings.Save();
+        if (!string.IsNullOrWhiteSpace(QuickTranslateInput.Text))
+            _ = RunQuickTranslateAsync();
+    }
+
+    private void QuickTranslateInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            e.Handled = true;
+            _ = RunQuickTranslateAsync();
+        }
+    }
+
+    private void SwapQuickTranslate_Click(object sender, RoutedEventArgs e)
+    {
+        var outTxt = QuickTranslateOutput.Text?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(outTxt) || outTxt.StartsWith("⏳")) return;
+        QuickTranslateInput.Text = outTxt;
+        QuickTranslateOutput.Clear();
+        var cur = GetSelectedTranslateLangCode();
+        var next = cur == "tr" ? "en" : "tr";
+        for (int i = 0; i < TranslateLangCombo.Items.Count; i++)
+        {
+            if (TranslateLangCombo.Items[i] is ComboBoxItem ci &&
+                string.Equals(ci.Tag?.ToString(), next, StringComparison.OrdinalIgnoreCase))
+            {
+                TranslateLangCombo.SelectedIndex = i;
+                break;
+            }
+        }
+        _ = RunQuickTranslateAsync();
+    }
+
     private async Task RunQuickTranslateAsync()
     {
         var input = QuickTranslateInput.Text?.Trim();
@@ -4899,35 +4945,84 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private Border BuildStreamCard(CapturedMediaItem m, bool isAudio = false)
+    private static (string BadgeText, string BadgeBg, bool IsMaster, int SortRank, string ShortPath) ClassifyCapturedStream(
+        CapturedMediaItem m, Dictionary<string, string>? cachedHls, int subCount)
     {
-        var card = new Border
+        string shortPath = "";
+        try
         {
-            Background = (Brush)Application.Current.Resources["CardBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(9),
-            Padding = App.Settings.Data.MediaCenterCompactCards ? new Thickness(8, 5, 8, 5) : new Thickness(10, 7, 10, 7),
-            Margin = new Thickness(0, 0, 0, App.Settings.Data.MediaCenterCompactCards ? 4 : 6)
-        };
-        var sp = new StackPanel();
-        var row1 = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-        var badgeBg = m.StreamType switch
+            if (Uri.TryCreate(m.Url, UriKind.Absolute, out var u))
+            {
+                var segs = u.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                shortPath = segs.Length >= 2 ? $".../{segs[^2]}/{segs[^1]}" : (segs.Length == 1 ? $"/{segs[0]}" : u.Host);
+            }
+        }
+        catch { }
+
+        if (m.StreamType == "HLS")
         {
-            "HLS" => "#166534",
+            var low = (m.Url ?? "").ToLowerInvariant();
+            bool cachedIsMaster = cachedHls != null && !string.IsNullOrEmpty(m.Url) &&
+                                  cachedHls.TryGetValue(m.Url, out var body) &&
+                                  body.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase);
+            bool looksAudio = low.Contains("audio") || low.Contains("/aud/") || low.Contains("_a_") || low.Contains("sound");
+            bool looksSub = low.Contains("subtitle") || low.Contains("/sub/") || low.Contains("caption");
+            bool looksMaster = cachedIsMaster ||
+                               (!looksAudio && !looksSub && (low.Contains("master") || low.Contains("playlist") || low.Contains("manifest")));
+
+            if (looksMaster)
+            {
+                var subTag = subCount > 0 ? $"Video+Ses+{subCount} Altyazı" : "Video+Ses";
+                return ($"★ ANA ({subTag})", "#7C3AED", true, 0, shortPath);
+            }
+            if (looksAudio)
+                return ("HLS SES", "#9D174D", false, 3, shortPath);
+            if (looksSub)
+                return ("HLS ALTYAZI", "#6B21A8", false, 4, shortPath);
+
+            var resMatch = System.Text.RegularExpressions.Regex.Match(low, @"(2160|1440|1080|720|480|360)p?");
+            var resTag = resMatch.Success ? $"HLS {resMatch.Groups[1].Value}p" : "HLS VİDEO";
+            return (resTag, "#166534", false, 1, shortPath);
+        }
+
+        var defaultBg = m.StreamType switch
+        {
             "DASH" => "#1E40AF",
             "SUB" => "#6B21A8",
             "AUDIO" => "#9D174D",
             "EBOOK" => "#92400E",
             _ => "#334155"
         };
+        return (m.StreamType, defaultBg, false, 2, shortPath);
+    }
+
+    private Border BuildStreamCard(CapturedMediaItem m, bool isAudio = false)
+    {
+        var curTab = ActiveTab;
+        var cachedHls = curTab?.GetCachedHlsPlaylistsSnapshot();
+        int subCount = curTab?.CapturedVideos.Count(v => v.StreamType == "SUB") ?? 0;
+        var (badgeText, badgeBg, isMaster, _, shortPath) = ClassifyCapturedStream(m, cachedHls, subCount);
+
+        var card = new Border
+        {
+            Background = (Brush)Application.Current.Resources["CardBrush"],
+            BorderBrush = isMaster
+                ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A78BFA"))
+                : (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(isMaster ? 1.5 : 1),
+            CornerRadius = new CornerRadius(9),
+            Padding = App.Settings.Data.MediaCenterCompactCards ? new Thickness(8, 5, 8, 5) : new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, App.Settings.Data.MediaCenterCompactCards ? 4 : 6)
+        };
+        var sp = new StackPanel();
+        var row1 = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
         var badge = new Border
         {
             Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(badgeBg)),
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(6, 2, 6, 2),
             Margin = new Thickness(0, 0, 6, 0),
-            Child = new TextBlock { Text = m.StreamType, Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeights.Bold }
+            Child = new TextBlock { Text = badgeText, Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeights.Bold }
         };
         DockPanel.SetDock(badge, Dock.Left);
         row1.Children.Add(badge);
@@ -4940,10 +5035,23 @@ public partial class MainWindow : Window
         });
         sp.Children.Add(row1);
 
+        if (!string.IsNullOrWhiteSpace(shortPath))
+        {
+            sp.Children.Add(new TextBlock
+            {
+                Text = shortPath,
+                FontSize = 10,
+                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 0, 5),
+                ToolTip = m.Url
+            });
+        }
+
         var row2 = new StackPanel { Orientation = Orientation.Horizontal };
         var dlBtn = new Button
         {
-            Content = isAudio ? "Ses İndir" : (m.StreamType is "SUB" or "EBOOK" ? "Dosya İndir" : "IDM MP4 İndir"),
+            Content = isAudio ? "Ses İndir" : (m.StreamType is "SUB" or "EBOOK" ? "Dosya İndir" : (isMaster ? (subCount > 0 ? "★ 3'ü 1 Arada İndir" : "★ Ana MP4 İndir") : "IDM MP4 İndir")),
             Style = (Style)Application.Current.Resources["PillButton"],
             Padding = new Thickness(9, 3, 9, 3), FontSize = 11, Margin = new Thickness(0, 0, 5, 0)
         };
@@ -4958,7 +5066,9 @@ public partial class MainWindow : Window
                 UserAgent = tab?.GetEffectiveUserAgent() ?? AetherV2.Core.Idm.IdmHttp.DefaultUserAgent,
                 Cookie = cookies,
                 CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(m.Url),
-                BrowserFetchAsync = tab != null ? (u, ct) => tab.FetchBytesViaBrowserAsync(u, ct) : null
+                BrowserFetchAsync = tab != null ? (u, ct) => tab.FetchBytesViaBrowserAsync(u, ct) : null,
+                PreferredSubLangs = string.IsNullOrWhiteSpace(App.Settings.Data.SubtitleLangs) ? "tr,en" : App.Settings.Data.SubtitleLangs,
+                IncludeSubtitles = true
             };
             if (!string.IsNullOrWhiteSpace(m.Origin))
                 ctx.ExtraHeaders["Origin"] = m.Origin;
@@ -4966,6 +5076,11 @@ public partial class MainWindow : Window
             {
                 foreach (var kv in tab.GetCachedHlsPlaylistsSnapshot())
                     ctx.CachedPlaylists[kv.Key] = kv.Value;
+                foreach (var sub in tab.CapturedVideos.Where(v => v.StreamType == "SUB"))
+                {
+                    if (!string.IsNullOrWhiteSpace(sub.Url) && !ctx.SubtitleCandidates.Any(x => x.Url.Equals(sub.Url, StringComparison.OrdinalIgnoreCase)))
+                        ctx.SubtitleCandidates.Add(new AetherV2.Core.Idm.IdmSubtitleCandidate(sub.Url, sub.Title, "", string.IsNullOrWhiteSpace(sub.Referer) ? ctx.Referer : sub.Referer));
+                }
             }
             if (m.StreamType is "EBOOK" or "SUB" or "MP4" or "WEBM" or "MEDIA" && !isAudio)
                 _downloads.StartIdmDirectDownload(ctx, m.Title, m.StreamType);
@@ -5107,16 +5222,20 @@ public partial class MainWindow : Window
             (m.Url ?? "").Contains(searchQ, StringComparison.OrdinalIgnoreCase) ||
             (m.StreamType ?? "").Contains(searchQ, StringComparison.OrdinalIgnoreCase);
 
-        var directVideos = tab.CapturedVideos.Where(v => v.StreamType is "MP4" or "WEBM" or "MEDIA").OrderByDescending(v => v.SizeBytes).ToList();
-        var hlsStreams = tab.CapturedVideos.Where(v => v.StreamType is "HLS" or "DASH").ToList();
+        var cachedHls = tab.GetCachedHlsPlaylistsSnapshot();
         var subs = tab.CapturedVideos.Where(v => v.StreamType == "SUB").ToList();
+        var directVideos = tab.CapturedVideos.Where(v => v.StreamType is "MP4" or "WEBM" or "MEDIA").OrderByDescending(v => v.SizeBytes).ToList();
+        var hlsStreams = tab.CapturedVideos
+            .Where(v => v.StreamType is "HLS" or "DASH")
+            .OrderBy(v => ClassifyCapturedStream(v, cachedHls, subs.Count).SortRank)
+            .ToList();
         var ebooks = tab.CapturedVideos.Where(v => v.StreamType == "EBOOK").ToList();
         var audios = tab.CapturedVideos.Where(v => v.StreamType == "AUDIO").ToList();
 
         int totalNonAudio = directVideos.Count + hlsStreams.Count + subs.Count + ebooks.Count;
         MediaPanelBtn.Content = $"{LocalizationService.T("btn.media")} ({tab.CapturedVideos.Count})";
-        TabStreamsItem.Header = totalNonAudio > 0 ? $"🎬 Akış ({totalNonAudio})" : "🎬 Akış";
-        TabMusicItem.Header = audios.Count > 0 ? $"🎵 Müzik ({audios.Count})" : "🎵 Müzik";
+        TabStreamsItem.Header = totalNonAudio > 0 ? $"◈ Akış ({totalNonAudio})" : "◈ Akış";
+        TabMusicItem.Header = audios.Count > 0 ? $"♪ Müzik ({audios.Count})" : "♪ Müzik";
 
         if (totalNonAudio == 0)
             StreamsInfoLbl.Text = "Henüz medya akışı yakalanmadı.";
@@ -5375,13 +5494,131 @@ public partial class MainWindow : Window
     private void OpenMusicFolder_Click(object sender, RoutedEventArgs e) => OpenDirSafe(App.Settings.Data.DirMusic);
     private void OpenManhwaFolder_Click(object sender, RoutedEventArgs e) => OpenDirSafe(App.Settings.Data.DirManhwa);
 
-    private void OpenCbzReader_Click(object sender, RoutedEventArgs e) => new BookReaderV2Window { Owner = this }.Show();
+    private bool PickDownloadFolder(string which)
+    {
+        var d = App.Settings.Data;
+        App.Settings.EnsureDownloadDirs();
+        var (title, current) = which switch
+        {
+            "videos" => ("Video İndirme Klasörünü Seç", d.DirVideos),
+            "music" => ("Müzik İndirme Klasörünü Seç", d.DirMusic),
+            "manhwa" => ("Manhwa / Manga Klasörünü Seç", d.DirManhwa),
+            "ebooks" => ("E-Kitap Klasörünü Seç", d.DirEbooks),
+            _ => ("Genel İndirme Klasörünü Seç", d.DownloadsDir)
+        };
+
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = title,
+            InitialDirectory = Directory.Exists(current) ? current : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+        };
+        if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FolderName))
+            return false;
+
+        var chosen = dlg.FolderName.Trim();
+        Directory.CreateDirectory(chosen);
+
+        if (which == "all")
+        {
+            var oldBase = d.DownloadsDir;
+            d.DownloadsDir = chosen;
+            // If sub-folders were still inside old base, follow the new base automatically
+            if (!string.IsNullOrWhiteSpace(oldBase))
+            {
+                if (string.Equals(d.DirVideos, Path.Combine(oldBase, "Videolar"), StringComparison.OrdinalIgnoreCase))
+                    d.DirVideos = Path.Combine(chosen, "Videolar");
+                if (string.Equals(d.DirMusic, Path.Combine(oldBase, "Muzik"), StringComparison.OrdinalIgnoreCase))
+                    d.DirMusic = Path.Combine(chosen, "Muzik");
+                if (string.Equals(d.DirManhwa, Path.Combine(oldBase, "Manhwa"), StringComparison.OrdinalIgnoreCase))
+                    d.DirManhwa = Path.Combine(chosen, "Manhwa");
+                if (string.Equals(d.DirEbooks, Path.Combine(oldBase, "E-Kitap"), StringComparison.OrdinalIgnoreCase))
+                    d.DirEbooks = Path.Combine(chosen, "E-Kitap");
+            }
+        }
+        else if (which == "videos") d.DirVideos = chosen;
+        else if (which == "music") d.DirMusic = chosen;
+        else if (which == "manhwa") d.DirManhwa = chosen;
+        else if (which == "ebooks") d.DirEbooks = chosen;
+
+        App.Settings.Save();
+        PushDownloadDirsToOpenSettingsTabs();
+        return true;
+    }
+
+    private void PushDownloadDirsToOpenSettingsTabs()
+    {
+        var d = App.Settings.Data;
+        var json = JsonSerializer.Serialize(new
+        {
+            downloadsDir = d.DownloadsDir,
+            dirVideos = d.DirVideos,
+            dirMusic = d.DirMusic,
+            dirManhwa = d.DirManhwa,
+            dirEbooks = d.DirEbooks
+        });
+        foreach (var t in _tabs)
+        {
+            if (t.CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase) && t.SafeCore != null)
+                _ = t.SafeCore.ExecuteScriptAsync($"if (window.updateDownloadDirs) window.updateDownloadDirs({json});");
+        }
+    }
+
+    private void ConfigureDownloadDirs_Click(object sender, RoutedEventArgs e)
+    {
+        var d = App.Settings.Data;
+        var cm = new ContextMenu();
+        void AddPickItem(string label, string key, string curPath)
+        {
+            var mi = new MenuItem { Header = label, ToolTip = curPath };
+            mi.Click += (_, _) => PickDownloadFolder(key);
+            cm.Items.Add(mi);
+        }
+        AddPickItem("Genel İndirme Klasörünü Değiştir...", "all", d.DownloadsDir);
+        AddPickItem("Video Klasörünü Değiştir...", "videos", d.DirVideos);
+        AddPickItem("Müzik Klasörünü Değiştir...", "music", d.DirMusic);
+        AddPickItem("Manhwa / Manga Klasörünü Değiştir...", "manhwa", d.DirManhwa);
+        AddPickItem("E-Kitap Klasörünü Değiştir...", "ebooks", d.DirEbooks);
+        cm.Items.Add(new Separator());
+
+        var askMi = new MenuItem { Header = "Her İndirmeden Önce Konum Sor", IsCheckable = true, IsChecked = d.AskDownloadLocation };
+        askMi.Click += (_, _) =>
+        {
+            d.AskDownloadLocation = askMi.IsChecked;
+            App.Settings.Save();
+        };
+        cm.Items.Add(askMi);
+
+        var resetMi = new MenuItem { Header = "Varsayılan Klasörlere Sıfırla" };
+        resetMi.Click += (_, _) =>
+        {
+            App.Settings.ResetDownloadDirsToDefault();
+            PushDownloadDirsToOpenSettingsTabs();
+        };
+        cm.Items.Add(resetMi);
+
+        cm.Items.Add(new Separator());
+        var openSetMi = new MenuItem { Header = "Tüm İndirme Ayarlarını Aç..." };
+        openSetMi.Click += (_, _) => OpenSettingsTab();
+        cm.Items.Add(openSetMi);
+
+        if (sender is FrameworkElement fe)
+        {
+            cm.PlacementTarget = fe;
+            cm.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        }
+        cm.IsOpen = true;
+    }
+
+    private void OpenCbzReader_Click(object sender, RoutedEventArgs e) => OpenOrFocusWindow(() => new BookReaderV2Window());
 
     private void OpenHistoryWindow()
     {
-        var hw = new HistoryWindow { Owner = this };
-        hw.OpenUrlRequested += (u, newTab) => { if (newTab) AddNewTab(u, true); else ActiveTab?.Navigate(u); };
-        hw.Show();
+        OpenOrFocusWindow(() =>
+        {
+            var hw = new HistoryWindow();
+            hw.OpenUrlRequested += (u, newTab) => { if (newTab) AddNewTab(u, true); else ActiveTab?.Navigate(u); };
+            return hw;
+        });
     }
 
     private void OpenHistory_Click(object sender, RoutedEventArgs e) => OpenHistoryWindow();
@@ -5515,6 +5752,7 @@ public partial class MainWindow : Window
                     case "searchEngine": d.SearchEngine = val.GetString() ?? "Google"; break;
                     case "showBookmarksBar": d.ShowBookmarksBar = val.GetBoolean(); break;
                     case "showSidebarRail": d.ShowSidebarRail = val.GetBoolean(); break;
+            case "sidebarPosition": d.SidebarPosition = val.GetString() ?? "right"; ApplySidebarPosition(); break;
                     case "verticalTabs":
                         d.VerticalTabs = val.GetBoolean();
                         ApplyVerticalTabsMode(d.VerticalTabs);
@@ -5554,6 +5792,7 @@ public partial class MainWindow : Window
                     case "parallelFragments": d.ParallelFragments = val.GetInt32(); break;
                     case "manhwaPackCbz": d.ManhwaPackCbz = val.GetBoolean(); break;
                     case "manhwaDeleteRaw": d.ManhwaDeleteRaw = val.GetBoolean(); break;
+                    case "askDownloadLocation": d.AskDownloadLocation = val.GetBoolean(); break;
                     case "autoSleepMinutes":
                         d.AutoSleepMinutes = Math.Clamp(val.GetInt32(), 0, 240);
                         d.SleepMemoryPreset = "custom";
@@ -6060,7 +6299,7 @@ public partial class MainWindow : Window
                     Title = "Canlı Arka Plan Videosu Seç (.mp4 / .webm)",
                     Filter = "Video Dosyaları (*.mp4;*.webm;*.mov)|*.mp4;*.webm;*.mov|Tümü|*.*"
                 };
-                if (dlg.ShowDialog() == true)
+                if (dlg.ShowDialog(this) == true)
                 {
                     App.Settings.Data.NewTabVideoUrl = dlg.FileName;
                     App.Settings.Data.NewTabStyle = "video";
@@ -6077,7 +6316,7 @@ public partial class MainWindow : Window
                     Title = "Duvar Kağıdı Görseli Seç",
                     Filter = "Görseller (*.jpg;*.jpeg;*.png;*.webp;*.gif)|*.jpg;*.jpeg;*.png;*.webp;*.gif|Tümü|*.*"
                 };
-                if (dlg.ShowDialog() == true)
+                if (dlg.ShowDialog(this) == true)
                 {
                     App.Settings.Data.NewTabWallpaperUrl = dlg.FileName;
                     App.Settings.Data.NewTabStyle = "wallpaper";
@@ -6095,7 +6334,7 @@ public partial class MainWindow : Window
                     Filter = "Aether Stil Profili (*.aetherstyle.json)|*.aetherstyle.json",
                     FileName = $"aether-style-{DateTime.Now:yyyyMMdd}.aetherstyle.json"
                 };
-                if (dlg.ShowDialog() == true)
+                if (dlg.ShowDialog(this) == true)
                 {
                     var cfg = App.Settings.Data;
                     var profile = new
@@ -6119,7 +6358,7 @@ public partial class MainWindow : Window
                     Title = "Aether Stil Profilini İçe Aktar",
                     Filter = "Aether Stil Profili (*.aetherstyle.json;*.json)|*.aetherstyle.json;*.json"
                 };
-                if (dlg.ShowDialog() == true)
+                if (dlg.ShowDialog(this) == true)
                 {
                     try
                     {
@@ -6190,7 +6429,7 @@ public partial class MainWindow : Window
             else if (action == "export_theme")
             {
                 var sd = new Microsoft.Win32.SaveFileDialog { FileName = $"{d.Theme}.aethertheme", Filter = "Aether Theme|*.aethertheme" };
-                if (sd.ShowDialog() == true)
+                if (sd.ShowDialog(this) == true)
                 {
                     File.WriteAllText(sd.FileName, JsonSerializer.Serialize(SettingsService.GetTheme(d.Theme), new JsonSerializerOptions { WriteIndented = true }));
                     MessageBox.Show($"Tema dışa aktarıldı:\n{sd.FileName}", "Tema Stüdyosu");
@@ -6208,7 +6447,7 @@ public partial class MainWindow : Window
             else if (action == "pick_custom_logo")
             {
                 var od = new Microsoft.Win32.OpenFileDialog { Filter = "Görsel|*.png;*.jpg;*.ico" };
-                if (od.ShowDialog() == true)
+                if (od.ShowDialog(this) == true)
                 {
                     d.CustomLogoPath = od.FileName;
                     App.Settings.Save();
@@ -6231,8 +6470,84 @@ public partial class MainWindow : Window
                     _ => d.DownloadsDir
                 });
             }
+            else if (action == "pick_download_folder")
+            {
+                var which = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "all") : "all";
+                PickDownloadFolder(which);
+            }
+            else if (action == "reset_download_dirs")
+            {
+                App.Settings.ResetDownloadDirsToDefault();
+                PushDownloadDirsToOpenSettingsTabs();
+            }
         }
         catch { }
+    }
+
+    private void ApplySidebarPosition()
+    {
+        if (SidebarRail == null || SidebarTopIcons == null || SidebarBottomIcons == null || SidebarInnerDock == null) return;
+        var pos = (App.Settings.Data.SidebarPosition ?? "right").ToLowerInvariant();
+        bool horizontal = pos is "top" or "bottom";
+
+        var dock = pos switch
+        {
+            "left" => Dock.Left,
+            "top" => Dock.Top,
+            "bottom" => Dock.Bottom,
+            _ => Dock.Right
+        };
+        DockPanel.SetDock(SidebarRail, dock);
+
+        if (horizontal)
+        {
+            SidebarRail.Width = double.NaN;
+            SidebarRail.Height = 38;
+            SidebarRail.BorderThickness = pos == "top" ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
+            SidebarInnerDock.Margin = new Thickness(8, 3, 8, 3);
+            SidebarTopIcons.Orientation = Orientation.Horizontal;
+            SidebarBottomIcons.Orientation = Orientation.Horizontal;
+            DockPanel.SetDock(SidebarTopIcons, Dock.Left);
+            DockPanel.SetDock(SidebarBottomIcons, Dock.Right);
+        }
+        else
+        {
+            SidebarRail.Width = 40;
+            SidebarRail.Height = double.NaN;
+            SidebarRail.BorderThickness = pos == "left" ? new Thickness(0, 0, 1, 0) : new Thickness(1, 0, 0, 0);
+            SidebarInnerDock.Margin = new Thickness(4, 8, 4, 8);
+            SidebarTopIcons.Orientation = Orientation.Vertical;
+            SidebarBottomIcons.Orientation = Orientation.Vertical;
+            DockPanel.SetDock(SidebarTopIcons, Dock.Top);
+            DockPanel.SetDock(SidebarBottomIcons, Dock.Bottom);
+        }
+    }
+
+    private void SidebarRail_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        var cur = (App.Settings.Data.SidebarPosition ?? "right").ToLowerInvariant();
+        var cm = new ContextMenu();
+        void AddPos(string label, string key)
+        {
+            var mi = new MenuItem { Header = label, IsCheckable = true, IsChecked = cur == key };
+            mi.Click += (_, _) =>
+            {
+                App.Settings.Data.SidebarPosition = key;
+                App.Settings.Save();
+                ApplySidebarPosition();
+            };
+            cm.Items.Add(mi);
+        }
+        AddPos("Sağ Kenar", "right");
+        AddPos("Sol Kenar", "left");
+        AddPos("Üst Çubuk", "top");
+        AddPos("Alt Çubuk", "bottom");
+        cm.Items.Add(new Separator());
+        var hideMi = new MenuItem { Header = "Kenar Çubuğunu Gizle" };
+        hideMi.Click += (_, _) => SidebarToggleBtn_Click(this, new RoutedEventArgs());
+        cm.Items.Add(hideMi);
+        cm.IsOpen = true;
+        e.Handled = true;
     }
 
     private void SidebarToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -6341,7 +6656,7 @@ public partial class MainWindow : Window
             items.Add(new PaletteItem("🕘", h.Title, h.Domain, "history", () => AddNewTab(u, true)));
         }
 
-        new CommandPaletteWindow(items) { Owner = this }.Show();
+        OpenOrFocusWindow(() => new CommandPaletteWindow(items));
     }
 
     private void SleepAllBackgroundTabs()
@@ -6618,12 +6933,12 @@ public partial class MainWindow : Window
 
     private void OpenPdfAnnotator(string? urlOrPath = null)
     {
-        new PdfAnnotatorWindow(urlOrPath) { Owner = this }.Show();
+        OpenOrFocusWindow(() => new PdfAnnotatorWindow(urlOrPath));
     }
 
     private void OpenLanShareWindow()
     {
-        var win = new LanShareWindow(
+        OpenOrFocusWindow(() => new LanShareWindow(
             tabsProvider: () => Dispatcher.Invoke(() =>
                 _tabs.Where(t => t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                      .Select((t, i) => new LanSharedTab(t.CurrentTitle ?? t.CurrentUrl, t.CurrentUrl, t == ActiveTab))
@@ -6635,9 +6950,7 @@ public partial class MainWindow : Window
                     : "https://www.google.com/search?q=" + Uri.EscapeDataString(url);
                 AddNewTab(target, switchTo: true);
                 Activate();
-            })
-        { Owner = this };
-        win.Show();
+            }));
     }
 
     private void AssignTabToGroup(BrowserTab tab, string groupName, string groupColor)
