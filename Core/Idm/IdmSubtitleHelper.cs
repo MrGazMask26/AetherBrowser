@@ -106,9 +106,12 @@ public static class IdmSubtitleHelper
                 var title = string.IsNullOrWhiteSpace(cand.Label) ? LangDisplayName(shortLang) : CleanMeta(cand.Label);
 
                 var trimmed = rawText.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
-                bool isAss = trimmed.StartsWith("[Script Info]", StringComparison.OrdinalIgnoreCase) ||
-                             cand.Url.Contains(".ass", StringComparison.OrdinalIgnoreCase) ||
-                             cand.Url.Contains(".ssa", StringComparison.OrdinalIgnoreCase);
+                if (LooksLikeHtmlOrJson(trimmed)) continue;
+
+                bool hasAssBody = trimmed.StartsWith("[Script Info]", StringComparison.OrdinalIgnoreCase) ||
+                                  (trimmed.Contains("[Events]", StringComparison.OrdinalIgnoreCase) &&
+                                   trimmed.Contains("Dialogue:", StringComparison.OrdinalIgnoreCase));
+                bool isAss = hasAssBody;
 
                 if (isAss)
                 {
@@ -122,7 +125,7 @@ public static class IdmSubtitleHelper
                               trimmed.Contains("WEBVTT", StringComparison.OrdinalIgnoreCase)
                         ? ConvertVttToSrt(trimmed)
                         : NormalizeSrt(trimmed);
-                    if (string.IsNullOrWhiteSpace(srt) || !srt.Contains("-->")) continue;
+                    if (string.IsNullOrWhiteSpace(srt) || !HasValidTimestampCue(srt)) continue;
                     var path = Path.Combine(tmpDir, $"sub_{subIdx++}_{shortLang}.srt");
                     await File.WriteAllTextAsync(path, srt, new UTF8Encoding(false), ct);
                     results.Add(new DownloadedSubtitle(path, isoLang, title, shortLang, false));
@@ -213,7 +216,7 @@ public static class IdmSubtitleHelper
         {
             var s = subs[i];
             inputs.Append($" -i \"{s.FilePath}\"");
-            maps.Append($" -map {firstInputIdx + i}:s:0");
+            maps.Append($" -map {firstInputIdx + i}:s:0?");
         }
 
         maps.Append(isMkv ? " -c:s copy" : " -c:s mov_text");
@@ -253,45 +256,109 @@ public static class IdmSubtitleHelper
         catch { }
     }
 
-    public static async Task<bool> EmbedSubtitlesIntoVideoAsync(
+    /// <summary>
+    /// Embeds subtitles into a single self-contained video file.
+    /// Automatically upgrades to .mkv (lossless -c:v copy -c:a copy -c:s copy) when .ass/.ssa fansub tracks exist
+    /// or when MP4 mov_text muxing rejects a subtitle track, deleting the original un-muxed file.
+    /// Returns the final single-file path on success, or null on failure.
+    /// </summary>
+    public static async Task<string?> EmbedSubtitlesIntoVideoAsync(
         string ffmpeg, string videoPath, List<DownloadedSubtitle> subs, CancellationToken ct)
     {
         if (subs.Count == 0 || string.IsNullOrWhiteSpace(ffmpeg) || !File.Exists(ffmpeg) || !File.Exists(videoPath))
-            return false;
+            return null;
 
-        bool isMkv = Path.GetExtension(videoPath).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
-        var tmpOut = videoPath + ".submux" + Path.GetExtension(videoPath);
-        try
+        bool hasAss = subs.Any(s => s.IsAss);
+        bool srcIsMkv = Path.GetExtension(videoPath).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
+        long srcBytes = new FileInfo(videoPath).Length;
+        long minOutBytes = srcBytes > 256 * 1024 ? Math.Max(128 * 1024, (long)(srcBytes * 0.45)) : 1;
+
+        async Task<(bool Ok, string Err)> RunWithSubs(List<DownloadedSubtitle> list, string outFile, bool isMkv)
         {
-            var (subIn, subMap) = BuildFfmpegSubArgs(subs, firstInputIdx: 1, isMkv: isMkv);
+            var (subIn, subMap) = BuildFfmpegSubArgs(list, firstInputIdx: 1, isMkv: isMkv);
             var movFlags = isMkv ? "" : " -movflags +faststart";
-            var args = $"-y -hide_banner -loglevel error -i \"{videoPath}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMap}{movFlags} \"{tmpOut}\"";
-
+            var args = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{videoPath}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMap}{movFlags} \"{outFile}\"";
             var psi = new ProcessStartInfo(ffmpeg, args)
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardError = true, RedirectStandardOutput = true
             };
             using var p = Process.Start(psi);
-            if (p == null) return false;
+            if (p == null) return (false, "ffmpeg başlatılamadı");
             var errTask = p.StandardError.ReadToEndAsync();
             var outTask = p.StandardOutput.ReadToEndAsync();
             using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
             await p.WaitForExitAsync(CancellationToken.None);
             await Task.WhenAll(errTask, outTask);
+            var ok = p.ExitCode == 0 && File.Exists(outFile) && new FileInfo(outFile).Length >= minOutBytes;
+            return (ok, errTask.Result ?? "");
+        }
 
-            if (p.ExitCode == 0 && File.Exists(tmpOut) && new FileInfo(tmpOut).Length > 0)
+        // 1. If no .ass tracks and source is .mp4, try in-place MP4 mov_text first
+        if (!hasAss && !srcIsMkv)
+        {
+            var tmpMp4 = videoPath + ".submux.mp4";
+            try
             {
-                File.Move(tmpOut, videoPath, overwrite: true);
-                return true;
+                var (ok, _) = await RunWithSubs(subs, tmpMp4, isMkv: false);
+                if (ok)
+                {
+                    File.Move(tmpMp4, videoPath, overwrite: true);
+                    return videoPath;
+                }
+            }
+            catch { }
+            finally { try { if (File.Exists(tmpMp4)) File.Delete(tmpMp4); } catch { } }
+        }
+
+        // 2. MKV container (supports .ass, .ssa, .srt, any video/audio codec losslessly in ONE file!)
+        var targetMkv = srcIsMkv ? videoPath : Path.ChangeExtension(videoPath, ".mkv");
+        var tmpMkv = targetMkv + ".submux.mkv";
+        string lastErr = "";
+        try
+        {
+            var (ok, err) = await RunWithSubs(subs, tmpMkv, isMkv: true);
+            lastErr = err;
+            if (ok)
+            {
+                File.Move(tmpMkv, targetMkv, overwrite: true);
+                if (!string.Equals(targetMkv, videoPath, StringComparison.OrdinalIgnoreCase))
+                    try { File.Delete(videoPath); } catch { }
+                return targetMkv;
             }
         }
         catch { }
-        finally
+        finally { try { if (File.Exists(tmpMkv)) File.Delete(tmpMkv); } catch { } }
+
+        // 3. Resilient per-subtitle fallback: if one corrupt subtitle broke the multi-track mux, embed the valid one(s)
+        if (subs.Count > 1)
         {
-            try { if (File.Exists(tmpOut)) File.Delete(tmpOut); } catch { }
+            foreach (var single in subs)
+            {
+                try
+                {
+                    var (ok, err) = await RunWithSubs([single], tmpMkv, isMkv: true);
+                    lastErr = err;
+                    if (ok)
+                    {
+                        File.Move(tmpMkv, targetMkv, overwrite: true);
+                        if (!string.Equals(targetMkv, videoPath, StringComparison.OrdinalIgnoreCase))
+                            try { File.Delete(videoPath); } catch { }
+                        return targetMkv;
+                    }
+                }
+                catch { }
+                finally { try { if (File.Exists(tmpMkv)) File.Delete(tmpMkv); } catch { } }
+            }
         }
-        return false;
+
+        if (!string.IsNullOrWhiteSpace(lastErr))
+        {
+            var snippet = lastErr.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (snippet.Length > 220) snippet = snippet[..220];
+            App.ActivityLog?.Log("DL", $"Altyazı gömme uyarısı: {snippet}", "WARN");
+        }
+        return null;
     }
 
     public static string ConvertVttToSrt(string vtt)
@@ -331,9 +398,33 @@ public static class IdmSubtitleHelper
         return sb.ToString();
     }
 
+    private static bool LooksLikeHtmlOrJson(string trimmed)
+    {
+        if (string.IsNullOrWhiteSpace(trimmed)) return true;
+        var head = trimmed.Length > 256 ? trimmed[..256] : trimmed;
+        var lower = head.ToLowerInvariant();
+        if (lower.StartsWith("<!doctype") || lower.StartsWith("<html") || lower.StartsWith("<head") ||
+            lower.StartsWith("<body") || lower.StartsWith("<script") || lower.StartsWith("<svg") ||
+            lower.StartsWith("{"))
+            return true;
+        if (lower.Contains("<html") || lower.Contains("<head>") || lower.Contains("<!doctype html"))
+            return true;
+        return false;
+    }
+
+    private static bool HasValidTimestampCue(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        foreach (var line in text.Replace("\r", "").Split('\n'))
+        {
+            if (TimeLineRe.IsMatch(line.Trim())) return true;
+        }
+        return false;
+    }
+
     private static string NormalizeSrt(string raw)
     {
-        if (!raw.Contains("-->")) return "";
+        if (LooksLikeHtmlOrJson(raw) || !HasValidTimestampCue(raw)) return "";
         // Fix dot milliseconds in malformed SRTs
         var lines = raw.Replace("\r", "").Split('\n');
         var sb = new StringBuilder();

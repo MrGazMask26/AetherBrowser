@@ -24,11 +24,31 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.17.1";
+    public const string CurrentReleaseId = "2.17.5";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.17.1", "2026-12-16", "Aether v2.17.1 — Web Panel Medya Devamı (Resume) Düzeltmesi", "Güncel",
+        new("2.17.5", "2026-12-16", "Aether v2.17.5 — HLS Master Önceliği & Boş/Eksik MKV Koruması", "Güncel",
+        [
+            "Boş/Sadece Altyazılı MKV Engellendi: ffmpeg birleştirmesinde zorunlu video+ses eşlemesi (-map 0:v:0 -map 1:a:0) ve en az %45 boyut doğrulaması eklendi; 45 KB sadece altyazılı bozuk MKV oluşması imkânsız hale getirildi.",
+            "Master Playlist Önceliği & Ses-Üzerine-Yazma Koruması: Çözümlenen HLS listelerinde ses (/a) akışının video (/v) önbelleğini ezmesi ve master (/m) yerine tekil ses listesinin seçilmesi tamamen giderildi."
+        ]),
+        new("2.17.4", "2026-12-16", "Aether v2.17.4 — Sahte HTML Altyazı Filtresi & Garantili Tek .MKV Birleştirme", "Önceki",
+        [
+            "Boş <track src=\"\"> Koruması: ArtPlayer gibi oynatıcıların boş <track src=\"\"> etiketinin sayfa HTML'ini (location.href) sahte altyazı gibi yakalayıp ffmpeg birleştirmesini bozması kesin olarak engellendi.",
+            "Sıkı Altyazı Doğrulama & Dayanıklı Tek-Parça MKV Gömme: HTML/JSON yanıtları ve zaman damgasız dosyalar reddedilir; birden fazla altyazıdan biri bozuk olsa bile geçerli altyazı(lar) tek bir .mkv dosyasının içine kayıpsız gömülür."
+        ]),
+        new("2.17.3", "2026-12-16", "Aether v2.17.3 — Kesin Tek Dosya (MKV/MP4) Altyazı Gömme Düzeltmesi", "Önceki",
+        [
+            "fMP4 HLS, Direct MP4 & yt-dlp Tek Dosya Altyazı Birleştirme: .ass fansub altyazıları bulunan fMP4 ve direkt MP4 akışlarında otomatik .mkv konteynerine kayıpsız yükseltme ve eski ham .mp4 dosyasının silinmesi eklendi.",
+            "Opsiyonel Altyazı Map (-map X:s:0?) & Temiz Klasör: Birden fazla altyazı kanalından biri bozuk olsa bile diğeri kayıpsız gömülür; gömme başarılı olduğunda klasörde ayrı .ass / .srt dosyası bırakılmaz (yalnızca tek 1 bütün video dosyası)."
+        ]),
+        new("2.17.2", "2026-12-16", "Aether v2.17.2 — Tam Tarayıcı Debug & Yüzen IDM 3'ü 1 Arada Senkronizasyonu", "Önceki",
+        [
+            "Yüzen Video İndir Rozeti (IDM Badge) Tam Senkronizasyon: Video üstündeki yüzen '◈ Video İndir' rozeti de artık Cloudflare WebView2 fetch köprüsü, JS çözümlü şifreli .m3u8 ve otomatik .ass/.srt altyazı gömme (tek .mkv/.mp4) ile çalışır.",
+            "Tam Kod Tabanı Denetimi (0 Hata, 0 Uyarı, 0 Eksik DOM/XAML Kaynağı): Tüm 22 sekme event aboneliği simetrik doğrulandı, tüm timer ve WebView2 kapanışları kontrol edildi ve async UI olaylarına crash koruması eklendi."
+        ]),
+        new("2.17.1", "2026-12-16", "Aether v2.17.1 — Web Panel Medya Devamı (Resume) Düzeltmesi", "Önceki",
         [
             "Web Panel Kaldığı Yerden Devam Etme Düzeltildi: Açılış yönlendirmelerinde (m.youtube / &list=) kaydedilen saniyenin sıfırlanması, panel kapanırken SuspendTabAsync yarış durumu ve tarayıcı doğrudan kapatılınca saniye kaybı giderildi.",
             "10 Saniyelik Canlı Konum Kaydı + NavigationCompleted Kancalı Seek: Aktif/çalmakta olan Web Panelleri her 10 saniyede bir tam medya saniyesini kaydeder; yeniden açıldığında DOM hazır olunca (artı YouTube &t=XXs çift garantisiyle) kaldığı saniyeye otomatik sarar."

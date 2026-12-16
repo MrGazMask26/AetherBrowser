@@ -1204,17 +1204,24 @@ public class BrowserTab : Grid
                     bool isMaster = body.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase);
                     bool isMedia = body.Contains("#EXTINF", StringComparison.OrdinalIgnoreCase);
                     if (isMaster) _cachedHlsPlaylists["__decrypted_master__"] = body;
-                    if (isMedia) _cachedHlsPlaylists["__decrypted_media__"] = body;
+                    if (isMedia)
+                    {
+                        var hLow = (hintUrl ?? "").Split('?')[0].ToLowerInvariant();
+                        bool looksAudio = hLow.EndsWith("/a") || hLow.Contains("/audio") || hLow.Contains("audio.") || hLow.Contains("_audio");
+                        if (!looksAudio || !_cachedHlsPlaylists.ContainsKey("__decrypted_media__"))
+                            _cachedHlsPlaylists["__decrypted_media__"] = body;
+                    }
                     if (!string.IsNullOrWhiteSpace(hintUrl) && hintUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     {
                         _cachedHlsPlaylists[hintUrl] = body;
-                        _cachedHlsPlaylists["__decrypted_base__"] = hintUrl;
+                        if (isMaster || !_cachedHlsPlaylists.ContainsKey("__decrypted_base__"))
+                            _cachedHlsPlaylists["__decrypted_base__"] = hintUrl;
                     }
                     else if (!string.IsNullOrWhiteSpace(pageUrl) && pageUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     {
                         _cachedHlsPlaylists.TryAdd("__decrypted_base__", pageUrl);
                     }
-                    if (!string.IsNullOrWhiteSpace(_lastCapturedHlsUrl) && !_cachedHlsPlaylists.ContainsKey(_lastCapturedHlsUrl))
+                    if (string.IsNullOrWhiteSpace(hintUrl) && !string.IsNullOrWhiteSpace(_lastCapturedHlsUrl) && !_cachedHlsPlaylists.ContainsKey(_lastCapturedHlsUrl))
                         _cachedHlsPlaylists[_lastCapturedHlsUrl] = body;
                 }
             }
@@ -3233,9 +3240,13 @@ public class BrowserTab : Grid
                 const seenSubs = new Set();
                 function emitSub(subUrl, label, lang) {
                     if (!subUrl || typeof subUrl !== 'string') return;
-                    let abs = subUrl;
-                    try { abs = new URL(subUrl, location.href).href; } catch(e) {}
+                    const trimmedSrc = subUrl.trim();
+                    if (!trimmedSrc || trimmedSrc === '#' || trimmedSrc.startsWith('data:') || trimmedSrc.startsWith('javascript:') || trimmedSrc.startsWith('about:')) return;
+                    let abs = trimmedSrc;
+                    try { abs = new URL(trimmedSrc, location.href).href; } catch(e) { return; }
                     if (!abs.startsWith('http://') && !abs.startsWith('https://')) return;
+                    // Never emit the current HTML page itself (e.g. from empty <track src=""> whose .src resolves to location.href)
+                    if (abs === location.href || abs.split('#')[0] === location.href.split('#')[0]) return;
                     if (seenSubs.has(abs)) return;
                     seenSubs.add(abs);
                     const p = { url: abs, label: label || '', lang: lang || '', pageUrl: location.href };
@@ -3245,8 +3256,9 @@ public class BrowserTab : Grid
                 function scanTracks() {
                     try {
                         document.querySelectorAll('track[src]').forEach(tr => {
-                            const src = tr.getAttribute('src') || tr.src || '';
-                            if (src) emitSub(src, tr.label || tr.getAttribute('label') || '', tr.srclang || tr.getAttribute('srclang') || '');
+                            const rawAttr = (tr.getAttribute('src') || '').trim();
+                            if (!rawAttr || rawAttr === '#') return;
+                            emitSub(rawAttr, tr.label || tr.getAttribute('label') || '', tr.srclang || tr.getAttribute('srclang') || '');
                         });
                     } catch(e) {}
                 }
@@ -3280,9 +3292,11 @@ public class BrowserTab : Grid
                                             if (c0 === 35 || c0 === 65279 || c0 <= 32) {
                                                 emitHls(rt, absUrl);
                                             }
-                                            const head = rt.slice(0, 64).trimStart();
-                                            if (head.startsWith('WEBVTT') || head.startsWith('[Script Info]') ||
-                                                /\.(vtt|srt|ass|ssa)(\?|$)/i.test(absUrl)) {
+                                            const head = rt.slice(0, 96).trimStart();
+                                            const headLower = head.toLowerCase();
+                                            const looksHtml = headLower.startsWith('<!doctype') || headLower.startsWith('<html') || headLower.startsWith('<head') || headLower.startsWith('<body');
+                                            if (!looksHtml && (head.startsWith('WEBVTT') || head.startsWith('[Script Info]') ||
+                                                /\.(vtt|srt|ass|ssa)(\?|$)/i.test(absUrl))) {
                                                 emitSub(absUrl, '', '');
                                             }
                                         }

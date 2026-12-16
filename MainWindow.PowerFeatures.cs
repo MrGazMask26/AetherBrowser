@@ -305,14 +305,25 @@ public partial class MainWindow
         {
             var streamCookies = await tab.GetCookieHeaderAsync(targetUrl);
             if (string.IsNullOrEmpty(streamCookies)) streamCookies = await tab.GetCookieHeaderAsync(url);
-            return new IdmRequestContext
+            var ctx = new IdmRequestContext
             {
                 Url = targetUrl,
                 Referer = string.IsNullOrWhiteSpace(refUrl) ? url : refUrl,
                 UserAgent = pageUa,
                 Cookie = streamCookies,
-                CookieHost = IdmRequestContext.HostOf(targetUrl)
+                CookieHost = IdmRequestContext.HostOf(targetUrl),
+                BrowserFetchAsync = (u, ct) => tab.FetchBytesViaBrowserAsync(u, ct),
+                PreferredSubLangs = string.IsNullOrWhiteSpace(App.Settings.Data.SubtitleLangs) ? "tr,en" : App.Settings.Data.SubtitleLangs,
+                IncludeSubtitles = true
             };
+            foreach (var kv in tab.GetCachedHlsPlaylistsSnapshot())
+                ctx.CachedPlaylists[kv.Key] = kv.Value;
+            foreach (var sub in tab.CapturedVideos.Where(v => v.StreamType == "SUB"))
+            {
+                if (!string.IsNullOrWhiteSpace(sub.Url) && !ctx.SubtitleCandidates.Any(x => x.Url.Equals(sub.Url, StringComparison.OrdinalIgnoreCase)))
+                    ctx.SubtitleCandidates.Add(new IdmSubtitleCandidate(sub.Url, sub.Title, "", string.IsNullOrWhiteSpace(sub.Referer) ? ctx.Referer : sub.Referer));
+            }
+            return ctx;
         }
 
         void OpenDownloadsTabAfterStart()

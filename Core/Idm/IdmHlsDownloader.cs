@@ -275,7 +275,7 @@ public sealed class IdmHlsDownloader
         }
     }
 
-    public static async Task<(HlsMaster? Master, HlsMedia? Media, string FinalUrl)> LoadPlaylistAsync(IdmRequestContext ctx, string url, CancellationToken ct, bool allowDecryptedFallback = true)
+    public static async Task<(HlsMaster? Master, HlsMedia? Media, string FinalUrl)> LoadPlaylistAsync(IdmRequestContext ctx, string url, CancellationToken ct, bool allowDecryptedFallback = true, bool preferMaster = true)
     {
         // 0. Use exact playlist already captured by WebView2 if available (bypasses single-use tokens & Cloudflare!)
         if (ctx.CachedPlaylists.TryGetValue(url, out var cachedText) && !string.IsNullOrWhiteSpace(cachedText))
@@ -365,10 +365,12 @@ public sealed class IdmHlsDownloader
         if (allowDecryptedFallback && (m3uIdx < 0 || m3uIdx > 256))
         {
             string? decText = null;
-            if (ctx.CachedPlaylists.TryGetValue("__decrypted_media__", out var dm) && !string.IsNullOrWhiteSpace(dm))
-                decText = dm;
-            else if (ctx.CachedPlaylists.TryGetValue("__decrypted_master__", out var dms) && !string.IsNullOrWhiteSpace(dms))
+            if (preferMaster && ctx.CachedPlaylists.TryGetValue("__decrypted_master__", out var dms) && !string.IsNullOrWhiteSpace(dms))
                 decText = dms;
+            else if (ctx.CachedPlaylists.TryGetValue("__decrypted_media__", out var dm) && !string.IsNullOrWhiteSpace(dm))
+                decText = dm;
+            else if (!preferMaster && ctx.CachedPlaylists.TryGetValue("__decrypted_master__", out var dms2) && !string.IsNullOrWhiteSpace(dms2))
+                decText = dms2;
             else
             {
                 foreach (var kv in ctx.CachedPlaylists)
@@ -432,7 +434,7 @@ public sealed class IdmHlsDownloader
                     .OrderByDescending(r => r.IsDefault).FirstOrDefault();
                 audioUrl = aud?.Uri;
             }
-            var (_, vm, vfinal) = await LoadPlaylistAsync(_ctx, videoUrl, ct);
+            var (_, vm, vfinal) = await LoadPlaylistAsync(_ctx, videoUrl, ct, allowDecryptedFallback: true, preferMaster: false);
             videoMedia = vm ?? throw new IdmNotSupportedException("İç içe master listesi desteklenmiyor.");
             videoUrl = vfinal;
         }
@@ -500,6 +502,9 @@ public sealed class IdmHlsDownloader
         string finalPath;
         bool subsEmbedded = false;
         bool hasAssSubs = subtitles.Any(s => s.IsAss);
+        long vFileSize = File.Exists(vFile) ? new FileInfo(vFile).Length : 0;
+        long minValidBytes = vFileSize > 256 * 1024 ? Math.Max(128 * 1024, (long)(vFileSize * 0.45)) : 1;
+        bool IsValidMux(string p) => File.Exists(p) && new FileInfo(p).Length >= minValidBytes;
 
         if (aFile != null)
         {
@@ -515,10 +520,12 @@ public sealed class IdmHlsDownloader
                 {
                     finalPath = UniqueOut(".mkv");
                     var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: true);
-                    var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0? -map 1:a:0 -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
+                    var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0 -map 1:a:0 -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsMkv, ct);
-                    if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                    if (ok && IsValidMux(finalPath))
                         subsEmbedded = true;
+                    else
+                        ok = false;
                 }
                 else
                 {
@@ -526,59 +533,62 @@ public sealed class IdmHlsDownloader
                     if (subtitles.Count > 0)
                     {
                         var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: false);
-                        var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0? -map 1:a:0 -c:v copy -c:a copy{bsf}{subMap} -movflags +faststart \"{finalPath}\"";
+                        var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0 -map 1:a:0 -c:v copy -c:a copy{bsf}{subMap} -movflags +faststart \"{finalPath}\"";
                         (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
-                        if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                        if (!ok || !IsValidMux(finalPath))
                         {
                             try { File.Delete(finalPath); } catch { }
-                            var argsSub2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0? -map 1:a:0 -c:v copy -c:a aac -b:a 192k{subMap} -movflags +faststart \"{finalPath}\"";
+                            var argsSub2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k{subMap} -movflags +faststart \"{finalPath}\"";
                             (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub2, ct);
                         }
-                        if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                        if (ok && IsValidMux(finalPath))
                             subsEmbedded = true;
+                        else
+                            ok = false;
                     }
                 }
 
                 // Attempt 1: Fast lossless MP4 mux (+genpts/igndts + aac_adtstoasc for TS/ADTS audio)
-                if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
                     finalPath = UniqueOut(".mp4");
                     var args1 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c copy{bsf} -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args1, ct);
                 }
-                if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
                     // Attempt 2: MP4 copy without aac_adtstoasc (in case audio is already ASC/MP4 or non-AAC)
                     var args2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c copy -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args2, ct);
                 }
-                if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
                     // Attempt 3: Video stream copy + clean AAC audio re-encode (fixes corrupted ADTS/Opus/AC3 in MP4)
                     var args3 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c:v copy -c:a aac -b:a 192k -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args3, ct);
                 }
-                if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
                     // Attempt 4: MKV container (accepts almost any codec/timestamp combination + subtitles)
                     finalPath = UniqueOut(".mkv");
                     var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: true);
-                    var args4 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0? -map 1:a:0? -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
+                    var args4 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0 -map 1:a:0? -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args4, ct);
-                    if (ok && subtitles.Count > 0) subsEmbedded = true;
+                    if (ok && IsValidMux(finalPath) && subtitles.Count > 0) subsEmbedded = true;
+                    else if (!IsValidMux(finalPath)) ok = false;
                 }
-                if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
                     // Attempt 5: If aFile had no valid audio stream, try remuxing vFile alone (in case vFile already contains audio)
                     finalPath = UniqueOut(".mp4");
                     var args5 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -map 0:v? -map 0:a? -c copy -movflags +faststart \"{finalPath}\"";
                     (ok, _) = await RunFfmpegAsync(ffmpeg, args5, ct);
-                    if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                    if (ok && IsValidMux(finalPath))
                     {
                         warning = "Ayrı ses akışı birleştirilemediği için ana video akışı kaydedildi.";
                     }
@@ -607,8 +617,10 @@ public sealed class IdmHlsDownloader
                 var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 1, isMkv: true);
                 var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subInMkv} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
                 (ok, _) = await RunFfmpegAsync(ffmpeg, argsMkv, ct);
-                if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                if (ok && IsValidMux(finalPath))
                     subsEmbedded = true;
+                else
+                    ok = false;
             }
             else
             {
@@ -618,30 +630,32 @@ public sealed class IdmHlsDownloader
                     var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 1, isMkv: false);
                     var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy -bsf:a aac_adtstoasc{subMap} -movflags +faststart \"{finalPath}\"";
                     (ok, _) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
-                    if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                    if (!ok || !IsValidMux(finalPath))
                     {
                         try { File.Delete(finalPath); } catch { }
                         var argsSubNoBsf = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMap} -movflags +faststart \"{finalPath}\"";
                         (ok, _) = await RunFfmpegAsync(ffmpeg, argsSubNoBsf, ct);
                     }
-                    if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                    if (ok && IsValidMux(finalPath))
                         subsEmbedded = true;
+                    else
+                        ok = false;
                 }
             }
-            if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+            if (!ok || !IsValidMux(finalPath))
             {
                 try { File.Delete(finalPath); } catch { }
                 finalPath = UniqueOut(".mp4");
                 var args = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -movflags +faststart \"{finalPath}\"";
                 (ok, _) = await RunFfmpegAsync(ffmpeg, args, ct);
             }
-            if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+            if (!ok || !IsValidMux(finalPath))
             {
                 try { File.Delete(finalPath); } catch { }
                 var argsNoBsf = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -map 0:v? -map 0:a? -c copy -movflags +faststart \"{finalPath}\"";
                 (ok, _) = await RunFfmpegAsync(ffmpeg, argsNoBsf, ct);
             }
-            if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+            if (!ok || !IsValidMux(finalPath))
             {
                 try { File.Delete(finalPath); } catch { }
                 finalPath = UniqueOut(".ts");
@@ -654,13 +668,19 @@ public sealed class IdmHlsDownloader
             finalPath = UniqueOut(fmp4 ? ".mp4" : ".ts");
             File.Move(vFile, finalPath);
             if (subtitles.Count > 0 && haveFfmpeg && fmp4)
-                subsEmbedded = await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subtitles, ct);
+            {
+                var muxed = await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subtitles, ct);
+                if (!string.IsNullOrEmpty(muxed)) { finalPath = muxed; subsEmbedded = true; }
+            }
         }
 
         if (subtitles.Count > 0)
         {
             if (!subsEmbedded && haveFfmpeg && (finalPath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || finalPath.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase)))
-                subsEmbedded = await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subtitles, ct);
+            {
+                var muxed = await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subtitles, ct);
+                if (!string.IsNullOrEmpty(muxed)) { finalPath = muxed; subsEmbedded = true; }
+            }
             // Only leave separate sidecar .srt/.ass files if embedding into the video file failed (e.g. no ffmpeg)
             if (!subsEmbedded)
                 IdmSubtitleHelper.SaveSidecarSubtitles(subtitles, finalPath);

@@ -4643,40 +4643,48 @@ public partial class MainWindow : Window
 
     private async void ReaderModeBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveTab == null) return;
-        await ActiveTab.ToggleReaderModeAsync();
-        ShowQuickToast("Okuyucu Modu değiştirildi (F9).");
+        try
+        {
+            if (ActiveTab == null) return;
+            await ActiveTab.ToggleReaderModeAsync();
+            ShowQuickToast("Okuyucu Modu değiştirildi (F9).");
+        }
+        catch (Exception ex) { App.LogError("ReaderModeBtn_Click", ex); }
     }
 
     private async void Translate_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveTab == null) return;
-        EnsureTranslateComboInitialized();
-
-        // Sync host auto-translate checkbox
-        string host = Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http") ? u.Host : "";
-        AlwaysTranslateCheck.IsEnabled = !string.IsNullOrEmpty(host);
-        AlwaysTranslateCheck.Content = string.IsNullOrEmpty(host)
-            ? "Bu siteyi her zaman otomatik çevir"
-            : $"Her zaman otomatik çevir ({host})";
-        AlwaysTranslateCheck.IsChecked = !string.IsNullOrEmpty(host) &&
-            App.Settings.Data.AlwaysTranslateDomains.Any(d => d.Equals(host, StringComparison.OrdinalIgnoreCase));
-
-        RevertTranslateBtn.IsEnabled = ActiveTab.IsTranslated;
-        TranslateStatusLbl.Text = ActiveTab.IsTranslated
-            ? $"✓ {TranslatorService.GetLanguageDisplay(ActiveTab.DetectedSourceLang)} → {TranslatorService.GetLanguageDisplay(ActiveTab.TranslatedTargetLang)}"
-            : "Hazır";
-
-        TranslatePopup.IsOpen = !TranslatePopup.IsOpen;
-        if (!TranslatePopup.IsOpen) return;
-
-        // If user highlighted text on the page, auto-fill and translate it immediately!
-        var sel = await ActiveTab.GetSelectedTextAsync();
-        if (!string.IsNullOrWhiteSpace(sel))
+        try
         {
-            QuickTranslateInput.Text = sel.Trim();
-            await RunQuickTranslateAsync();
+            if (ActiveTab == null) return;
+            EnsureTranslateComboInitialized();
+
+            // Sync host auto-translate checkbox
+            string host = Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http") ? u.Host : "";
+            AlwaysTranslateCheck.IsEnabled = !string.IsNullOrEmpty(host);
+            AlwaysTranslateCheck.Content = string.IsNullOrEmpty(host)
+                ? "Bu siteyi her zaman otomatik çevir"
+                : $"Her zaman otomatik çevir ({host})";
+            AlwaysTranslateCheck.IsChecked = !string.IsNullOrEmpty(host) &&
+                App.Settings.Data.AlwaysTranslateDomains.Any(d => d.Equals(host, StringComparison.OrdinalIgnoreCase));
+
+            RevertTranslateBtn.IsEnabled = ActiveTab.IsTranslated;
+            TranslateStatusLbl.Text = ActiveTab.IsTranslated
+                ? $"✓ {TranslatorService.GetLanguageDisplay(ActiveTab.DetectedSourceLang)} → {TranslatorService.GetLanguageDisplay(ActiveTab.TranslatedTargetLang)}"
+                : "Hazır";
+
+            TranslatePopup.IsOpen = !TranslatePopup.IsOpen;
+            if (!TranslatePopup.IsOpen) return;
+
+            // If user highlighted text on the page, auto-fill and translate it immediately!
+            var sel = await ActiveTab.GetSelectedTextAsync();
+            if (!string.IsNullOrWhiteSpace(sel))
+            {
+                QuickTranslateInput.Text = sel.Trim();
+                await RunQuickTranslateAsync();
+            }
         }
+        catch (Exception ex) { App.LogError("Translate_Click", ex); }
     }
 
     private void TranslateLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

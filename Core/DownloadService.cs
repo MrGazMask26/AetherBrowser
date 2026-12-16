@@ -452,7 +452,7 @@ public class DownloadService
             if (downloadSubs)
             {
                 var langs = string.IsNullOrWhiteSpace(App.Settings.Data.SubtitleLangs) ? "tr,en" : App.Settings.Data.SubtitleLangs;
-                args.Append($"--write-subs --write-auto-subs --embed-subs --sub-langs \"{langs}\" --sub-format vtt/srt ");
+                args.Append($"--embed-subs --write-auto-subs --sub-langs \"{langs}\" --sub-format vtt/srt ");
             }
             args.Append($"-f \"{fmt}\" --merge-output-format mp4 --remux-video mp4 -o \"{outTpl}\" \"{targetInput}\"");
         }
@@ -971,10 +971,12 @@ public class DownloadService
                         if (subs.Count > 0)
                         {
                             var ffmpeg = FindTool("ffmpeg.exe");
-                            bool embedded = !string.IsNullOrWhiteSpace(ffmpeg) &&
-                                await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subs, ct);
-                            if (!embedded)
-                                IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
+                            string? muxedPath = !string.IsNullOrWhiteSpace(ffmpeg)
+                                ? await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subs, ct)
+                                : null;
+                            bool embedded = !string.IsNullOrEmpty(muxedPath);
+                            if (embedded) finalPath = muxedPath!;
+                            else IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
                             subNote = embedded ? $" • {subs.Count} altyazı gömüldü" : $" • {subs.Count} altyazı eklendi";
                         }
                     }
