@@ -212,28 +212,28 @@
             <Border x:Name="SidebarRail" DockPanel.Dock="Right" Width="40"
                     Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0"
                     MouseRightButtonUp="SidebarRail_RightClick" ToolTip="Sağ tık: Kenar Çubuğu konumunu değiştir (Sol / Sağ / Üst / Alt)">
-                <DockPanel x:Name="SidebarInnerDock" Margin="4,8,4,8">
-                    <StackPanel x:Name="SidebarTopIcons" DockPanel.Dock="Top" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Button Content="»" Style="{StaticResource NavIconButton}" ToolTip="Kenar Çubuğunu Gizle (Ctrl+Shift+E)" Click="SidebarToggleBtn_Click" Margin="1"/>
-                        <Button Content="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Hızlı Komut Paleti (Ctrl+K)" Click="TabSearchBtn_Click" Margin="1"/>
-                        <Button Content="◫" Style="{StaticResource NavIconButton}" ToolTip="Bölünmüş Ekran (Split View)" Click="ToggleSplitView_Click" Margin="1"/>
-                        <Button Content="&#xE8BD;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Web Panelleri (WhatsApp / Discord / Spotify / YouTube)" Click="ToggleWebPanel_Click" Margin="1"/>
-                        <Button Content="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Medya &amp; İndirme Merkezi" Click="MediaPanelBtn_Click" Margin="1"/>
-                        <Button Content="&#xE722;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Tam Sayfa Ekran Görüntüsü (PNG)" Click="FullPageScreenshot_Click" Margin="1"/>
-                        <Button Content="&#xE70B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Notlar &amp; Çevrimdışı Okuma Listesi" Click="OpenNotes_Click" Margin="1"/>
-                        <Button Content="&#xEA86;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Chrome / Edge Eklentileri" Click="OpenExtensions_Click" Margin="1"/>
-                        <Button Content="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Şifreli Şifre Kasası" Click="OpenVault_Click" Margin="1"/>
-                        <Button Content="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="GX Control — RAM &amp; Ağ Limitörü" Click="OpenGxControl_Click" Margin="1"/>
-                        <Button Content="&#xE704;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="RSS / Atom Takipçisi" Click="OpenRss_Click" Margin="1"/>
-                        <Button Content="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="İsteğe Bağlı Yerel AI Yardımcı" Click="OpenAi_Click" Margin="1"/>
-                        <Button Content="&#xE82D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Book Reader V2 (Ctrl+Shift+R)" Click="OpenCbzReader_Click" Margin="1"/>
-                        <Button Content="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Tarama Geçmişi (Ctrl+H)" Click="OpenHistory_Click" Margin="1"/>
-                        <Button Content="&#xE8C1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Çeviri (Seçili Metin / Tam Sayfa)" Click="Translate_Click" Margin="1"/>
-                        <Button Content="◧" Style="{StaticResource NavIconButton}" ToolTip="Dikey Sekmeler (Brave Modu)" Click="ToggleVerticalTabs_Click" Margin="1"/>
+                <DockPanel x:Name="SidebarInnerDock" LastChildFill="False" Margin="4,6,4,6">
+                    <StackPanel x:Name="SidebarTopIcons" DockPanel.Dock="Top" Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Top">
+                        <Button Content="»" Style="{StaticResource NavIconButton}" ToolTip="Kenar Çubuğunu Gizle (Ctrl+Shift+E)" Click="SidebarToggleBtn_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Hızlı Komut Paleti (Ctrl+K)" Click="TabSearchBtn_Click" Margin="0,0,0,2"/>
+                        <Button Content="◫" Style="{StaticResource NavIconButton}" ToolTip="Bölünmüş Ekran (Split View)" Click="ToggleSplitView_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE8A9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Web Panelleri (WhatsApp / Discord / Spotify / YouTube)" Click="ToggleWebPanel_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Medya &amp; İndirme Merkezi" Click="MediaPanelBtn_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE722;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Tam Sayfa Ekran Görüntüsü (PNG)" Click="FullPageScreenshot_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE70B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Notlar &amp; Çevrimdışı Okuma Listesi" Click="OpenNotes_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xEA86;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Chrome / Edge Eklentileri" Click="OpenExtensions_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Şifreli Şifre Kasası" Click="OpenVault_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="GX Control — RAM &amp; Ağ Limitörü" Click="OpenGxControl_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE704;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="RSS / Atom Takipçisi" Click="OpenRss_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE99A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="İsteğe Bağlı Yerel AI Yardımcı" Click="OpenAi_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE82D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Book Reader V2 (Ctrl+Shift+R)" Click="OpenCbzReader_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE81C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Tarama Geçmişi (Ctrl+H)" Click="OpenHistory_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE8C1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Çeviri (Seçili Metin / Tam Sayfa)" Click="Translate_Click" Margin="0,0,0,2"/>
+                        <Button Content="◧" Style="{StaticResource NavIconButton}" ToolTip="Dikey Sekmeler (Brave Modu)" Click="ToggleVerticalTabs_Click" Margin="0,0,0,2"/>
                     </StackPanel>
-                    <StackPanel x:Name="SidebarBottomIcons" DockPanel.Dock="Bottom" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Button Content="&#xE727;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Yeni Gizli Pencere (Ctrl+Shift+N)" Click="OpenPrivateWindow_Click" Margin="1"/>
-                        <Button Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Ayarlar Stüdyosu (Ctrl+,)" Click="SettingsBtn_Click" Margin="1"/>
+                    <StackPanel x:Name="SidebarBottomIcons" DockPanel.Dock="Bottom" Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                        <Button Content="&#xE727;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Yeni Gizli Pencere (Ctrl+Shift+N)" Click="OpenPrivateWindow_Click" Margin="0,0,0,2"/>
+                        <Button Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Ayarlar Stüdyosu (Ctrl+,)" Click="SettingsBtn_Click"/>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -991,6 +991,50 @@
                                      BorderThickness="1" Padding="8,6" FontSize="12"/>
                         </StackPanel>
                     </Border>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- Optional Save-to-Vault Prompt (NO autofill — stores encrypted in Password Vault only when user clicks Save) -->
+        <Popup x:Name="SavePasswordPopup" PlacementTarget="{Binding ElementName=OmniboxBorder}" Placement="Bottom"
+               StaysOpen="False" AllowsTransparency="True" HorizontalOffset="160" VerticalOffset="6">
+            <Border Width="340" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource AccentBrightBrush}"
+                    BorderThickness="1.2" CornerRadius="14" Padding="14,12">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="12" ShadowDepth="4" Opacity="0.45" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource AccentBrightBrush}" Margin="0,0,8,0"/>
+                            <TextBlock x:Name="SavePwdTitleLbl" Text="Şifre Kasasına Kaydet?" Foreground="#F8FAFC" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="SavePasswordDismiss_Click"/>
+                    </DockPanel>
+                    <TextBlock Text="Otomatik doldurma kapalıdır — kaydettiğin şifreleri yalnızca Şifre Kasası'ndan görebilirsin." Foreground="#94A3B8" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                    <TextBlock Text="Site:" Foreground="#94A3B8" FontSize="10.5" Margin="0,0,0,2"/>
+                    <TextBlock x:Name="SavePwdSiteLbl" Text="example.com" Foreground="White" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,7"/>
+
+                    <TextBlock Text="Kullanıcı Adı / E-posta:" Foreground="#94A3B8" FontSize="10.5" Margin="0,0,0,3"/>
+                    <TextBox x:Name="SavePwdUserBox" Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                             BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" Padding="8,5" FontSize="12" Margin="0,0,0,7"/>
+
+                    <TextBlock Text="Şifre:" Foreground="#94A3B8" FontSize="10.5" Margin="0,0,0,3"/>
+                    <DockPanel Margin="0,0,0,11">
+                        <Button x:Name="SavePwdRevealBtn" DockPanel.Dock="Right" Content="Göster" Style="{StaticResource PillButton}"
+                                Padding="8,4" FontSize="10.5" Margin="5,0,0,0" Click="SavePasswordReveal_Click"/>
+                        <Border Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="5" Padding="8,5">
+                            <TextBlock x:Name="SavePwdMaskLbl" Text="••••••••••••" Foreground="#CBD5E1" FontFamily="Consolas" FontSize="12" VerticalAlignment="Center"/>
+                        </Border>
+                    </DockPanel>
+
+                    <DockPanel>
+                        <Button x:Name="SavePwdConfirmBtn" Content="Kasaya Kaydet" Background="{DynamicResource Accent1Brush}" Foreground="White"
+                                FontWeight="SemiBold" BorderThickness="0" Padding="12,6" FontSize="11.5" Cursor="Hand" Margin="0,0,6,0" Click="SavePasswordConfirm_Click"/>
+                        <Button Content="Şimdi Değil" Style="{StaticResource PillButton}" Padding="9,5" FontSize="11" Margin="0,0,5,0" Click="SavePasswordDismiss_Click"/>
+                        <Button Content="Sorma" ToolTip="Bu site için bir daha şifre kaydetme önerisi gösterme" Style="{StaticResource PillButton}" Padding="8,5" FontSize="11" Click="SavePasswordNever_Click"/>
+                    </DockPanel>
                 </StackPanel>
             </Border>
         </Popup>

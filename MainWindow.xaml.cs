@@ -366,7 +366,7 @@ public partial class MainWindow : Window
         {
             OmniboxBorder.HorizontalAlignment = HorizontalAlignment.Center;
             OmniboxBorder.MaxWidth = 680;
-            OmniboxBorder.MinWidth = 420;
+            OmniboxBorder.MinWidth = 200;
         }
         else
         {
@@ -404,15 +404,30 @@ public partial class MainWindow : Window
         }
         catch { }
 
-        // Tab Bar Position & Auto-Collapse Vertical Sidebar
+        // Tab Bar Position & Auto-Collapse Vertical Sidebar (supports left / right vertical tabs + top horizontal)
         int vWidth = Math.Clamp(d.VerticalTabsWidth, 160, 320);
         if (d.TabBarPosition == "left" || d.TabBarPosition == "right")
         {
             ApplyVerticalTabsMode(true);
             VerticalTabsPane.Width = d.AutoCollapseVerticalTabs ? 46 : vWidth;
+            if (d.TabBarPosition == "right")
+            {
+                Grid.SetColumn(VerticalTabsPane, 3);
+                Grid.SetColumn(MediaCenterPane, 0);
+                VerticalTabsPane.BorderThickness = new Thickness(1, 0, 0, 0);
+            }
+            else
+            {
+                Grid.SetColumn(VerticalTabsPane, 0);
+                Grid.SetColumn(MediaCenterPane, 3);
+                VerticalTabsPane.BorderThickness = new Thickness(0, 0, 1, 0);
+            }
         }
         else
         {
+            Grid.SetColumn(VerticalTabsPane, 0);
+            Grid.SetColumn(MediaCenterPane, 3);
+            VerticalTabsPane.BorderThickness = new Thickness(0, 0, 1, 0);
             ApplyVerticalTabsMode(d.VerticalTabs);
             VerticalTabsPane.Width = d.AutoCollapseVerticalTabs ? 46 : vWidth;
         }
@@ -502,7 +517,7 @@ public partial class MainWindow : Window
             HomeBtn.Content = "🏠";
             AddTabBtn.Content = "+";
             TabSearchBtn.Content = "⌄";
-            if (ActiveTab == null || !ActiveTab.IsTranslated) TranslateBtn.Content = "🌐";
+            if (ActiveTab == null || !ActiveTab.IsTranslated) TranslateBtn.Content = "Tr";
             StarBtn.Content = "☆";
             MediaCtrlBtn.Content = "⏯";
             SidebarToggleBtn.Content = "◨";
@@ -720,6 +735,7 @@ public partial class MainWindow : Window
         tab.PeekLinkRequested += OnTabPeekLinkRequested;
         tab.TranslationStateChanged += OnTabTranslationStateChanged;
         tab.SelectionActionRequested += OnTabSelectionActionRequested;
+        tab.LoginSubmitted += OnTabLoginSubmitted;
         tab.AetherDmDownloadRequested += OnTabAetherDmDownloadRequested;
         tab.AudioStateChanged += OnTabAudioStateChanged;
         tab.AutoReloadChanged += OnTabAutoReloadChanged;
@@ -745,6 +761,7 @@ public partial class MainWindow : Window
         tab.PeekLinkRequested -= OnTabPeekLinkRequested;
         tab.TranslationStateChanged -= OnTabTranslationStateChanged;
         tab.SelectionActionRequested -= OnTabSelectionActionRequested;
+        tab.LoginSubmitted -= OnTabLoginSubmitted;
         tab.AetherDmDownloadRequested -= OnTabAetherDmDownloadRequested;
         tab.AudioStateChanged -= OnTabAudioStateChanged;
         tab.AutoReloadChanged -= OnTabAutoReloadChanged;
@@ -1206,6 +1223,7 @@ public partial class MainWindow : Window
             LocalizationService.LocalizeWpfTree(RootGrid);
             LocalizationService.LocalizeWpfTree(ShieldsPopup.Child);
             LocalizationService.LocalizeWpfTree(TranslatePopup.Child);
+            LocalizationService.LocalizeWpfTree(SavePasswordPopup.Child);
             LocalizationService.LocalizeWpfTree(FocusBlockPopup.Child);
 
             UpdateWorkspaceButton();
@@ -2812,7 +2830,7 @@ public partial class MainWindow : Window
     private void OnTabLinkHovered(BrowserTab tab, string url)
     {
         if (tab != ActiveTab) return;
-        if (string.IsNullOrEmpty(url) || _isBrowserLocked || !IsActive)
+        if (string.IsNullOrEmpty(url) || _isBrowserLocked || !IsActive || !App.Settings.Data.ShowStatusPill)
         {
             HoverUrlPopup.IsOpen = false;
         }
@@ -3163,6 +3181,23 @@ public partial class MainWindow : Window
             OpenSettingsTab();
         else if (target.Equals("aether://whatsnew", StringComparison.OrdinalIgnoreCase))
             ActiveTab?.Navigate(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings));
+        else if (target.Equals("aether://newtab", StringComparison.OrdinalIgnoreCase))
+            ActiveTab?.Navigate(App.Settings.WriteSpeedDialHtml());
+        else if (target.Equals("aether://history", StringComparison.OrdinalIgnoreCase))
+            OpenHistoryWindow();
+        else if (target.Equals("aether://extensions", StringComparison.OrdinalIgnoreCase))
+            OpenExtensions_Click(this, new RoutedEventArgs());
+        else if (target.Equals("aether://vault", StringComparison.OrdinalIgnoreCase))
+            OpenVault_Click(this, new RoutedEventArgs());
+        else if (target.Equals("aether://gx", StringComparison.OrdinalIgnoreCase))
+            OpenGxControl_Click(this, new RoutedEventArgs());
+        else if (target.Equals("aether://ai", StringComparison.OrdinalIgnoreCase))
+            OpenAi_Click(this, new RoutedEventArgs());
+        else if (target.Equals("aether://downloads", StringComparison.OrdinalIgnoreCase))
+        {
+            MediaCenterPane.Visibility = Visibility.Visible;
+            MediaTabs.SelectedIndex = 4;
+        }
         else
             ActiveTab?.Navigate(target);
         UnfocusUrlBar();
@@ -4448,6 +4483,81 @@ public partial class MainWindow : Window
         {
             ShowQuickToast($"⚠ AetherDM aktarım hatası: {ex.Message}", 3200);
         }
+    }
+
+    private string _pendingSaveHost = "";
+    private string _pendingSavePassword = "";
+    private long _pendingSaveExistingId = -1;
+    private bool _pendingSaveRevealed;
+
+    private void OnTabLoginSubmitted(BrowserTab tab, string host, string username, string password)
+    {
+        if (IsPrivate || tab != ActiveTab) return;
+        var d = App.Settings.Data;
+        if (!d.OfferSavePasswords) return;
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(password)) return;
+        if (d.NeverSavePasswordDomains.Any(x => x.Equals(host, StringComparison.OrdinalIgnoreCase))) return;
+
+        // Check existing vault entries for this site
+        var existing = App.Vault.GetVaultEntries(host)
+            .FirstOrDefault(e => e.Site.Equals(host, StringComparison.OrdinalIgnoreCase) &&
+                                 (string.IsNullOrWhiteSpace(username) || e.Username.Equals(username, StringComparison.OrdinalIgnoreCase)));
+        if (existing != null && existing.Password == password)
+            return; // Already saved with exact same password — don't bother user!
+
+        _pendingSaveHost = host;
+        _pendingSavePassword = password;
+        _pendingSaveExistingId = existing?.Id ?? -1;
+        _pendingSaveRevealed = false;
+
+        SavePwdTitleLbl.Text = existing != null ? "Kasadaki Şifreyi Güncelle?" : "Şifre Kasasına Kaydet?";
+        SavePwdConfirmBtn.Content = existing != null ? "Güncelle" : "Kasaya Kaydet";
+        SavePwdSiteLbl.Text = host;
+        SavePwdUserBox.Text = !string.IsNullOrWhiteSpace(username) ? username : (existing?.Username ?? "");
+        SavePwdMaskLbl.Text = new string('•', Math.Min(16, Math.Max(6, password.Length)));
+        SavePwdRevealBtn.Content = "Göster";
+        SavePasswordPopup.IsOpen = true;
+    }
+
+    private void SavePasswordReveal_Click(object sender, RoutedEventArgs e)
+    {
+        _pendingSaveRevealed = !_pendingSaveRevealed;
+        SavePwdMaskLbl.Text = _pendingSaveRevealed
+            ? _pendingSavePassword
+            : new string('•', Math.Min(16, Math.Max(6, _pendingSavePassword.Length)));
+        SavePwdRevealBtn.Content = _pendingSaveRevealed ? "Gizle" : "Göster";
+    }
+
+    private void SavePasswordConfirm_Click(object sender, RoutedEventArgs e)
+    {
+        SavePasswordPopup.IsOpen = false;
+        if (string.IsNullOrWhiteSpace(_pendingSaveHost) || string.IsNullOrWhiteSpace(_pendingSavePassword)) return;
+        if (_pendingSaveExistingId > 0)
+            App.Vault.DeleteVaultEntry(_pendingSaveExistingId);
+        App.Vault.AddVaultEntry(_pendingSaveHost, SavePwdUserBox.Text.Trim(), _pendingSavePassword);
+        ShowQuickToast(_pendingSaveExistingId > 0 ? $"'{_pendingSaveHost}' şifresi güncellendi." : $"'{_pendingSaveHost}' Şifre Kasasına kaydedildi.");
+        _pendingSaveHost = "";
+        _pendingSavePassword = "";
+        _pendingSaveExistingId = -1;
+    }
+
+    private void SavePasswordDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        SavePasswordPopup.IsOpen = false;
+        _pendingSavePassword = "";
+    }
+
+    private void SavePasswordNever_Click(object sender, RoutedEventArgs e)
+    {
+        SavePasswordPopup.IsOpen = false;
+        if (!string.IsNullOrWhiteSpace(_pendingSaveHost) &&
+            !App.Settings.Data.NeverSavePasswordDomains.Any(x => x.Equals(_pendingSaveHost, StringComparison.OrdinalIgnoreCase)))
+        {
+            App.Settings.Data.NeverSavePasswordDomains.Add(_pendingSaveHost);
+            App.Settings.Save();
+            ShowQuickToast($"'{_pendingSaveHost}' için bir daha sorulmayacak.");
+        }
+        _pendingSavePassword = "";
     }
 
     private async void OnTabSelectionActionRequested(BrowserTab tab, string action, string text)
@@ -5772,6 +5882,7 @@ public partial class MainWindow : Window
                     case "autoGameModeEnabled": d.AutoGameModeEnabled = val.GetBoolean(); break;
                     case "stripTrackingParams": d.StripTrackingParams = val.GetBoolean(); break;
                     case "antiFingerprint": d.AntiFingerprint = val.GetBoolean(); break;
+                    case "offerSavePasswords": d.OfferSavePasswords = val.GetBoolean(); break;
                     case "blockAutoplay": d.BlockAutoplay = val.GetBoolean(); break;
                     case "forceDarkModeGlobal":
                         d.ForceDarkModeGlobal = val.GetBoolean();
@@ -6265,7 +6376,13 @@ public partial class MainWindow : Window
                 App.Settings.WriteSpeedDialHtml();
                 foreach (var w in App.OpenWindows.ToList()) w.ApplyUiLanguage();
                 RefreshOpenNewTabs();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                var settingsUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings);
+                var bustUri = $"{settingsUri}?lang={LocalizationService.CurrentCode}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+                foreach (var t in _tabs)
+                {
+                    if (t.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                        t.Navigate(bustUri);
+                }
                 ShowQuickToast(LocalizationService.T("toast.lang_changed"));
             }
             else if (action == "open_settings_page")
@@ -6506,20 +6623,36 @@ public partial class MainWindow : Window
             SidebarRail.BorderThickness = pos == "top" ? new Thickness(0, 0, 0, 1) : new Thickness(0, 1, 0, 0);
             SidebarInnerDock.Margin = new Thickness(8, 3, 8, 3);
             SidebarTopIcons.Orientation = Orientation.Horizontal;
+            SidebarTopIcons.HorizontalAlignment = HorizontalAlignment.Left;
+            SidebarTopIcons.VerticalAlignment = VerticalAlignment.Center;
             SidebarBottomIcons.Orientation = Orientation.Horizontal;
+            SidebarBottomIcons.HorizontalAlignment = HorizontalAlignment.Right;
+            SidebarBottomIcons.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(SidebarTopIcons, Dock.Left);
             DockPanel.SetDock(SidebarBottomIcons, Dock.Right);
+            foreach (UIElement ch in SidebarTopIcons.Children)
+                if (ch is FrameworkElement fe) fe.Margin = new Thickness(0, 0, 2, 0);
+            foreach (UIElement ch in SidebarBottomIcons.Children)
+                if (ch is FrameworkElement fe) fe.Margin = new Thickness(2, 0, 0, 0);
         }
         else
         {
             SidebarRail.Width = 40;
             SidebarRail.Height = double.NaN;
             SidebarRail.BorderThickness = pos == "left" ? new Thickness(0, 0, 1, 0) : new Thickness(1, 0, 0, 0);
-            SidebarInnerDock.Margin = new Thickness(4, 8, 4, 8);
+            SidebarInnerDock.Margin = new Thickness(4, 6, 4, 6);
             SidebarTopIcons.Orientation = Orientation.Vertical;
+            SidebarTopIcons.HorizontalAlignment = HorizontalAlignment.Center;
+            SidebarTopIcons.VerticalAlignment = VerticalAlignment.Top;
             SidebarBottomIcons.Orientation = Orientation.Vertical;
+            SidebarBottomIcons.HorizontalAlignment = HorizontalAlignment.Center;
+            SidebarBottomIcons.VerticalAlignment = VerticalAlignment.Bottom;
             DockPanel.SetDock(SidebarTopIcons, Dock.Top);
             DockPanel.SetDock(SidebarBottomIcons, Dock.Bottom);
+            foreach (UIElement ch in SidebarTopIcons.Children)
+                if (ch is FrameworkElement fe) fe.Margin = new Thickness(0, 0, 0, 2);
+            foreach (UIElement ch in SidebarBottomIcons.Children)
+                if (ch is FrameworkElement fe) fe.Margin = new Thickness(0, 2, 0, 0);
         }
     }
 

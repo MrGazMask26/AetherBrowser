@@ -154,6 +154,7 @@ public static class SettingsPageGenerator
             autoGameModeEnabled = d.AutoGameModeEnabled,
             stripTrackingParams = d.StripTrackingParams,
             antiFingerprint = d.AntiFingerprint,
+            offerSavePasswords = d.OfferSavePasswords,
             blockAutoplay = d.BlockAutoplay,
             forceDarkModeGlobal = d.ForceDarkModeGlobal,
             disabledShieldDomains = d.DisabledShieldDomains,
@@ -990,6 +991,10 @@ public static class SettingsPageGenerator
           <div id="tgAntiFp" class="toggle" onclick="toggleBool('antiFingerprint', this)"></div>
         </div>
         <div class="row">
+          <div class="row-info"><b>Giriş Yapıldığında Şifre Kaydetmeyi Sor</b><span>İsteğe bağlı olarak Şifre Kasasına kaydeder — otomatik doldurma (autofill) kapalıdır</span></div>
+          <div id="tgOfferSavePwd" class="toggle" onclick="toggleBool('offerSavePasswords', this)"></div>
+        </div>
+        <div class="row">
           <div class="row-info"><b>Global Oto-Oynatma (Autoplay) Kilidi</b><span>Kullanıcı tıklaması olmadan başlayan video/sesleri durdur</span></div>
           <div id="tgAutoplay" class="toggle" onclick="toggleBool('blockAutoplay', this)"></div>
         </div>
@@ -1499,7 +1504,7 @@ public static class SettingsPageGenerator
     ['tgPomo', 'newTabShowPomodoro'], ['tgTodo', 'newTabShowTodo'], ['tgQuote', 'newTabShowQuote'], ['tgWtSales', 'newTabShowWarThunderSales'], ['tgWtEvents', 'newTabShowWarThunderEvents'], ['tgWtProf', 'newTabShowWarThunderProfile'],
     ['tgAdBlock', 'shieldsAdBlock'], ['tgPopups', 'shieldsPopups'], ['tgAggPopups', 'shieldsAggressivePopups'], ['tgHttps', 'shieldsHttpsOnly'],
     ['tgCookieBanner', 'cookieBannerBlocker'], ['tgSponsorBlock', 'sponsorBlockEnabled'], ['tgStripTrack', 'stripTrackingParams'],
-    ['tgAntiFp', 'antiFingerprint'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'],
+    ['tgAntiFp', 'antiFingerprint'], ['tgOfferSavePwd', 'offerSavePasswords'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'],
     ['tgSubs', 'autoDownloadSubtitles'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'], ['tgAskDl', 'askDownloadLocation'],
     ['tgSleepStartup', 'sleepOnStartup'], ['tgSleepAudio', 'sleepProtectAudioTabs'],
     ['tgSleepPinned', 'sleepProtectPinnedTabs'], ['tgSleepWs', 'sleepProtectActiveWorkspace'],
@@ -2066,11 +2071,23 @@ public static class SettingsPageGenerator
       const k = (s || '').replace(/\s+/g, ' ').trim();
       return MAP[k] || null;
     };
-    document.querySelectorAll('.nav-group-lbl, .sec-title, .sec-sub, h3, .row-info b, .row-info span, button, .search-empty div').forEach(el => {
+    document.querySelectorAll('.nav-group-lbl, .sec-title, .sec-sub, h3, .row-info b, .row-info span, button, option, .seg-btn, .search-empty div').forEach(el => {
       if (el.children.length === 0) {
         const hit = tr(el.textContent);
         if (hit) el.textContent = hit;
+      } else {
+        // Also translate direct text nodes (e.g. nav buttons that have an icon <span> + text label)
+        for (const node of el.childNodes) {
+          if (node.nodeType === 3) {
+            const hit = tr(node.nodeValue);
+            if (hit) node.nodeValue = ' ' + hit;
+          }
+        }
       }
+    });
+    document.querySelectorAll('input[placeholder]').forEach(inp => {
+      const hit = tr(inp.getAttribute('placeholder'));
+      if (hit) inp.setAttribute('placeholder', hit);
     });
   })();
 

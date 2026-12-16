@@ -333,6 +333,26 @@ public class DownloadService
     // ------------------------------------------------------------------
     // 2. Video / HLS / MP3 / Spotify Single Track Download + Subtitle Sanitizer
     // ------------------------------------------------------------------
+    private static string? PromptDownloadDirIfAsked(string defaultDir, string suggestedTitle)
+    {
+        if (!App.Settings.Data.AskDownloadLocation) return defaultDir;
+        string? chosen = null;
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            Directory.CreateDirectory(defaultDir);
+            var dlg = new Microsoft.Win32.OpenFolderDialog
+            {
+                Title = $"İndirme Klasörünü Seç — {suggestedTitle}",
+                InitialDirectory = Directory.Exists(defaultDir) ? defaultDir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            };
+            var owner = App.OpenWindows.FirstOrDefault(w => w.IsActive) ?? App.OpenWindows.FirstOrDefault();
+            bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (ok == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+                chosen = dlg.FolderName.Trim();
+        });
+        return chosen;
+    }
+
     public DownloadItem StartVideoDownload(
         string url,
         string rawTitle,
@@ -346,6 +366,12 @@ public class DownloadService
         var title = SanitizeName(rawTitle, audioOnly ? "Sarki" : "Video");
         var baseDir = audioOnly ? App.Settings.Data.DirMusic : App.Settings.Data.DirVideos;
         var destDir = string.IsNullOrWhiteSpace(customSubfolder) ? baseDir : Path.Combine(baseDir, SanitizeName(customSubfolder, "Liste"));
+        if (string.IsNullOrWhiteSpace(customSubfolder))
+        {
+            var picked = PromptDownloadDirIfAsked(destDir, title);
+            if (picked == null) return new DownloadItem { Title = title, Kind = audioOnly ? "MP3" : "Video", Status = "İptal edildi.", IsDone = true };
+            destDir = picked;
+        }
         Directory.CreateDirectory(destDir);
 
         var q = string.IsNullOrWhiteSpace(quality) ? App.Settings.Data.DefaultVideoQuality : quality;
@@ -782,9 +808,10 @@ public class DownloadService
     /// </summary>
     public DownloadItem StartIdmHlsDownload(IdmRequestContext ctx, string rawTitle, int targetHeight = 0)
     {
-        var destDir = App.Settings.Data.DirVideos;
-        Directory.CreateDirectory(destDir);
         var title = SanitizeName(rawTitle, "Video");
+        var destDir = PromptDownloadDirIfAsked(App.Settings.Data.DirVideos, title);
+        if (destDir == null) return new DownloadItem { Title = $"{title}.mp4", Kind = "Video", Status = "İptal edildi.", IsDone = true };
+        Directory.CreateDirectory(destDir);
         var basePath = Path.Combine(destDir, title);
         var item = new DownloadItem { Title = $"{title}.mp4", Kind = "Video", OutputPath = basePath + ".mp4", Status = "HLS listesi çözülüyor (IDM)..." };
         Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
@@ -858,12 +885,13 @@ public class DownloadService
     /// </summary>
     public DownloadItem StartIdmDirectDownload(IdmRequestContext ctx, string rawTitle, string kind, string? targetDir = null)
     {
-        var destDir = targetDir ?? (kind is "MP4" or "Video" ? App.Settings.Data.DirVideos
+        var safeTitle = SanitizeName(rawTitle, "Dosya");
+        var defaultDir = targetDir ?? (kind is "MP4" or "Video" ? App.Settings.Data.DirVideos
             : (kind == "EBOOK" ? App.Settings.Data.DirEbooks
             : (kind == "AUDIO" ? App.Settings.Data.DirMusic : App.Settings.Data.DownloadsDir)));
+        var destDir = targetDir != null ? targetDir : PromptDownloadDirIfAsked(defaultDir, safeTitle);
+        if (destDir == null) return new DownloadItem { Title = safeTitle, Kind = kind, Status = "İptal edildi.", IsDone = true };
         Directory.CreateDirectory(destDir);
-
-        var safeTitle = SanitizeName(rawTitle, "Dosya");
         var item = new DownloadItem { Title = safeTitle, Kind = kind, OutputPath = destDir, Status = "Sunucu sorgulanıyor (IDM)..." };
         Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
 

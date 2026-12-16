@@ -95,9 +95,13 @@ public static class LocalizationService
 
     private static readonly DependencyProperty OrigTextProp =
         DependencyProperty.RegisterAttached("OrigText", typeof(string), typeof(LocalizationService), new PropertyMetadata(null));
+    private static readonly DependencyProperty OrigHeaderProp =
+        DependencyProperty.RegisterAttached("OrigHeader", typeof(string), typeof(LocalizationService), new PropertyMetadata(null));
+    private static readonly DependencyProperty OrigTipProp =
+        DependencyProperty.RegisterAttached("OrigTip", typeof(string), typeof(LocalizationService), new PropertyMetadata(null));
 
     /// <summary>
-    /// Walks a WPF visual/logical tree and translates all static TextBlocks, CheckBoxes, Buttons, and ComboBoxItems
+    /// Walks a WPF visual/logical tree and translates all static TextBlocks, CheckBoxes, Buttons, TabItems, Headers, ToolTips, and ComboBoxItems
     /// while preserving their original Turkish string so switching languages repeatedly (TR -> EN -> DE -> TR) is 100% lossless!
     /// </summary>
     public static void LocalizeWpfTree(DependencyObject? root)
@@ -111,11 +115,24 @@ public static class LocalizationService
                 if (orig == null) { orig = tb.Text; tb.SetValue(OrigTextProp, orig); }
                 tb.Text = TranslateText(orig);
             }
+            else if (root is HeaderedContentControl hcc && hcc.Header is string hs && !string.IsNullOrWhiteSpace(hs))
+            {
+                var orig = (string?)hcc.GetValue(OrigHeaderProp);
+                if (orig == null) { orig = hs; hcc.SetValue(OrigHeaderProp, orig); }
+                hcc.Header = TranslateText(orig);
+            }
             else if (root is ContentControl cc && cc.Content is string s && !string.IsNullOrWhiteSpace(s))
             {
                 var orig = (string?)cc.GetValue(OrigTextProp);
                 if (orig == null) { orig = s; cc.SetValue(OrigTextProp, orig); }
                 cc.Content = TranslateText(orig);
+            }
+
+            if (root is FrameworkElement fe && fe.ToolTip is string tip && !string.IsNullOrWhiteSpace(tip))
+            {
+                var origTip = (string?)fe.GetValue(OrigTipProp);
+                if (origTip == null) { origTip = tip; fe.SetValue(OrigTipProp, origTip); }
+                fe.ToolTip = TranslateText(origTip);
             }
 
             if (root is ItemsControl ic)

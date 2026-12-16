@@ -163,6 +163,28 @@ public class BrowserTab : Grid
     private readonly HashSet<string> _capturedUrlSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _cachedHlsPlaylists = new(StringComparer.OrdinalIgnoreCase);
     private string _lastCapturedHlsUrl = "";
+    private string _lastStrippedUrl = "";
+    private long _lastStrippedTick;
+    private string _lastHttpsUpgradeUrl = "";
+    private long _lastHttpsUpgradeTick;
+
+    private static bool IsLocalOrLanHost(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return false;
+        var h = u.Host.ToLowerInvariant();
+        return h == "localhost" || h == "127.0.0.1" || h == "::1" ||
+               h.StartsWith("192.168.") || h.StartsWith("10.") || h.EndsWith(".local");
+    }
+
+    private static bool LooksLikeOAuthOrPaymentPopup(string url)
+    {
+        var low = (url ?? "").ToLowerInvariant();
+        return low.Contains("accounts.google.com") || low.Contains("appleid.apple.com") ||
+               low.Contains("login.microsoftonline.com") || low.Contains("login.live.com") ||
+               low.Contains("discord.com/oauth2") || low.Contains("github.com/login/oauth") ||
+               low.Contains("steamcommunity.com/openid") || low.Contains("/oauth") ||
+               low.Contains("/auth/") || low.Contains("3dsecure") || low.Contains("checkout");
+    }
 
     public Dictionary<string, string> GetCachedHlsPlaylistsSnapshot() =>
         new(_cachedHlsPlaylists, StringComparer.OrdinalIgnoreCase);
@@ -231,6 +253,7 @@ public class BrowserTab : Grid
     public event Action<BrowserTab, string>? PeekLinkRequested;
     public event Action<BrowserTab>? TranslationStateChanged;
     public event Action<BrowserTab, string, string>? SelectionActionRequested;
+    public event Action<BrowserTab, string, string, string>? LoginSubmitted; // host, username, password
     public event Action<BrowserTab>? AudioStateChanged;
     public event Action<BrowserTab>? AutoReloadChanged;
     public event Action<BrowserTab, string, string>? ContextActionRequested;
@@ -477,15 +500,36 @@ public class BrowserTab : Grid
 
             core.NavigationStarting += (_, args) =>
             {
-                // #7 Automatic URL Tracking Parameter Stripper
+                // #7 Automatic URL Tracking Parameter Stripper (with 3s loop guard)
                 if (App.Settings.Data.StripTrackingParams && args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                 {
                     var cleaned = PrivacyAndPowerService.StripTrackingParameters(args.Uri);
-                    if (!string.Equals(cleaned, args.Uri, StringComparison.Ordinal))
+                    long nowTick = Environment.TickCount64;
+                    if (!string.Equals(cleaned, args.Uri, StringComparison.Ordinal) &&
+                        !(string.Equals(cleaned, _lastStrippedUrl, StringComparison.OrdinalIgnoreCase) && nowTick - _lastStrippedTick < 3000))
                     {
+                        _lastStrippedUrl = cleaned;
+                        _lastStrippedTick = nowTick;
                         args.Cancel = true;
                         App.ActivityLog.Log("PRIVACY", "INFO", $"Takip parametreleri temizlendi: {cleaned}");
                         Dispatcher.BeginInvoke(() => core.Navigate(cleaned));
+                        return;
+                    }
+                }
+                // Automatic HTTPS-Only upgrade on link/redirect navigations (skips localhost/LAN + 5s loop guard)
+                if (App.Settings.Data.ShieldsHttpsOnly &&
+                    args.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !IsLocalOrLanHost(args.Uri))
+                {
+                    var upgraded = "https://" + args.Uri[7..];
+                    long nowTick = Environment.TickCount64;
+                    if (!(string.Equals(upgraded, _lastHttpsUpgradeUrl, StringComparison.OrdinalIgnoreCase) && nowTick - _lastHttpsUpgradeTick < 5000))
+                    {
+                        _lastHttpsUpgradeUrl = upgraded;
+                        _lastHttpsUpgradeTick = nowTick;
+                        args.Cancel = true;
+                        App.ActivityLog.Log("PRIVACY", "INFO", $"HTTPS'e yükseltildi: {upgraded}");
+                        Dispatcher.BeginInvoke(() => core.Navigate(upgraded));
                         return;
                     }
                 }
@@ -614,31 +658,39 @@ public class BrowserTab : Grid
             {
                 try
                 {
-                    var fileName = Path.GetFileName(args.ResultFilePath);
+                    var rawName = Path.GetFileName(args.ResultFilePath ?? "");
+                    foreach (var ch in Path.GetInvalidFileNameChars()) rawName = rawName.Replace(ch, '_');
+                    var fileName = string.IsNullOrWhiteSpace(rawName) ? "dosya" : rawName;
                     var targetDir = App.Settings.ResolveDownloadDirForFile(fileName);
                     Directory.CreateDirectory(targetDir);
 
                     if (App.Settings.Data.AskDownloadLocation)
                     {
+                        args.Handled = true;
                         var deferral = args.GetDeferral();
                         var op = args.DownloadOperation;
                         Dispatcher.BeginInvoke(() =>
                         {
                             try
                             {
+                                var ext = Path.GetExtension(fileName);
+                                var filter = !string.IsNullOrWhiteSpace(ext)
+                                    ? $"{ext.TrimStart('.').ToUpperInvariant()} Dosyası (*{ext})|*{ext}|Tüm Dosyalar (*.*)|*.*"
+                                    : "Tüm Dosyalar (*.*)|*.*";
                                 var sfd = new Microsoft.Win32.SaveFileDialog
                                 {
                                     Title = "İndirme Konumunu Seç",
-                                    InitialDirectory = targetDir,
-                                    FileName = string.IsNullOrWhiteSpace(fileName) ? "dosya" : fileName,
-                                    Filter = "Tüm Dosyalar (*.*)|*.*"
+                                    InitialDirectory = Directory.Exists(targetDir) ? targetDir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                                    FileName = fileName,
+                                    Filter = filter
                                 };
-                                if (sfd.ShowDialog(Window.GetWindow(this)) == true && !string.IsNullOrWhiteSpace(sfd.FileName))
+                                var ownerWin = Window.GetWindow(this);
+                                bool? ok = ownerWin != null ? sfd.ShowDialog(ownerWin) : sfd.ShowDialog();
+                                if (ok == true && !string.IsNullOrWhiteSpace(sfd.FileName))
                                 {
                                     var chosenDir = Path.GetDirectoryName(sfd.FileName);
                                     if (!string.IsNullOrWhiteSpace(chosenDir)) Directory.CreateDirectory(chosenDir);
                                     args.ResultFilePath = sfd.FileName;
-                                    args.Handled = true;
                                     NativeDownloadStarted?.Invoke(this, op);
                                 }
                                 else
@@ -646,14 +698,17 @@ public class BrowserTab : Grid
                                     args.Cancel = true;
                                 }
                             }
-                            catch { args.Cancel = true; }
+                            catch (Exception ex)
+                            {
+                                App.LogError("DownloadStarting.SaveFileDialog", ex);
+                                args.Cancel = true;
+                            }
                             finally { deferral.Complete(); }
                         });
                         return;
                     }
 
-                    if (!string.IsNullOrWhiteSpace(fileName))
-                        args.ResultFilePath = Path.Combine(targetDir, fileName);
+                    args.ResultFilePath = Path.Combine(targetDir, fileName);
                     args.Handled = true;
                     var downloadOp = args.DownloadOperation;
                     Dispatcher.BeginInvoke(() => NativeDownloadStarted?.Invoke(this, downloadOp));
@@ -701,6 +756,9 @@ public class BrowserTab : Grid
                 }
                 if (uri.StartsWith("http://") || uri.StartsWith("https://"))
                 {
+                    // Preserve real window.opener popup for user-initiated OAuth / Login / 3DS payment flows!
+                    if (args.IsUserInitiated && LooksLikeOAuthOrPaymentPopup(uri))
+                        return;
                     args.Handled = true;
                     Dispatcher.BeginInvoke(() => NewTabRequested?.Invoke(this, uri, true));
                 }
@@ -1097,6 +1155,14 @@ public class BrowserTab : Grid
                 if (!string.IsNullOrWhiteSpace(vUrl) && vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                     DetectMediaUrl(vUrl, CoreWebView2WebResourceContext.Media, CurrentUrl, "video/mp4", 0);
             }
+            else if (type == "login_captured")
+            {
+                var host = root.TryGetProperty("host", out var hp) ? (hp.GetString() ?? "") : "";
+                var user = root.TryGetProperty("username", out var up) ? (up.GetString() ?? "") : "";
+                var pass = root.TryGetProperty("password", out var pp) ? (pp.GetString() ?? "") : "";
+                if (!string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(pass) && pass.Length >= 3)
+                    Dispatcher.BeginInvoke(() => LoginSubmitted?.Invoke(this, host, user, pass));
+            }
             else if (type == "sub_detected")
             {
                 var subUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
@@ -1211,12 +1277,17 @@ public class BrowserTab : Grid
 
         if (!text.Contains("://"))
         {
-            if (text.Contains('.') && !text.Contains(' '))
-                text = "https://" + text;
+            if (text.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) &&
+                (text.Length == 9 || text[9] is ':' or '/'))
+                text = "http://" + text;
+            else if (text.Contains('.') && !text.Contains(' '))
+                text = IsLocalOrLanHost("http://" + text) ? "http://" + text : "https://" + text;
             else
                 text = App.Settings.BuildSearchUrl(text);
         }
-        else if (App.Settings.Data.ShieldsHttpsOnly && text.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        else if (App.Settings.Data.ShieldsHttpsOnly &&
+                 text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                 !IsLocalOrLanHost(text))
         {
             text = "https://" + text[7..];
         }
@@ -3067,6 +3138,8 @@ public class BrowserTab : Grid
                         post({ type: 'hls_decrypted', body: e.data.body, hintUrl: e.data.hintUrl || '', pageUrl: e.data.pageUrl || '' });
                     } else if (e.data.__aetherSubDetected && window === window.top && typeof e.data.url === 'string') {
                         post({ type: 'sub_detected', url: e.data.url, label: e.data.label || '', lang: e.data.lang || '', pageUrl: e.data.pageUrl || '' });
+                    } else if (e.data.__aetherLoginCaptured && window === window.top && typeof e.data.password === 'string') {
+                        post({ type: 'login_captured', host: e.data.host || location.hostname, username: e.data.username || '', password: e.data.password });
                     }
                 }
             });
@@ -3202,6 +3275,69 @@ public class BrowserTab : Grid
                 });
                 mo.observe(document.documentElement || document, { childList: true, subtree: true });
             } catch(e) {}
+
+            // 6. Optional Password-Save Detector (NO autofill — only offers saving to Password Vault after manual login)
+            (function() {
+                let lastSentKey = '';
+                let lastSentAt = 0;
+                function isVisible(el) {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+                }
+                function findUserNear(pwInput) {
+                    const scope = pwInput.form || pwInput.closest('div,section,main,body') || document;
+                    const cands = Array.from(scope.querySelectorAll('input')).filter(i => {
+                        if (i === pwInput || i.disabled || !isVisible(i)) return false;
+                        const t = (i.type || 'text').toLowerCase();
+                        return t === 'email' || t === 'text' || t === 'tel';
+                    });
+                    const preferred = cands.find(i => /mail|user|login|account|id|nick|phone/i.test((i.name || '') + ' ' + (i.id || '') + ' ' + (i.autocomplete || '') + ' ' + (i.placeholder || '')) && i.value.trim().length > 0);
+                    if (preferred) return preferred.value.trim();
+                    const nonEmpty = cands.filter(i => i.value.trim().length > 0);
+                    return nonEmpty.length > 0 ? nonEmpty[nonEmpty.length - 1].value.trim() : '';
+                }
+                function emitLogin(pwInput) {
+                    try {
+                        if (!pwInput || !pwInput.value || pwInput.value.length < 3) return;
+                        if (!location.protocol.startsWith('http')) return;
+                        const host = (location.hostname || '').replace(/^www\./i, '');
+                        if (!host) return;
+                        const user = findUserNear(pwInput);
+                        const pass = pwInput.value;
+                        const key = host + '|' + user + '|' + pass.length;
+                        const now = Date.now();
+                        if (key === lastSentKey && now - lastSentAt < 4000) return;
+                        lastSentKey = key; lastSentAt = now;
+                        const payload = { host, username: user, password: pass };
+                        if (window === window.top) post({ type: 'login_captured', ...payload });
+                        else { try { window.top.postMessage({ __aetherLoginCaptured: true, ...payload }, '*'); } catch(e) {} }
+                    } catch(e) {}
+                }
+                function checkActivePasswords() {
+                    const pws = Array.from(document.querySelectorAll('input[type="password"]')).filter(i => i.value && i.value.length >= 3 && isVisible(i));
+                    if (pws.length > 0) emitLogin(pws[pws.length - 1]);
+                }
+                document.addEventListener('submit', e => {
+                    const form = e.target;
+                    if (!form || !form.querySelector) return;
+                    const pw = form.querySelector('input[type="password"]');
+                    if (pw && pw.value && pw.value.length >= 3) emitLogin(pw);
+                }, true);
+                document.addEventListener('keydown', e => {
+                    if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && (e.target.type || '').toLowerCase() === 'password') {
+                        emitLogin(e.target);
+                    }
+                }, true);
+                document.addEventListener('click', e => {
+                    const btn = e.target && e.target.closest ? e.target.closest('button,input[type="submit"],[role="button"]') : null;
+                    if (!btn) return;
+                    const t = ((btn.type || '') + ' ' + (btn.textContent || '') + ' ' + (btn.value || '')).toLowerCase();
+                    if (t.includes('submit') || /giriş|oturum|login|sign\s*in|log\s*in|continue|devam|next|submit/i.test(t)) {
+                        checkActivePasswords();
+                    }
+                }, true);
+            })();
         })();
         """;
 
