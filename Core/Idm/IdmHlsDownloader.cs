@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -61,6 +62,7 @@ public sealed class IdmHlsDownloader
 
     private long _bytes;
     private int _segDone, _segTotal, _active;
+    private volatile bool _useBrowserFetch;
     private string _phase = "";
     private double _bps;
     private long _repTick, _repBytes;
@@ -222,6 +224,45 @@ public sealed class IdmHlsDownloader
         return withVideo.OrderByDescending(x => x.Height).ThenByDescending(x => x.Bandwidth).First();
     }
 
+    private static async Task<string> ReadDecompressedStringAsync(HttpResponseMessage resp, CancellationToken ct)
+    {
+        var raw = await resp.Content.ReadAsByteArrayAsync(ct);
+        if (raw.Length == 0) return "";
+
+        var enc = string.Join(",", resp.Content.Headers.ContentEncoding).ToLowerInvariant();
+        byte[] data = raw;
+        try
+        {
+            if (enc.Contains("gzip") || (raw.Length >= 2 && raw[0] == 0x1F && raw[1] == 0x8B))
+            {
+                using var ms = new MemoryStream(raw);
+                using var gz = new GZipStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                await gz.CopyToAsync(outMs, ct);
+                data = outMs.ToArray();
+            }
+            else if (enc.Contains("br"))
+            {
+                using var ms = new MemoryStream(raw);
+                using var br = new BrotliStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                await br.CopyToAsync(outMs, ct);
+                data = outMs.ToArray();
+            }
+            else if (enc.Contains("deflate"))
+            {
+                using var ms = new MemoryStream(raw);
+                using var df = new DeflateStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                await df.CopyToAsync(outMs, ct);
+                data = outMs.ToArray();
+            }
+        }
+        catch { data = raw; }
+
+        return Encoding.UTF8.GetString(data).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+    }
+
     public static async Task<string> FetchTextAsync(IdmRequestContext ctx, string url, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -230,25 +271,101 @@ public sealed class IdmHlsDownloader
         using (resp)
         {
             resp.EnsureSuccessStatusCode();
-            return await resp.Content.ReadAsStringAsync(cts.Token);
+            return await ReadDecompressedStringAsync(resp, cts.Token);
         }
     }
 
     public static async Task<(HlsMaster? Master, HlsMedia? Media, string FinalUrl)> LoadPlaylistAsync(IdmRequestContext ctx, string url, CancellationToken ct)
     {
-        string finalUrl = url;
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(30));
-        var (resp, fu) = await IdmHttp.SendAsync(ctx, url, null, null, cts.Token, HttpCompletionOption.ResponseContentRead);
-        string text;
-        using (resp)
+        // 0. Use exact playlist already captured by WebView2 if available (bypasses single-use tokens & Cloudflare!)
+        if (ctx.CachedPlaylists.TryGetValue(url, out var cachedText) && !string.IsNullOrWhiteSpace(cachedText))
         {
-            resp.EnsureSuccessStatusCode();
-            text = await resp.Content.ReadAsStringAsync(cts.Token);
-            finalUrl = fu;
+            int cIdx = cachedText.IndexOf("#EXTM3U", StringComparison.OrdinalIgnoreCase);
+            if (cIdx >= 0 && cIdx <= 256)
+            {
+                var cleanCached = cIdx > 0 ? cachedText[cIdx..] : cachedText;
+                if (cleanCached.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
+                    return (ParseMaster(cleanCached, url), null, url);
+                return (null, ParseMedia(cleanCached, url), url);
+            }
         }
-        if (!text.TrimStart().StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
-            throw new IdmNotSupportedException("Bu adres geçerli bir HLS (.m3u8) listesi değil.");
+
+        async Task<(string Text, string FinalUrl)> TryFetch(IdmRequestContext reqCtx)
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(30));
+            var (resp, fu) = await IdmHttp.SendAsync(reqCtx, url, null, null, cts.Token, HttpCompletionOption.ResponseContentRead);
+            using (resp)
+            {
+                resp.EnsureSuccessStatusCode();
+                return (await ReadDecompressedStringAsync(resp, cts.Token), fu);
+            }
+        }
+
+        string text = "";
+        string finalUrl = url;
+        try
+        {
+            (text, finalUrl) = await TryFetch(ctx);
+        }
+        catch when (!string.IsNullOrWhiteSpace(ctx.Referer))
+        {
+            try
+            {
+                var noRef = ctx.Clone(url);
+                noRef.Referer = "";
+                (text, finalUrl) = await TryFetch(noRef);
+            }
+            catch { }
+        }
+        catch { }
+
+        int m3uIdx = text.IndexOf("#EXTM3U", StringComparison.OrdinalIgnoreCase);
+        if ((m3uIdx < 0 || m3uIdx > 256) && !string.IsNullOrWhiteSpace(ctx.Referer))
+        {
+            try
+            {
+                var noRef = ctx.Clone(url);
+                noRef.Referer = "";
+                var retry = await TryFetch(noRef);
+                int retryIdx = retry.Text.IndexOf("#EXTM3U", StringComparison.OrdinalIgnoreCase);
+                if (retryIdx >= 0 && retryIdx <= 256)
+                {
+                    text = retry.Text;
+                    finalUrl = retry.FinalUrl;
+                    m3uIdx = retryIdx;
+                }
+            }
+            catch { }
+        }
+
+        // Fallback: fetch directly through WebView2 Chromium engine (real Chrome TLS + cookies + zstd/br)
+        if ((m3uIdx < 0 || m3uIdx > 256) && ctx.BrowserFetchAsync != null)
+        {
+            try
+            {
+                var bytes = await ctx.BrowserFetchAsync(url, ct);
+                if (bytes != null && bytes.Length > 0)
+                {
+                    var bText = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+                    int bIdx = bText.IndexOf("#EXTM3U", StringComparison.OrdinalIgnoreCase);
+                    if (bIdx >= 0 && bIdx <= 256)
+                    {
+                        text = bText;
+                        finalUrl = url;
+                        m3uIdx = bIdx;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        if (m3uIdx < 0 || m3uIdx > 256)
+        {
+            var preview = text.Length == 0 ? "boş/403" : text[..Math.Min(60, text.Length)].Replace("\r", "").Replace("\n", " ");
+            throw new IdmNotSupportedException($"Bu adres geçerli bir HLS (.m3u8) listesi değil (yanıt: {preview}).");
+        }
+        if (m3uIdx > 0) text = text[m3uIdx..];
         if (text.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
             return (ParseMaster(text, finalUrl), null, finalUrl);
         return (null, ParseMedia(text, finalUrl), finalUrl);
@@ -456,6 +573,11 @@ public sealed class IdmHlsDownloader
 
     private async Task<byte[]> FetchBytesWithRetryAsync(string url, long byteStart, long byteLen, CancellationToken ct)
     {
+        if (_useBrowserFetch && _ctx.BrowserFetchAsync != null && byteStart < 0)
+        {
+            var fast = await _ctx.BrowserFetchAsync(url, ct);
+            if (fast != null && fast.Length > 0) return fast;
+        }
         int attempt = 0;
         while (true)
         {
@@ -474,6 +596,16 @@ public sealed class IdmHlsDownloader
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (HttpRequestException h) when (h.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized && _ctx.BrowserFetchAsync != null && byteStart < 0)
+            {
+                var viaBrowser = await _ctx.BrowserFetchAsync(url, ct);
+                if (viaBrowser != null && viaBrowser.Length > 0)
+                {
+                    _useBrowserFetch = true;
+                    return viaBrowser;
+                }
+                throw;
+            }
             catch (HttpRequestException h) when (h.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden && attempt >= 2) { throw; }
             catch (Exception) when (++attempt <= 6)
             {

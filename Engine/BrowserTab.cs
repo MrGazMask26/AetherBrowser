@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.Wpf;
 namespace AetherV2.Engine;
 
 public record NavHistoryItem(string Url, string Title);
-public record CapturedMediaItem(string Url, string StreamType, string Title, string Referer, long SizeBytes);
+public record CapturedMediaItem(string Url, string StreamType, string Title, string Referer, long SizeBytes, string Origin = "");
 
 /// <summary>
 /// Native Microsoft Edge WebView2 Tab encapsulating GPU/QUIC/BFCache/SMTC Chromium flags,
@@ -161,6 +161,49 @@ public class BrowserTab : Grid
     public List<string> BlockedItemsLog { get; } = [];
     public List<CapturedMediaItem> CapturedVideos { get; } = [];
     private readonly HashSet<string> _capturedUrlSet = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _cachedHlsPlaylists = new(StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<string, string> GetCachedHlsPlaylistsSnapshot() =>
+        new(_cachedHlsPlaylists, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Fetches a URL directly inside WebView2's live Chromium network stack (real Chrome TLS, cookies, zstd/br)
+    /// so Cloudflare-protected HLS playlists and segments download cleanly when .NET HttpClient gets 403.
+    /// </summary>
+    public async Task<byte[]?> FetchBytesViaBrowserAsync(string url, CancellationToken ct = default)
+    {
+        try
+        {
+            return await Dispatcher.InvokeAsync(async () =>
+            {
+                var c = SafeCore;
+                if (c == null) return null;
+                var urlJs = JsonSerializer.Serialize(url);
+                var script = $$"""
+                    (async () => {
+                      try {
+                        const r = await fetch({{urlJs}}, { credentials: 'include' });
+                        if (!r.ok) return '';
+                        const buf = await r.arrayBuffer();
+                        const bytes = new Uint8Array(buf);
+                        let bin = '';
+                        const chunk = 0x8000;
+                        for (let i = 0; i < bytes.length; i += chunk) {
+                          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+                        }
+                        return btoa(bin);
+                      } catch { return ''; }
+                    })()
+                    """;
+                var raw = await c.ExecuteScriptAsync(script);
+                if (string.IsNullOrWhiteSpace(raw) || raw == "null") return null;
+                var b64 = JsonSerializer.Deserialize<string>(raw);
+                if (string.IsNullOrWhiteSpace(b64)) return null;
+                return Convert.FromBase64String(b64);
+            }).Task.Unwrap();
+        }
+        catch { return null; }
+    }
 
     // Per-tab Brave-style back/forward navigation stack
     private readonly List<NavHistoryItem> _navStack = [];
@@ -720,8 +763,35 @@ public class BrowserTab : Grid
                             sizeBytes = cl;
                     }
                     string reqReferer = CurrentUrl;
+                    string reqOrigin = "";
                     try { if (args.Request.Headers.Contains("Referer")) reqReferer = args.Request.Headers.GetHeader("Referer"); } catch { }
-                    DetectMediaUrl(reqUrl, CoreWebView2WebResourceContext.All, reqReferer, ct, sizeBytes);
+                    try { if (args.Request.Headers.Contains("Origin")) reqOrigin = args.Request.Headers.GetHeader("Origin"); } catch { }
+                    if (args.Response != null &&
+                        ((ct != null && ct.Contains("mpegurl", StringComparison.OrdinalIgnoreCase)) ||
+                         reqUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var respRef = args.Response;
+                        var capUrl = reqUrl;
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                var stream = await Dispatcher.InvokeAsync(async () => await respRef.GetContentAsync()).Task.Unwrap();
+                                if (stream != null)
+                                {
+                                    using var sr = new StreamReader(stream, System.Text.Encoding.UTF8);
+                                    var body = await sr.ReadToEndAsync();
+                                    if (!string.IsNullOrWhiteSpace(body) && body.Contains("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        if (_cachedHlsPlaylists.Count > 24) _cachedHlsPlaylists.Clear();
+                                        _cachedHlsPlaylists[capUrl] = body;
+                                    }
+                                }
+                            }
+                            catch { }
+                        });
+                    }
+                    DetectMediaUrl(reqUrl, CoreWebView2WebResourceContext.All, reqReferer, ct, sizeBytes, reqOrigin);
                 }
                 catch { }
             };
@@ -891,7 +961,7 @@ public class BrowserTab : Grid
             || ct.Contains("epub", StringComparison.OrdinalIgnoreCase);
     }
 
-    private void DetectMediaUrl(string url, CoreWebView2WebResourceContext ctx, string referer, string? contentType, long sizeBytes)
+    private void DetectMediaUrl(string url, CoreWebView2WebResourceContext ctx, string referer, string? contentType, long sizeBytes, string origin = "")
     {
         if (string.IsNullOrEmpty(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var low = url.ToLowerInvariant();
@@ -955,7 +1025,7 @@ public class BrowserTab : Grid
             }
             if (!_capturedUrlSet.Add(dedupeKey)) return;
 
-            var item = new CapturedMediaItem(url, kind, CurrentTitle, string.IsNullOrWhiteSpace(referer) ? CurrentUrl : referer, sizeBytes);
+            var item = new CapturedMediaItem(url, kind, CurrentTitle, string.IsNullOrWhiteSpace(referer) ? CurrentUrl : referer, sizeBytes, origin);
             var szNote = sizeBytes > 0 ? $" ({DownloadService.FormatBytes(sizeBytes)})" : "";
             var ctNote = !string.IsNullOrWhiteSpace(contentType) ? $" [{contentType.Split(';')[0]}]" : "";
             App.ActivityLog.Log("MEDIA", "SUCCESS", $"Akış yakalandı [{kind}]{szNote}{ctNote}: {url[..Math.Min(90, url.Length)]}");
@@ -1083,8 +1153,80 @@ public class BrowserTab : Grid
         }
     }
 
-    public void GoBack() { try { if (SafeCore?.CanGoBack == true) SafeCore.GoBack(); } catch { } }
-    public void GoForward() { try { if (SafeCore?.CanGoForward == true) SafeCore.GoForward(); } catch { } }
+    public bool CanGoBack => (SafeCore?.CanGoBack == true) || _navIndex > 0;
+    public bool CanGoForward => (SafeCore?.CanGoForward == true) || (_navIndex >= 0 && _navIndex + 1 < _navStack.Count);
+
+    public async Task<double> GetActiveMediaTimeSecondsAsync()
+    {
+        try
+        {
+            var c = SafeCore;
+            if (c == null) return 0;
+            var raw = await c.ExecuteScriptAsync("(() => { const m = document.querySelector('video,audio'); return (m && isFinite(m.currentTime) && m.currentTime > 1) ? m.currentTime : 0; })()");
+            if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sec) && sec > 1)
+                return sec;
+        }
+        catch { }
+        return 0;
+    }
+
+    public void ScheduleMediaSeek(double targetSec)
+    {
+        if (targetSec < 3) return;
+        var secStr = targetSec.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1800);
+            await Dispatcher.InvokeAsync(async () =>
+            {
+                try
+                {
+                    var c = SafeCore;
+                    if (c == null) return;
+                    var js = $$"""
+                        (() => {
+                          const target = {{secStr}};
+                          let tries = 0;
+                          const timer = setInterval(() => {
+                            tries++;
+                            const m = document.querySelector('video,audio');
+                            if (m && m.readyState >= 1) {
+                              clearInterval(timer);
+                              try {
+                                if (!isFinite(m.duration) || target < m.duration - 2) m.currentTime = target;
+                              } catch {}
+                            } else if (tries > 25) {
+                              clearInterval(timer);
+                            }
+                          }, 400);
+                        })()
+                        """;
+                    await c.ExecuteScriptAsync(js);
+                }
+                catch { }
+            });
+        });
+    }
+
+    public void GoBack()
+    {
+        try
+        {
+            if (SafeCore?.CanGoBack == true) { SafeCore.GoBack(); return; }
+            if (_navIndex > 0) JumpToHistoryIndex(_navIndex - 1);
+        }
+        catch { }
+    }
+
+    public void GoForward()
+    {
+        try
+        {
+            if (SafeCore?.CanGoForward == true) { SafeCore.GoForward(); return; }
+            if (_navIndex >= 0 && _navIndex + 1 < _navStack.Count) JumpToHistoryIndex(_navIndex + 1);
+        }
+        catch { }
+    }
     public void Reload()
     {
         if (IsSleeping) { WakeTab(); return; }
@@ -1464,15 +1606,25 @@ public class BrowserTab : Grid
                   el.style.cssText = 'position:fixed;left:18px;bottom:78px;z-index:2147483646;background:rgba(15,18,28,.92);color:#f8fafc;border:1px solid rgba(143,149,247,.55);border-radius:10px;padding:7px 12px;font:600 12px/1.3 "Segoe UI",sans-serif;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);backdrop-filter:blur(8px);';
                   document.body.appendChild(el);
                 }
-                el.innerHTML = '<span>⏭ ' + label + ' atlandı (' + Math.round(durSec) + 'sn)</span><button id="__aether_sb_undo" style="background:rgba(143,149,247,.25);color:#e2e8f0;border:1px solid rgba(143,149,247,.5);border-radius:6px;padding:2px 8px;cursor:pointer;font:600 11px Segoe UI,sans-serif;">Geri Al</button>';
+                const txt = document.createElement('span');
+                txt.textContent = label + ' atlandı (' + Math.round(durSec) + 'sn)';
+                const btn = document.createElement('button');
+                btn.id = '__aether_sb_undo';
+                btn.type = 'button';
+                btn.textContent = 'Geri Al';
+                btn.style.cssText = 'background:rgba(143,149,247,.25);color:#e2e8f0;border:1px solid rgba(143,149,247,.5);border-radius:6px;padding:2px 8px;cursor:pointer;font:600 11px "Segoe UI",sans-serif;';
+                btn.onclick = () => { try { v.currentTime = prevTime; el.remove(); } catch {} };
+                el.replaceChildren(txt, btn);
                 el.style.display = 'flex';
-                const btn = document.getElementById('__aether_sb_undo');
-                if (btn) btn.onclick = () => { try { v.currentTime = prevTime; el.style.display = 'none'; } catch {} };
                 clearTimeout(window.__aetherSbHide);
-                window.__aetherSbHide = setTimeout(() => { if (el) el.style.display = 'none'; }, 4200);
+                window.__aetherSbHide = setTimeout(() => { try { el.remove(); } catch {} }, 4200);
               }
               window.__aetherSbTimer = setInterval(() => {
-                if (!location.search.includes('v=' + vid)) { clearInterval(window.__aetherSbTimer); window.__aetherSbTimer = null; return; }
+                if (!location.search.includes('v=' + vid)) {
+                  clearInterval(window.__aetherSbTimer); window.__aetherSbTimer = null;
+                  const stale = document.getElementById('__aether_sb_toast'); if (stale) stale.remove();
+                  return;
+                }
                 const v = document.querySelector('video.html5-main-video');
                 if (!v || v.paused || v.readyState < 2) return;
                 const t = v.currentTime;
@@ -2611,6 +2763,34 @@ public class BrowserTab : Grid
         var list = new List<(int, NavHistoryItem)>();
         for (int i = _navIndex + 1; i < _navStack.Count; i++) list.Add((i, _navStack[i]));
         return list;
+    }
+
+    public (List<SavedNavEntry> Entries, int Index) ExportNavHistory()
+    {
+        if (_navStack.Count == 0) return ([], -1);
+        // Keep last 20 entries around _navIndex so session.json stays fast and compact
+        int start = Math.Max(0, _navStack.Count - 20);
+        var entries = _navStack
+            .Skip(start)
+            .Select(n => new SavedNavEntry { Url = n.Url, Title = n.Title })
+            .ToList();
+        int adjIdx = Math.Clamp(_navIndex - start, 0, Math.Max(0, entries.Count - 1));
+        return (entries, adjIdx);
+    }
+
+    public void RestoreNavHistory(List<SavedNavEntry>? entries, int index)
+    {
+        if (entries == null || entries.Count == 0) return;
+        _navStack.Clear();
+        foreach (var e in entries)
+        {
+            if (!string.IsNullOrWhiteSpace(e.Url) && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                _navStack.Add(new NavHistoryItem(e.Url, string.IsNullOrWhiteSpace(e.Title) ? e.Url : e.Title));
+        }
+        if (_navStack.Count > 0)
+            _navIndex = Math.Clamp(index, 0, _navStack.Count - 1);
+        else
+            _navIndex = -1;
     }
 
     public void JumpToHistoryIndex(int targetIndex)

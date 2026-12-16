@@ -193,6 +193,28 @@ public partial class MainWindow : Window
         LocationChanged += OnWindowLocationChangedForDocking;
         System.Windows.Interop.ComponentDispatcher.ThreadPreprocessMessage += OnThreadPreprocessMessage;
 
+        // Restore recently closed tabs stack across restarts (so Ctrl+Shift+T & Ctrl+Shift+A work right after launch!)
+        if (!IsPrivate && adoptedTab == null)
+        {
+            var prevSess = App.Settings.LoadSession();
+            if (prevSess.ClosedTabs != null && prevSess.ClosedTabs.Count > 0)
+            {
+                foreach (var ct in prevSess.ClosedTabs.AsEnumerable().Reverse())
+                {
+                    if (!string.IsNullOrWhiteSpace(ct.Url))
+                        _closedTabs.Push(new ClosedTabSnapshot(ct.Url, ct.Title, ct.ContainerName, ct.GroupName, ct.GroupColor, ct.WorkspaceId, ct.OriginalIndex));
+                }
+                foreach (var ct in prevSess.ClosedTabs.Take(25))
+                {
+                    if (!string.IsNullOrWhiteSpace(ct.Url))
+                    {
+                        var dt = ct.ClosedAtUnix > 0 ? DateTimeOffset.FromUnixTimeSeconds(ct.ClosedAtUnix).LocalDateTime : DateTime.Now;
+                        _closedTabsHistory.Add((string.IsNullOrWhiteSpace(ct.Title) ? ct.Url : ct.Title, ct.Url, dt));
+                    }
+                }
+            }
+        }
+
         // Adopt an existing live BrowserTab (zero-reload tear-off!), or restore session / open URL
         if (adoptedTab != null)
         {
@@ -224,6 +246,7 @@ public partial class MainWindow : Window
                     t.GroupName = st.GroupName;
                     t.GroupColor = st.GroupColor;
                     t.WorkspaceId = string.IsNullOrWhiteSpace(st.WorkspaceId) ? "default" : st.WorkspaceId;
+                    t.RestoreNavHistory(st.NavHistory, st.NavHistoryIndex);
                 }
                 if (openOnHome)
                 {
@@ -785,9 +808,15 @@ public partial class MainWindow : Window
     private void PersistCurrentSession()
     {
         if (IsPrivate) return;
-        var states = _tabs
-            .Where(t => t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            .Select(t => new SavedTabState
+        var states = new List<SavedTabState>();
+        int savedActiveIdx = 0;
+        var actTab = ActiveTab;
+        foreach (var t in _tabs)
+        {
+            if (!t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+            if (ReferenceEquals(t, actTab)) savedActiveIdx = states.Count;
+            var (navEntries, navIdx) = t.ExportNavHistory();
+            states.Add(new SavedTabState
             {
                 Url = t.CurrentUrl,
                 Title = t.CurrentTitle,
@@ -795,10 +824,28 @@ public partial class MainWindow : Window
                 GroupName = t.GroupName,
                 GroupColor = t.GroupColor,
                 WorkspaceId = t.WorkspaceId,
-                ContainerName = t.ContainerName
-            })
-            .ToList();
-        App.Settings.SaveSession(states, _activeIndex);
+                ContainerName = t.ContainerName,
+                NavHistory = navEntries,
+                NavHistoryIndex = navIdx
+            });
+        }
+        // Prevent a secondary empty/newtab window from wiping out a live main window's saved session!
+        if (states.Count == 0 && App.OpenWindows.Any(w => !w.IsPrivate && w != this && w._tabs.Any(t => t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))))
+            return;
+
+        var closedList = _closedTabs.Take(25).Select(c => new SavedClosedTab
+        {
+            Url = c.Url,
+            Title = c.Title,
+            ContainerName = c.ContainerName,
+            GroupName = c.GroupName,
+            GroupColor = c.GroupColor,
+            WorkspaceId = c.WorkspaceId,
+            OriginalIndex = c.OriginalIndex,
+            ClosedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        }).ToList();
+
+        App.Settings.SaveSession(states, savedActiveIdx, closedList);
     }
 
     private void ExitWebFullscreenIfActive(BrowserTab? tabToExit = null)
@@ -3586,6 +3633,8 @@ public partial class MainWindow : Window
         ShieldsPageAdsLbl.Text = (tab?.BlockedAdsOnPage ?? 0).ToString();
         ShieldsPagePopupsLbl.Text = (tab?.BlockedPopupsOnPage ?? 0).ToString();
         ShieldsRulesTotalLbl.Text = ShieldsService.TotalRulesCount.ToString("N0");
+        if (ShieldsUpdateListsBtn.IsEnabled)
+            ShieldsSyncStatusLbl.Text = ShieldsService.GetSyncStatusSummary();
 
         var d = App.Settings.Data;
         ShAdBlockChk.IsChecked = d.ShieldsAdBlock;
@@ -4906,9 +4955,18 @@ public partial class MainWindow : Window
             {
                 Url = m.Url,
                 Referer = string.IsNullOrWhiteSpace(m.Referer) ? (tab?.CurrentUrl ?? m.Url) : m.Referer,
+                UserAgent = tab?.GetEffectiveUserAgent() ?? AetherV2.Core.Idm.IdmHttp.DefaultUserAgent,
                 Cookie = cookies,
-                CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(tab?.CurrentUrl ?? m.Url)
+                CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(m.Url),
+                BrowserFetchAsync = tab != null ? (u, ct) => tab.FetchBytesViaBrowserAsync(u, ct) : null
             };
+            if (!string.IsNullOrWhiteSpace(m.Origin))
+                ctx.ExtraHeaders["Origin"] = m.Origin;
+            if (tab != null)
+            {
+                foreach (var kv in tab.GetCachedHlsPlaylistsSnapshot())
+                    ctx.CachedPlaylists[kv.Key] = kv.Value;
+            }
             if (m.StreamType is "EBOOK" or "SUB" or "MP4" or "WEBM" or "MEDIA" && !isAudio)
                 _downloads.StartIdmDirectDownload(ctx, m.Title, m.StreamType);
             else if (m.StreamType == "HLS" && !isAudio)

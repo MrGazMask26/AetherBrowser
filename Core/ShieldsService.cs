@@ -40,6 +40,35 @@ public static class ShieldsService
     public static DateTime? LastFullSyncUtc { get; private set; }
     public static event Action<int>? FiltersUpdated;
 
+    public static string GetSyncStatusSummary()
+    {
+        int totalEnabled = 0;
+        int cachedReady = 0;
+        DateTime? newestLocal = LastFullSyncUtc?.ToLocalTime();
+
+        foreach (var fl in FilterLists)
+        {
+            if (!fl.Enabled) continue;
+            totalEnabled++;
+            if (string.IsNullOrEmpty(FilterCacheDir)) continue;
+            var file = Path.Combine(FilterCacheDir, fl.FileName);
+            if (!File.Exists(file)) continue;
+            cachedReady++;
+            var wt = File.GetLastWriteTime(file);
+            if (!newestLocal.HasValue || wt > newestLocal.Value)
+                newestLocal = wt;
+        }
+
+        if (totalEnabled == 0)
+            return "Tüm filtre listeleri devre dışı";
+        if (cachedReady == 0 || !newestLocal.HasValue)
+            return "Listeler arka planda hazırlanıyor...";
+
+        var dt = newestLocal.Value;
+        var timeText = dt.Date == DateTime.Today ? dt.ToString("HH:mm") : dt.ToString("dd.MM HH:mm");
+        return $"✓ {cachedReady}/{totalEnabled} liste güncel • Son: {timeText}";
+    }
+
     public static readonly List<FilterListStatus> FilterLists =
     [
         new() { Id = "ublock_filters", Name = "uBlock Origin Ana Filtreler", FileName = "ublock_filters.txt",

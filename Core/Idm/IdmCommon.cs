@@ -17,15 +17,21 @@ public sealed class IdmRequestContext
     /// <summary>Host the Cookie header was collected for; cookies are only sent to the same site.</summary>
     public string CookieHost { get; set; } = "";
     public Dictionary<string, string> ExtraHeaders { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Optional Chromium-native fetch bridge for Cloudflare/JA3-protected HLS playlists &amp; segments.</summary>
+    public Func<string, CancellationToken, Task<byte[]?>>? BrowserFetchAsync { get; set; }
+    /// <summary>HLS playlists already captured directly from WebView2 responses (bypasses single-use/TLS blocks).</summary>
+    public Dictionary<string, string> CachedPlaylists { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public IdmRequestContext Clone(string? newUrl = null)
     {
         var c = new IdmRequestContext
         {
             Url = newUrl ?? Url, Referer = Referer, UserAgent = UserAgent, Cookie = Cookie,
-            CookieHost = string.IsNullOrEmpty(CookieHost) ? HostOf(Url) : CookieHost
+            CookieHost = string.IsNullOrEmpty(CookieHost) ? HostOf(Url) : CookieHost,
+            BrowserFetchAsync = BrowserFetchAsync
         };
         foreach (var kv in ExtraHeaders) c.ExtraHeaders[kv.Key] = kv.Value;
+        foreach (var kv in CachedPlaylists) c.CachedPlaylists[kv.Key] = kv.Value;
         return c;
     }
 
@@ -140,8 +146,8 @@ public static class IdmHttp
             {
                 bool sameSite = SameSite(IdmRequestContext.HostOf(url), r.Host);
                 req.Headers.TryAddWithoutValidation("Sec-Fetch-Site", sameSite ? "same-site" : "cross-site");
-                // Only send Origin for HLS/DASH/XHR manifests or cross-origin media where players send it
-                if (url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) || url.Contains(".mpd", StringComparison.OrdinalIgnoreCase))
+                if (!ctx.ExtraHeaders.ContainsKey("Origin") &&
+                    (!sameSite || url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) || url.Contains(".mpd", StringComparison.OrdinalIgnoreCase)))
                     req.Headers.TryAddWithoutValidation("Origin", $"{r.Scheme}://{r.Authority}");
             }
         }

@@ -366,7 +366,8 @@
                                 <DockPanel x:Name="WebPanelControlsRow" LastChildFill="False">
                                     <Button Content="←" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" ToolTip="Geri" Click="WebPanelBack_Click"/>
                                     <Button Content="→" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" Margin="1,0,1,0" ToolTip="İleri" Click="WebPanelForward_Click"/>
-                                    <Button Content="↻" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" Margin="1,0,4,0" ToolTip="Yenile" Click="WebPanelReload_Click"/>
+                                    <Button Content="↻" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" Margin="1,0,1,0" ToolTip="Yenile" Click="WebPanelReload_Click"/>
+                                    <Button Content="⌂" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" Margin="1,0,4,0" ToolTip="Panelin Ana Sayfasına Dön" Click="WebPanelSiteHome_Click"/>
                                     <Button x:Name="WebPanelMobileBtn" Content="Masaüstü" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10.5" Height="22" Margin="0,0,4,0" ToolTip="Mobil / Masaüstü görünüm değiştir" Click="WebPanelMobileToggle_Click"/>
                                     <Button x:Name="WebPanelMuteBtn" Content="◉ %100" Style="{StaticResource PillButton}" Padding="6,1" Height="22" FontSize="10.5" ToolTip="Panel ses düzeyini ayarla / sessize al" Click="WebPanelMute_Click"/>
                                     <Button Content="↗" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11" DockPanel.Dock="Right" ToolTip="Aktif panel sayfasını tam sekmede aç" Click="WebPanelOpenFullTab_Click"/>

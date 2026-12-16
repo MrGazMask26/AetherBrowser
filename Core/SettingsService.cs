@@ -87,6 +87,8 @@ public class WebPanelItem
     public bool MobileMode { get; set; } = false;
     public int ZoomPercent { get; set; } = 100;
     public int VolumePercent { get; set; } = 100;
+    public string LastUrl { get; set; } = "";
+    public double LastMediaTimeSec { get; set; } = 0;
 }
 
 public class NamedSession
@@ -407,6 +409,7 @@ public class SettingsData
     public bool SleepProtectAudioTabs { get; set; } = true;
     public bool SleepProtectPinnedTabs { get; set; } = true;
     public bool SleepProtectActiveWorkspace { get; set; } = false;
+    public bool AutoSleepInactiveWorkspaces { get; set; } = false;
     public bool SleepFadeVisual { get; set; } = true;
     public List<string> NeverSleepDomains { get; set; } =
     [
@@ -427,6 +430,24 @@ public class SettingsData
     public List<BookmarkItem> SpeedDialItems { get; set; } = [];
 }
 
+public class SavedNavEntry
+{
+    public string Url { get; set; } = "";
+    public string Title { get; set; } = "";
+}
+
+public class SavedClosedTab
+{
+    public string Url { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string ContainerName { get; set; } = "";
+    public string GroupName { get; set; } = "";
+    public string GroupColor { get; set; } = "";
+    public string WorkspaceId { get; set; } = "default";
+    public int OriginalIndex { get; set; }
+    public long ClosedAtUnix { get; set; }
+}
+
 public class SavedTabState
 {
     public string Url { get; set; } = "";
@@ -436,6 +457,8 @@ public class SavedTabState
     public string GroupColor { get; set; } = "";
     public string WorkspaceId { get; set; } = "default";
     public string ContainerName { get; set; } = "";
+    public List<SavedNavEntry> NavHistory { get; set; } = [];
+    public int NavHistoryIndex { get; set; } = -1;
 }
 
 public class SessionData
@@ -443,6 +466,7 @@ public class SessionData
     public List<string> Tabs { get; set; } = [];
     public List<SavedTabState> RichTabs { get; set; } = [];
     public int ActiveIndex { get; set; } = 0;
+    public List<SavedClosedTab> ClosedTabs { get; set; } = [];
 }
 
 public class SettingsService
@@ -711,7 +735,7 @@ public class SettingsService
         return false;
     }
 
-    public void SaveSession(IEnumerable<SavedTabState> richTabs, int activeIndex)
+    public void SaveSession(IEnumerable<SavedTabState> richTabs, int activeIndex, IEnumerable<SavedClosedTab>? closedTabs = null)
     {
         try
         {
@@ -720,7 +744,8 @@ public class SettingsService
             {
                 Tabs = list.Select(t => t.Url).ToList(),
                 RichTabs = list,
-                ActiveIndex = activeIndex
+                ActiveIndex = activeIndex,
+                ClosedTabs = closedTabs?.ToList() ?? []
             };
             File.WriteAllText(SessionPath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
         }

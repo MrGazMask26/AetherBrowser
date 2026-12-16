@@ -1105,10 +1105,47 @@ public partial class MainWindow
         {
             var w = ws;
             int cnt = _tabs.Count(t => t.WorkspaceId == w.Id);
-            var mi = new MenuItem { Header = $"{w.Icon} {LocalizationService.TranslateBuiltInName(w.Name)} ({cnt})", IsCheckable = true, IsChecked = w.Id == _activeWorkspaceId };
+            int awake = _tabs.Count(t => t.WorkspaceId == w.Id && !t.IsSleeping);
+            string suffix = cnt == 0 ? "(0)" : (awake < cnt ? $"({cnt} • {awake} aktif)" : $"({cnt})");
+            var mi = new MenuItem { Header = $"{w.Icon} {LocalizationService.TranslateBuiltInName(w.Name)} {suffix}", IsCheckable = true, IsChecked = w.Id == _activeWorkspaceId };
             mi.Click += (_, _) => SwitchWorkspace(w.Id);
             menu.Items.Add(mi);
         }
+        menu.Items.Add(new Separator());
+
+        int otherAwakeCount = _tabs.Count(t => t.WorkspaceId != _activeWorkspaceId && !t.IsSleeping && !t.IsAudible);
+        var mSleepOthers = new MenuItem
+        {
+            Header = otherAwakeCount > 0
+                ? $"☾ Diğer Alanları Şimdi Uyut ({otherAwakeCount} sekme • RAM Tasarrufu)"
+                : "☾ Diğer Alanlar Zaten Uykuda",
+            IsEnabled = otherAwakeCount > 0
+        };
+        mSleepOthers.Click += (_, _) => SleepInactiveWorkspaces(manual: true);
+        menu.Items.Add(mSleepOthers);
+
+        var mAutoSleepWs = new MenuItem
+        {
+            Header = "☾ Alan Değiştirince Diğerlerini Otomatik Uyut",
+            IsCheckable = true,
+            IsChecked = App.Settings.Data.AutoSleepInactiveWorkspaces
+        };
+        mAutoSleepWs.Click += (_, _) =>
+        {
+            App.Settings.Data.AutoSleepInactiveWorkspaces = !App.Settings.Data.AutoSleepInactiveWorkspaces;
+            App.Settings.Save();
+            if (App.Settings.Data.AutoSleepInactiveWorkspaces)
+            {
+                SleepInactiveWorkspaces(manual: false);
+                ShowQuickToast("Alan değiştirince diğer alanlar otomatik uyutulacak.");
+            }
+            else
+            {
+                ShowQuickToast("Otomatik alan uyutma kapatıldı.");
+            }
+        };
+        menu.Items.Add(mAutoSleepWs);
+
         menu.Items.Add(new Separator());
         var mContainer = new MenuItem { Header = "Yeni Konteyner Sekmesi Aç (İzole Hesap)" };
         foreach (var cDef in App.Settings.Data.Containers)
@@ -1124,6 +1161,18 @@ public partial class MainWindow
             mContainer.Items.Add(sub);
         }
         mContainer.Items.Add(new Separator());
+        var curContainer = ActiveTab?.ContainerName ?? "";
+        int otherContainerAwake = _tabs.Count(t => t != ActiveTab && !t.IsSleeping && !t.IsAudible &&
+            !t.ContainerName.Equals(curContainer, StringComparison.OrdinalIgnoreCase));
+        var mSleepOtherContainers = new MenuItem
+        {
+            Header = otherContainerAwake > 0
+                ? $"☾ Diğer Konteynerleri Şimdi Uyut ({otherContainerAwake} sekme)"
+                : "☾ Diğer Konteynerler Zaten Uykuda",
+            IsEnabled = otherContainerAwake > 0
+        };
+        mSleepOtherContainers.Click += (_, _) => SleepOtherContainers(curContainer);
+        mContainer.Items.Add(mSleepOtherContainers);
         var mManageContainers = new MenuItem { Header = "Konteynerleri Yönet..." };
         mManageContainers.Click += (_, _) => OpenContainersManagerDialog();
         mContainer.Items.Add(mManageContainers);
@@ -1148,6 +1197,53 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
+    private void SleepInactiveWorkspaces(bool manual)
+    {
+        int slept = 0;
+        foreach (var t in _tabs)
+        {
+            if (t == ActiveTab || t.WorkspaceId == _activeWorkspaceId) continue;
+            if (t.IsSleeping) continue;
+            if (App.Settings.Data.SleepProtectAudioTabs && t.IsAudible) continue;
+            if (!manual && App.Settings.Data.SleepProtectPinnedTabs && t.IsPinned) continue;
+            t.SleepTab();
+            slept++;
+        }
+        if (slept > 0)
+        {
+            RebuildTabStrips();
+            if (manual) ShowQuickToast($"{slept} arka plan sekmesi (diğer alanlar) uykuya alındı — RAM & GPU boşaltıldı.");
+            App.ActivityLog.Log("PERF", "INFO", $"Diğer çalışma alanlarındaki {slept} sekme uykuya alındı.");
+        }
+        else if (manual)
+        {
+            ShowQuickToast("Uyutulacak aktif arka plan sekmesi yok.");
+        }
+    }
+
+    private void SleepOtherContainers(string keepContainerName)
+    {
+        int slept = 0;
+        foreach (var t in _tabs)
+        {
+            if (t == ActiveTab || t.IsSleeping) continue;
+            if (t.ContainerName.Equals(keepContainerName ?? "", StringComparison.OrdinalIgnoreCase)) continue;
+            if (App.Settings.Data.SleepProtectAudioTabs && t.IsAudible) continue;
+            t.SleepTab();
+            slept++;
+        }
+        if (slept > 0)
+        {
+            RebuildTabStrips();
+            ShowQuickToast($"Diğer konteynerlerdeki {slept} sekme uykuya alındı — RAM & GPU boşaltıldı.");
+            App.ActivityLog.Log("PERF", "INFO", $"Diğer konteynerlerdeki {slept} sekme uykuya alındı.");
+        }
+        else
+        {
+            ShowQuickToast("Diğer konteynerlerde uyutulacak sekme yok.");
+        }
+    }
+
     private void SwitchWorkspace(string workspaceId)
     {
         _activeWorkspaceId = workspaceId;
@@ -1168,6 +1264,10 @@ public partial class MainWindow
         int firstInWs = _tabs.FindIndex(t => t.WorkspaceId == workspaceId);
         if (firstInWs >= 0) SwitchToTab(firstInWs);
         else AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
+
+        if (App.Settings.Data.AutoSleepInactiveWorkspaces)
+            SleepInactiveWorkspaces(manual: false);
+
         RebuildTabStrips();
     }
 
@@ -1542,14 +1642,35 @@ public partial class MainWindow
 
         if (!_webPanelTabs.TryGetValue(item.Url, out var tab))
         {
-            tab = new BrowserTab(_profileDir, item.Url, _activeWorkspaceId);
+            var startUrl = !string.IsNullOrWhiteSpace(item.LastUrl) && item.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? item.LastUrl
+                : item.Url;
+            tab = new BrowserTab(_profileDir, startUrl, _activeWorkspaceId);
             tab.SetMobileUserAgent(item.MobileMode, reloadIfReady: false);
             tab.SetZoom(Math.Clamp((item.ZoomPercent <= 0 ? 100 : item.ZoomPercent) / 100.0, 0.6, 1.5));
             int savedVol = Math.Clamp(item.VolumePercent < 0 ? 100 : item.VolumePercent, 0, 200);
             if (savedVol != 100) tab.SetVolume(savedVol, savedVol == 0);
+            if (item.LastMediaTimeSec >= 3)
+            {
+                tab.ScheduleMediaSeek(item.LastMediaTimeSec);
+                var ts = TimeSpan.FromSeconds(item.LastMediaTimeSec);
+                ShowQuickToast($"{item.Name}: kaldığı yerden devam ({(int)ts.TotalMinutes:D2}:{ts.Seconds:D2})");
+            }
             tab.EngineCrashed += OnTabEngineCrashed;
             tab.AudioStateChanged += _ => Dispatcher.BeginInvoke(() => { RebuildWebPanelSwitcher(); UpdateWebPanelToolbarState(); });
-            tab.UrlChanged += (_, _) => Dispatcher.BeginInvoke(UpdateWebPanelToolbarState);
+            tab.UrlChanged += (_, newUrl) => Dispatcher.BeginInvoke(() =>
+            {
+                if (!string.IsNullOrWhiteSpace(newUrl) && newUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.Equals(item.LastUrl, newUrl, StringComparison.Ordinal))
+                    {
+                        item.LastUrl = newUrl;
+                        item.LastMediaTimeSec = 0;
+                        App.Settings.Save();
+                    }
+                }
+                UpdateWebPanelToolbarState();
+            });
             _webPanelTabs[item.Url] = tab;
             WebPanelHost.Children.Add(tab);
         }
@@ -1561,11 +1682,15 @@ public partial class MainWindow
         tab.ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
         tab.SyncViewportBounds();
 
-        if (prevTab != null && !ReferenceEquals(prevTab, tab) && !prevTab.IsAudible)
+        if (prevTab != null && !ReferenceEquals(prevTab, tab))
         {
-            prevTab.ApplyMemoryTargetLevel(true);
-            if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
-                _ = prevTab.SuspendTabAsync();
+            _ = CaptureWebPanelMediaStateAsync(prevTab);
+            if (!prevTab.IsAudible)
+            {
+                prevTab.ApplyMemoryTargetLevel(true);
+                if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
+                    _ = prevTab.SuspendTabAsync();
+            }
         }
 
         WebPanelPane.Visibility = Visibility.Visible;
@@ -1574,11 +1699,38 @@ public partial class MainWindow
         ActiveTab?.SyncViewportBounds();
     }
 
+    private async Task CaptureWebPanelMediaStateAsync(BrowserTab wpTab)
+    {
+        try
+        {
+            var kv = _webPanelTabs.FirstOrDefault(p => ReferenceEquals(p.Value, wpTab));
+            if (string.IsNullOrEmpty(kv.Key)) return;
+            var item = App.Settings.Data.WebPanels.FirstOrDefault(p => p.Url.Equals(kv.Key, StringComparison.OrdinalIgnoreCase));
+            if (item == null) return;
+            if (!string.IsNullOrWhiteSpace(wpTab.CurrentUrl) && wpTab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                item.LastUrl = wpTab.CurrentUrl;
+            double sec = await wpTab.GetActiveMediaTimeSecondsAsync();
+            if (sec >= 3) item.LastMediaTimeSec = Math.Round(sec, 1);
+            App.Settings.Save();
+        }
+        catch { }
+    }
+
+    private void WebPanelSiteHome_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeWebPanelItem == null || ActiveWebPanelTab == null) return;
+        _activeWebPanelItem.LastUrl = _activeWebPanelItem.Url;
+        _activeWebPanelItem.LastMediaTimeSec = 0;
+        App.Settings.Save();
+        ActiveWebPanelTab.Navigate(_activeWebPanelItem.Url);
+    }
+
     private void CloseWebPanel_Click(object sender, RoutedEventArgs e)
     {
         WebPanelPane.Visibility = Visibility.Collapsed;
         foreach (var t in _webPanelTabs.Values)
         {
+            _ = CaptureWebPanelMediaStateAsync(t);
             if (!t.IsAudible)
             {
                 t.ApplyMemoryTargetLevel(true);
@@ -1591,8 +1743,18 @@ public partial class MainWindow
 
     private void CloseAllWebPanels()
     {
-        foreach (var t in _webPanelTabs.Values)
-            try { t.CloseEngine(); } catch { }
+        foreach (var kv in _webPanelTabs)
+        {
+            try
+            {
+                var item = App.Settings.Data.WebPanels.FirstOrDefault(p => p.Url.Equals(kv.Key, StringComparison.OrdinalIgnoreCase));
+                if (item != null && !string.IsNullOrWhiteSpace(kv.Value.CurrentUrl) && kv.Value.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    item.LastUrl = kv.Value.CurrentUrl;
+                kv.Value.CloseEngine();
+            }
+            catch { }
+        }
+        App.Settings.Save();
         _webPanelTabs.Clear();
         WebPanelHost.Children.Clear();
     }

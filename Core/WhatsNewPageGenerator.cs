@@ -24,11 +24,20 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.16.4";
+    public const string CurrentReleaseId = "2.16.5";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.16.4", "2026-12-15", "Aether v2.16.4 — Büyük GPU & RAM Optimizasyonu (EcoQoS, 30 FPS Yeni Sekme, Akıllı Dondurma)", "Güncel",
+        new("2.16.5", "2026-12-16", "Aether v2.16.5 — Tam 6 Dil Çevirisi, Web Panel Medya Devamı, Alan Uyutma & IDM WebView2 Köprüsü", "Güncel",
+        [
+            "Tam 6 Dil Çevirisi (Türkçe, English, Deutsch, Español, Français, Русский): Ayarlar alt-kategori şeritleri, tüm başlıklar, sağ tık menüleri ve Çalışma Alanı / Mod arayüzü seçilen dile anında eksiksiz çevrilir.",
+            "Karanlık Fluent Mod & Akordeon Düzeltmesi + YouTube SponsorBlock Fix: Tarayıcı Modları geçişindeki tema/sidebar tutarsızlıkları, beyaz açılır liste/akordeon renk sorunları ve YouTube Trusted Types kaynaklı boş mavi rozet hatası giderildi.",
+            "Kalıcı Sekme Geri/İleri Geçmişi & Kapatılan Sekmeler: Tarayıcı kapatılıp açıldığında her sekmenin kendi geri/ileri geçmişi (son 20 adres) ve Ctrl+Shift+T kapatılan sekmeler listesi (son 25 sekme) eksiksiz korunur.",
+            "Çalışma Alanı & Konteyner Uyutma: Üstteki Çalışma Alanı menüsünden diğer tüm alanları veya konteynerleri tek tıkla uykuya alabilir ya da 'Alan Değiştirince Diğerlerini Otomatik Uyut' seçeneğiyle RAM/GPU kullanımını minimumda tutabilirsin.",
+            "Web Panel Kaldığı Yerden Medya Devamı & Ana Sayfa (⌂): Spotify, YouTube ve YouTube Music web panellerinde son açık sayfa ve medya saniyesi hatırlanır; paneli açtığında kaldığın saniyeden devam eder, ⌂ tuşuyla site ana sayfasına dönersin.",
+            "IDM HLS WebView2 Fetch Köprüsü & Kalkanlar Güncelleme Göstergesi: Cloudflare/403 korumalı m3u8 akışları tarayıcı oturumu üzerinden doğrudan indirilebilir; Kalkanlar penceresi artık aktif liste sayısını ve son senkronizasyon saatini anlık gösterir."
+        ]),
+        new("2.16.4", "2026-12-15", "Aether v2.16.4 — Büyük GPU & RAM Optimizasyonu (EcoQoS, 30 FPS Yeni Sekme, Akıllı Dondurma)", "Önceki",
         [
             "Yeni Sekme GPU Yükü %70–80 Azaltıldı: Tüm canlı duvar kağıdı animasyonları sekme gizliyken tamamen durur (%0 GPU), görünürken 30 FPS sınırıyla akıcı çalışır; Parallax efekti fare durunca kendini kapatır ve ağır cam bulanıklığı hafifletildi.",
             "Windows 11 EcoQoS & Dengeli Bellek Sınırı: Arka plan Chromium süreçleri için UseEcoQoSForBackgroundProcess (Verimlilik Modu) ve dengeli renderer/V8 bellek sınırı etkinleştirildi.",
