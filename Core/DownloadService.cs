@@ -973,7 +973,8 @@ public class DownloadService
                             var ffmpeg = FindTool("ffmpeg.exe");
                             bool embedded = !string.IsNullOrWhiteSpace(ffmpeg) &&
                                 await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subs, ct);
-                            IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
+                            if (!embedded)
+                                IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
                             subNote = embedded ? $" • {subs.Count} altyazı gömüldü" : $" • {subs.Count} altyazı eklendi";
                         }
                     }

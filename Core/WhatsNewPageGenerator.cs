@@ -24,11 +24,24 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.16.5";
+    public const string CurrentReleaseId = "2.17.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.16.5", "2026-12-16", "Aether v2.16.5 — Tam 6 Dil Çevirisi, Web Panel Medya Devamı, Alan Uyutma & IDM WebView2 Köprüsü", "Güncel",
+        new("2.17.1", "2026-12-16", "Aether v2.17.1 — Web Panel Medya Devamı (Resume) Düzeltmesi", "Güncel",
+        [
+            "Web Panel Kaldığı Yerden Devam Etme Düzeltildi: Açılış yönlendirmelerinde (m.youtube / &list=) kaydedilen saniyenin sıfırlanması, panel kapanırken SuspendTabAsync yarış durumu ve tarayıcı doğrudan kapatılınca saniye kaybı giderildi.",
+            "10 Saniyelik Canlı Konum Kaydı + NavigationCompleted Kancalı Seek: Aktif/çalmakta olan Web Panelleri her 10 saniyede bir tam medya saniyesini kaydeder; yeniden açıldığında DOM hazır olunca (artı YouTube &t=XXs çift garantisiyle) kaldığı saniyeye otomatik sarar."
+        ]),
+        new("2.17.0", "2026-12-16", "Aether v2.17.0 — 3'ü 1 Arada Video+Ses+Altyazı MKV/MP4, Yeni Şifre Kasası, GX Control & Esnek Kenar Çubuğu", "Önceki",
+        [
+            "Tek Bütün Dosyada 3'ü 1 Arada İndirme (Video + Ses + Altyazı): Şifreli .m3u8 ve cross-origin iframe <track>/WebVTT/ASS altyazıları otomatik yakalanır; .ass fansub varsa doğrudan tek .mkv, .srt varsa tek .mp4 içine gömülür (ekstra ayrı altyazı dosyası bırakmaz). Medya Merkezi'nde ★ ANA (Video+Ses+Altyazı) rozetiyle tek bakışta seçilir.",
+            "Ayarlanabilir 5 İndirme Lokasyonu & Konum Sor: Genel, Video, Müzik, Manhwa ve E-Kitap klasörleri Ayarlar'dan veya Medya Merkezi'nden tek tıkla değiştirilebilir; 'Her İndirmeden Önce Konum Sor' hem tarayıcı hem IDM/Medya Merkezi indirmelerinde çalışır.",
+            "Yeni Şifreli Şifre Kasası & İsteğe Bağlı Giriş Kaydetme (Autofill Yok): Modern kart arayüzü, 18 karakterli kriptografik şifre üretici, canlı şifre gücü ölçer, CSV içe/dışa aktarma ve sitelere girişte isteğe bağlı 'Şifre Kasasına Kaydet?' penceresi (otomatik doldurma kapalı).",
+            "Aether GX Control, Geliştirilmiş Çevirmen & 4 Yönlü Kenar Çubuğu: Canlı RAM/JS/Uyku KPI kartlı yeni GX Control, hızlı dil çipli ve takaslı (⇄) Aether Çevirmen, Sol/Sağ/Üst/Alt konumlanabilir Kenar Çubuğu ve yeni Web Panelleri ikonu.",
+            "Tam Karanlık Fluent Arayüz, Tek Örnek Alt Pencereler & Yönlendirme Düzeltmeleri: Tüm araç pencerelerine Windows 11 koyu başlık çubuğu, ince 7px karanlık scrollbar, tek örnek (single-instance) koruması, alt pencere kapanış odak/Z-order düzeltmesi, 6 dil anında yenileme, HTTPS-Only, OAuth popup koruması, localhost:PORT ve tam aether:// iç yönlendirmeleri."
+        ]),
+        new("2.16.5", "2026-12-16", "Aether v2.16.5 — Tam 6 Dil Çevirisi, Web Panel Medya Devamı, Alan Uyutma & IDM WebView2 Köprüsü", "Önceki",
         [
             "Tam 6 Dil Çevirisi (Türkçe, English, Deutsch, Español, Français, Русский): Ayarlar alt-kategori şeritleri, tüm başlıklar, sağ tık menüleri ve Çalışma Alanı / Mod arayüzü seçilen dile anında eksiksiz çevrilir.",
             "Karanlık Fluent Mod & Akordeon Düzeltmesi + YouTube SponsorBlock Fix: Tarayıcı Modları geçişindeki tema/sidebar tutarsızlıkları, beyaz açılır liste/akordeon renk sorunları ve YouTube Trusted Types kaynaklı boş mavi rozet hatası giderildi.",

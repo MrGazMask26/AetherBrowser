@@ -1633,6 +1633,55 @@ public partial class MainWindow
             ShowWebPanelHome();
     }
 
+    private System.Windows.Threading.DispatcherTimer? _webPanelResumeTimer;
+
+    private void EnsureWebPanelResumeTimer()
+    {
+        if (_webPanelResumeTimer != null) return;
+        _webPanelResumeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _webPanelResumeTimer.Tick += async (_, _) =>
+        {
+            if (_webPanelTabs.Count == 0) { _webPanelResumeTimer?.Stop(); return; }
+            foreach (var t in _webPanelTabs.Values.ToList())
+            {
+                if (t.Visibility == Visibility.Visible || t.IsAudible)
+                    await CaptureWebPanelMediaStateAsync(t);
+            }
+        };
+        _webPanelResumeTimer.Start();
+    }
+
+    private static bool IsSameWebPanelMedia(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        if (Uri.TryCreate(a, UriKind.Absolute, out var ua) && Uri.TryCreate(b, UriKind.Absolute, out var ub))
+        {
+            // Compare YouTube video IDs regardless of &t=, &list=, or m.youtube.com/www.youtube.com redirects
+            var va = System.Text.RegularExpressions.Regex.Match(ua.Query, @"[?&]v=([^&]+)").Groups[1].Value;
+            var vb = System.Text.RegularExpressions.Regex.Match(ub.Query, @"[?&]v=([^&]+)").Groups[1].Value;
+            if (!string.IsNullOrEmpty(va) && va == vb) return true;
+            // Same host+path (ignoring hash/query reorder)
+            var ha = ua.Host.Replace("www.", "").Replace("m.", "");
+            var hb = ub.Host.Replace("www.", "").Replace("m.", "");
+            if (ha.Equals(hb, StringComparison.OrdinalIgnoreCase) &&
+                ua.AbsolutePath.Equals(ub.AbsolutePath, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static string ApplyYouTubeResumeParam(string url, double sec)
+    {
+        if (sec < 3 || !Uri.TryCreate(url, UriKind.Absolute, out var u)) return url;
+        if (!u.Host.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
+            !u.AbsolutePath.Equals("/watch", StringComparison.OrdinalIgnoreCase))
+            return url;
+        var clean = System.Text.RegularExpressions.Regex.Replace(url, @"([?&])t=\d+s?&?", "$1").TrimEnd('?', '&');
+        var sep = clean.Contains('?') ? "&" : "?";
+        return $"{clean}{sep}t={(int)sec}s";
+    }
+
     private void OpenWebPanelItem(WebPanelItem item)
     {
         var prevTab = ActiveWebPanelTab;
@@ -1645,15 +1694,20 @@ public partial class MainWindow
             var startUrl = !string.IsNullOrWhiteSpace(item.LastUrl) && item.LastUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                 ? item.LastUrl
                 : item.Url;
+            double savedSec = item.LastMediaTimeSec;
+            if (savedSec >= 3)
+                startUrl = ApplyYouTubeResumeParam(startUrl, savedSec);
+
+            long openedAtTick = Environment.TickCount64;
             tab = new BrowserTab(_profileDir, startUrl, _activeWorkspaceId);
             tab.SetMobileUserAgent(item.MobileMode, reloadIfReady: false);
             tab.SetZoom(Math.Clamp((item.ZoomPercent <= 0 ? 100 : item.ZoomPercent) / 100.0, 0.6, 1.5));
             int savedVol = Math.Clamp(item.VolumePercent < 0 ? 100 : item.VolumePercent, 0, 200);
             if (savedVol != 100) tab.SetVolume(savedVol, savedVol == 0);
-            if (item.LastMediaTimeSec >= 3)
+            if (savedSec >= 3)
             {
-                tab.ScheduleMediaSeek(item.LastMediaTimeSec);
-                var ts = TimeSpan.FromSeconds(item.LastMediaTimeSec);
+                tab.ScheduleMediaSeek(savedSec);
+                var ts = TimeSpan.FromSeconds(savedSec);
                 ShowQuickToast($"{item.Name}: kaldığı yerden devam ({(int)ts.TotalMinutes:D2}:{ts.Seconds:D2})");
             }
             tab.EngineCrashed += OnTabEngineCrashed;
@@ -1662,10 +1716,13 @@ public partial class MainWindow
             {
                 if (!string.IsNullOrWhiteSpace(newUrl) && newUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                 {
+                    bool sameMedia = IsSameWebPanelMedia(item.LastUrl, newUrl);
+                    bool initialRedirect = Environment.TickCount64 - openedAtTick < 6000;
                     if (!string.Equals(item.LastUrl, newUrl, StringComparison.Ordinal))
                     {
                         item.LastUrl = newUrl;
-                        item.LastMediaTimeSec = 0;
+                        if (!sameMedia && !initialRedirect)
+                            item.LastMediaTimeSec = 0;
                         App.Settings.Save();
                     }
                 }
@@ -1674,6 +1731,8 @@ public partial class MainWindow
             _webPanelTabs[item.Url] = tab;
             WebPanelHost.Children.Add(tab);
         }
+
+        EnsureWebPanelResumeTimer();
 
         foreach (var kv in _webPanelTabs)
             kv.Value.Visibility = ReferenceEquals(kv.Value, tab) ? Visibility.Visible : Visibility.Collapsed;
@@ -1684,19 +1743,24 @@ public partial class MainWindow
 
         if (prevTab != null && !ReferenceEquals(prevTab, tab))
         {
-            _ = CaptureWebPanelMediaStateAsync(prevTab);
-            if (!prevTab.IsAudible)
-            {
-                prevTab.ApplyMemoryTargetLevel(true);
-                if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
-                    _ = prevTab.SuspendTabAsync();
-            }
+            _ = CaptureAndMaybeSuspendWebPanelAsync(prevTab);
         }
 
         WebPanelPane.Visibility = Visibility.Visible;
         RebuildWebPanelSwitcher();
         UpdateWebPanelToolbarState();
         ActiveTab?.SyncViewportBounds();
+    }
+
+    private async Task CaptureAndMaybeSuspendWebPanelAsync(BrowserTab wpTab)
+    {
+        await CaptureWebPanelMediaStateAsync(wpTab);
+        if (!wpTab.IsAudible)
+        {
+            wpTab.ApplyMemoryTargetLevel(true);
+            if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
+                await wpTab.SuspendTabAsync();
+        }
     }
 
     private async Task CaptureWebPanelMediaStateAsync(BrowserTab wpTab)
@@ -1728,21 +1792,14 @@ public partial class MainWindow
     private void CloseWebPanel_Click(object sender, RoutedEventArgs e)
     {
         WebPanelPane.Visibility = Visibility.Collapsed;
-        foreach (var t in _webPanelTabs.Values)
-        {
-            _ = CaptureWebPanelMediaStateAsync(t);
-            if (!t.IsAudible)
-            {
-                t.ApplyMemoryTargetLevel(true);
-                if (App.Settings.Data.AutoSuspendBackgroundTabs || App.Settings.Data.EcoMode)
-                    _ = t.SuspendTabAsync();
-            }
-        }
+        foreach (var t in _webPanelTabs.Values.ToList())
+            _ = CaptureAndMaybeSuspendWebPanelAsync(t);
         ActiveTab?.SyncViewportBounds();
     }
 
     private void CloseAllWebPanels()
     {
+        _webPanelResumeTimer?.Stop();
         foreach (var kv in _webPanelTabs)
         {
             try

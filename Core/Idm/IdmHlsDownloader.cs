@@ -499,6 +499,7 @@ public sealed class IdmHlsDownloader
         bool haveFfmpeg = ffmpeg.Length > 0 && File.Exists(ffmpeg);
         string finalPath;
         bool subsEmbedded = false;
+        bool hasAssSubs = subtitles.Any(s => s.IsAss);
 
         if (aFile != null)
         {
@@ -506,29 +507,43 @@ public sealed class IdmHlsDownloader
             {
                 string lastErr = "";
                 bool ok = false;
-                finalPath = UniqueOut(".mp4");
-
-                // Attempt 0: Video + Audio + Subtitles combined in one MP4 (if subtitles were captured)
                 var bsf = afmp4 ? "" : " -bsf:a aac_adtstoasc";
-                if (subtitles.Count > 0)
+
+                // Attempt 0: Single self-contained file with Video + Audio + Subtitles!
+                // When .ass/.ssa fansub tracks exist, prefer .mkv (-c:s copy) to preserve full styling & guarantee 100% mux success.
+                if (subtitles.Count > 0 && hasAssSubs)
                 {
-                    var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: false);
-                    var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0? -map 1:a:0 -c:v copy -c:a copy{bsf}{subMap} -movflags +faststart \"{finalPath}\"";
-                    (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
-                    if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
-                    {
-                        try { File.Delete(finalPath); } catch { }
-                        var argsSub2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0? -map 1:a:0 -c:v copy -c:a aac -b:a 192k{subMap} -movflags +faststart \"{finalPath}\"";
-                        (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub2, ct);
-                    }
+                    finalPath = UniqueOut(".mkv");
+                    var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: true);
+                    var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0? -map 1:a:0 -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
+                    (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsMkv, ct);
                     if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
                         subsEmbedded = true;
+                }
+                else
+                {
+                    finalPath = UniqueOut(".mp4");
+                    if (subtitles.Count > 0)
+                    {
+                        var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: false);
+                        var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0? -map 1:a:0 -c:v copy -c:a copy{bsf}{subMap} -movflags +faststart \"{finalPath}\"";
+                        (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
+                        if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                        {
+                            try { File.Delete(finalPath); } catch { }
+                            var argsSub2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0? -map 1:a:0 -c:v copy -c:a aac -b:a 192k{subMap} -movflags +faststart \"{finalPath}\"";
+                            (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub2, ct);
+                        }
+                        if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                            subsEmbedded = true;
+                    }
                 }
 
                 // Attempt 1: Fast lossless MP4 mux (+genpts/igndts + aac_adtstoasc for TS/ADTS audio)
                 if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
                 {
                     try { File.Delete(finalPath); } catch { }
+                    finalPath = UniqueOut(".mp4");
                     var args1 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c copy{bsf} -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args1, ct);
                 }
@@ -585,25 +600,38 @@ public sealed class IdmHlsDownloader
         }
         else if (!fmp4 && _opt.OutputMp4 && haveFfmpeg)
         {
-            finalPath = UniqueOut(".mp4");
             bool ok = false;
-            if (subtitles.Count > 0)
+            if (subtitles.Count > 0 && hasAssSubs)
             {
-                var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 1, isMkv: false);
-                var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy -bsf:a aac_adtstoasc{subMap} -movflags +faststart \"{finalPath}\"";
-                (ok, _) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
-                if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
-                {
-                    try { File.Delete(finalPath); } catch { }
-                    var argsSubNoBsf = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMap} -movflags +faststart \"{finalPath}\"";
-                    (ok, _) = await RunFfmpegAsync(ffmpeg, argsSubNoBsf, ct);
-                }
+                finalPath = UniqueOut(".mkv");
+                var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 1, isMkv: true);
+                var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subInMkv} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
+                (ok, _) = await RunFfmpegAsync(ffmpeg, argsMkv, ct);
                 if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
                     subsEmbedded = true;
+            }
+            else
+            {
+                finalPath = UniqueOut(".mp4");
+                if (subtitles.Count > 0)
+                {
+                    var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 1, isMkv: false);
+                    var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy -bsf:a aac_adtstoasc{subMap} -movflags +faststart \"{finalPath}\"";
+                    (ok, _) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
+                    if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
+                    {
+                        try { File.Delete(finalPath); } catch { }
+                        var argsSubNoBsf = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{subIn} -map 0:v? -map 0:a? -c:v copy -c:a copy{subMap} -movflags +faststart \"{finalPath}\"";
+                        (ok, _) = await RunFfmpegAsync(ffmpeg, argsSubNoBsf, ct);
+                    }
+                    if (ok && File.Exists(finalPath) && new FileInfo(finalPath).Length > 0)
+                        subsEmbedded = true;
+                }
             }
             if (!ok || !File.Exists(finalPath) || new FileInfo(finalPath).Length == 0)
             {
                 try { File.Delete(finalPath); } catch { }
+                finalPath = UniqueOut(".mp4");
                 var args = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -map 0:v? -map 0:a? -c copy -bsf:a aac_adtstoasc -movflags +faststart \"{finalPath}\"";
                 (ok, _) = await RunFfmpegAsync(ffmpeg, args, ct);
             }
@@ -633,7 +661,9 @@ public sealed class IdmHlsDownloader
         {
             if (!subsEmbedded && haveFfmpeg && (finalPath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) || finalPath.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase)))
                 subsEmbedded = await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subtitles, ct);
-            IdmSubtitleHelper.SaveSidecarSubtitles(subtitles, finalPath);
+            // Only leave separate sidecar .srt/.ass files if embedding into the video file failed (e.g. no ffmpeg)
+            if (!subsEmbedded)
+                IdmSubtitleHelper.SaveSidecarSubtitles(subtitles, finalPath);
         }
 
         try { Directory.Delete(tmp, true); } catch { }

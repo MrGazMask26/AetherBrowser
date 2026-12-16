@@ -162,6 +162,7 @@ public class BrowserTab : Grid
     public List<CapturedMediaItem> CapturedVideos { get; } = [];
     private readonly HashSet<string> _capturedUrlSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _cachedHlsPlaylists = new(StringComparer.OrdinalIgnoreCase);
+    private double _pendingMediaSeekSec;
     private string _lastCapturedHlsUrl = "";
     private string _lastStrippedUrl = "";
     private long _lastStrippedTick;
@@ -605,6 +606,14 @@ public class BrowserTab : Grid
                     // Hover Zoom (Full-size image preview on hover)
                     if (App.Settings.Data.HoverZoomEnabled)
                         _ = core.ExecuteScriptAsync(HoverZoomJs);
+
+                    // Execute pending Web Panel media resume seek once page DOM is actually ready!
+                    if (_pendingMediaSeekSec >= 3)
+                    {
+                        var seekTarget = _pendingMediaSeekSec;
+                        _pendingMediaSeekSec = 0;
+                        ApplyMediaSeekScript(core, seekTarget);
+                    }
 
                     // Lightweight Cookie Consent Banner Auto-Dismiss (privacy-first Reject/Close)
                     if (App.Settings.Data.CookieBannerBlocker)
@@ -1319,7 +1328,19 @@ public class BrowserTab : Grid
         {
             var c = SafeCore;
             if (c == null) return 0;
-            var raw = await c.ExecuteScriptAsync("(() => { const m = document.querySelector('video,audio'); return (m && isFinite(m.currentTime) && m.currentTime > 1) ? m.currentTime : 0; })()");
+            var raw = await c.ExecuteScriptAsync("""
+                (() => {
+                  const list = Array.from(document.querySelectorAll('video,audio'));
+                  let best = 0;
+                  for (const m of list) {
+                    if (isFinite(m.currentTime) && m.currentTime > 1) {
+                      if (!m.paused) return m.currentTime;
+                      if (m.currentTime > best) best = m.currentTime;
+                    }
+                  }
+                  return best;
+                })()
+                """);
             if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var sec) && sec > 1)
                 return sec;
         }
@@ -1330,39 +1351,47 @@ public class BrowserTab : Grid
     public void ScheduleMediaSeek(double targetSec)
     {
         if (targetSec < 3) return;
-        var secStr = targetSec.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-        _ = Task.Run(async () =>
+        _pendingMediaSeekSec = targetSec;
+        var c = SafeCore;
+        if (c != null && !string.IsNullOrEmpty(CurrentUrl) && CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
         {
-            await Task.Delay(1800);
-            await Dispatcher.InvokeAsync(async () =>
-            {
-                try
-                {
-                    var c = SafeCore;
-                    if (c == null) return;
-                    var js = $$"""
-                        (() => {
-                          const target = {{secStr}};
-                          let tries = 0;
-                          const timer = setInterval(() => {
-                            tries++;
-                            const m = document.querySelector('video,audio');
-                            if (m && m.readyState >= 1) {
-                              clearInterval(timer);
-                              try {
-                                if (!isFinite(m.duration) || target < m.duration - 2) m.currentTime = target;
-                              } catch {}
-                            } else if (tries > 25) {
-                              clearInterval(timer);
-                            }
-                          }, 400);
-                        })()
-                        """;
-                    await c.ExecuteScriptAsync(js);
+            _pendingMediaSeekSec = 0;
+            ApplyMediaSeekScript(c, targetSec);
+        }
+    }
+
+    private static void ApplyMediaSeekScript(CoreWebView2 core, double targetSec)
+    {
+        var secStr = targetSec.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        var js = $$"""
+            (() => {
+              const target = {{secStr}};
+              let tries = 0;
+              const timer = setInterval(() => {
+                tries++;
+                const list = Array.from(document.querySelectorAll('video,audio'));
+                const m = list.find(x => x.readyState >= 1 && (!isFinite(x.duration) || x.duration > 5)) || list.find(x => x.readyState >= 1);
+                if (m) {
+                  clearInterval(timer);
+                  try {
+                    if (!isFinite(m.duration) || target < m.duration - 2) {
+                      m.currentTime = target;
+                      // Retry once after 600ms in case YouTube/Spotify player overrides initial currentTime on metadata load
+                      setTimeout(() => {
+                        try {
+                          if (Math.abs(m.currentTime - target) > 3 && (!isFinite(m.duration) || target < m.duration - 2))
+                            m.currentTime = target;
+                        } catch {}
+                      }, 600);
+                    }
+                  } catch {}
+                } else if (tries > 35) {
+                  clearInterval(timer);
                 }
-                catch { }
-            });
-        });
+              }, 400);
+            })()
+            """;
+        try { _ = core.ExecuteScriptAsync(js); } catch { }
     }
 
     public void GoBack()
