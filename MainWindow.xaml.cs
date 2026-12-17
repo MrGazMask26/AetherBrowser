@@ -98,7 +98,7 @@ public partial class MainWindow : Window
         PreviewKeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
         Deactivated += OnWindowDeactivated;
-        Activated += (_, _) => { CheckFocusBlockerForTab(ActiveTab); UpdateIdmVideoBadge(); };
+        Activated += (_, _) => OnWindowActivatedRestoreFocus();
         ViewportHost.SizeChanged += (_, _) => { if (IdmVideoBadgePopup.IsOpen) UpdateIdmVideoBadge(); };
 
         // Wire persistent tab-strip drag handlers on HorizontalTabsHost (never destroyed on rebuild!)
@@ -710,6 +710,7 @@ public partial class MainWindow : Window
         ActiveTab?.ResumeTab();
         _splitTab?.ResumeTab();
         ActiveTab?.SyncViewportBounds();
+        RestoreActiveTabFocusIfAppropriate();
         if (IsLoaded)
         {
             CaptureWindowBoundsToSettings();
@@ -5933,6 +5934,9 @@ public partial class MainWindow : Window
                     case "newTabShowGitHubRepos":
                         d.NewTabShowGitHubRepos = val.GetBoolean();
                         break;
+                    case "newTabShowWarThunderSaleCalendar":
+                        d.NewTabShowWarThunderSaleCalendar = val.GetBoolean();
+                        break;
                     case "gitHubReposUsername":
                         d.GitHubReposUsername = (val.GetString() ?? "").Trim().TrimStart('@');
                         break;
@@ -7046,8 +7050,47 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    private bool _focusWasInUrlBox;
+
+    private void OnWindowActivatedRestoreFocus()
+    {
+        CheckFocusBlockerForTab(ActiveTab);
+        UpdateIdmVideoBadge();
+        RestoreActiveTabFocusIfAppropriate();
+    }
+
+    private void RestoreActiveTabFocusIfAppropriate()
+    {
+        if (_isBrowserLocked || WindowState == WindowState.Minimized) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                if (!IsActive || _isBrowserLocked || WindowState == WindowState.Minimized) return;
+                if (FocusBlockPopup.IsOpen || OmniboxPopup.IsOpen) return;
+                if (FindBox != null && FindBox.IsKeyboardFocusWithin) return;
+                if (_focusWasInUrlBox || UrlBox.IsKeyboardFocusWithin)
+                {
+                    _focusWasInUrlBox = false;
+                    return;
+                }
+                var tab = ActiveTab;
+                if (tab != null && !tab.IsSleeping && tab.Visibility == Visibility.Visible)
+                {
+                    tab.ResumeTab();
+                    tab.SyncViewportBounds();
+                    tab.WebView?.Focus();
+                    if (tab.SafeCore != null)
+                        _ = tab.SafeCore.ExecuteScriptAsync("try{window.dispatchEvent(new Event('focus'));}catch(e){}");
+                }
+            }
+            catch { }
+        }, DispatcherPriority.Input);
+    }
+
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
+        _focusWasInUrlBox = UrlBox != null && UrlBox.IsKeyboardFocusWithin;
         HoverUrlPopup.IsOpen = false;
         TabPreviewPopup.IsOpen = false;
         FocusBlockPopup.IsOpen = false;

@@ -1,4 +1,4 @@
-# Aether Browser `v2.17.9`
+# Aether Browser `v2.18.1`
 
 Modern, lightweight, privacy-first **Windows desktop browser** built natively with **.NET 9, WPF, Microsoft Edge WebView2, and SQLite** — designed with a refined dark-fantasy aesthetic, built-in IDM-style multi-connection video downloader, Multi-Account Containers, Workspaces, 6-Language UI, Gamer Mode, and low GPU/RAM footprint.
 
@@ -18,7 +18,7 @@ Modern, lightweight, privacy-first **Windows desktop browser** built natively wi
 
 ## Installation
 
-1. Download **`AetherBrowser-v2.17.9-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
+1. Download **`AetherBrowser-v2.18.1-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
 2. Run the installer — installs cleanly into `%LocalAppData%\AetherBrowser` and creates Start Menu & Desktop shortcuts.
 
 > **Requirements:** Windows 10 / 11 (64-bit) and [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0).

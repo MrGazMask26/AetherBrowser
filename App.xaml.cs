@@ -157,6 +157,9 @@ public partial class App : Application
             catch (Exception ex) { LogError("ShieldsService.Init", ex); }
         });
 
+        if (string.Equals(Settings.Data.GpuPreference, "no_gpu", StringComparison.OrdinalIgnoreCase))
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
         var startupMode = Settings.GetActiveBrowserMode();
         var startupTheme = (startupMode != null && SettingsService.ThemeExists(startupMode.Theme))
             ? startupMode.Theme

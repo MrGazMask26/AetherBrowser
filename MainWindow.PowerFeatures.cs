@@ -3013,14 +3013,20 @@ public partial class MainWindow
             return;
         }
 
+        static SolidColorBrush SafeB(string hex, string fb = "#7E9AD0")
+        {
+            try { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
+            catch { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(fb)); }
+        }
+
         var dlg = new Window
         {
             Owner = this,
-            Title = "Aether — Özel Widget & GitHub Yöneticisi",
-            Width = 740,
-            Height = 560,
-            MinWidth = 660,
-            MinHeight = 480,
+            Title = "Aether — Widget Stüdyosu & Özel Kartlar",
+            Width = 850,
+            Height = 640,
+            MinWidth = 740,
+            MinHeight = 540,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Foreground = Brushes.White
         };
@@ -3037,18 +3043,19 @@ public partial class MainWindow
 
         var root = new DockPanel { Margin = new Thickness(16) };
 
-        // Top: GitHub Repos Widget quick config bar
-        var ghBar = new Border
+        // Top: Built-in quick toggles (GitHub Repos + War Thunder Sale Calendar)
+        var topBar = new Border
         {
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 12)
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 12)
         };
-        ghBar.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-        ghBar.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
-        var ghDock = new DockPanel();
+        topBar.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        topBar.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+        var topStack = new StackPanel();
+        var ghDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var ghChk = new CheckBox
         {
-            Content = "⌘ GitHub Repoları Widget'ını Göster",
+            Content = "⌘ GitHub Repoları",
             IsChecked = App.Settings.Data.NewTabShowGitHubRepos,
             Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
         };
@@ -3080,25 +3087,49 @@ public partial class MainWindow
         ghDock.Children.Add(ghSaveBtn);
         ghDock.Children.Add(ghUserBox);
         ghDock.Children.Add(ghChk);
-        ghBar.Child = ghDock;
-        DockPanel.SetDock(ghBar, Dock.Top);
-        root.Children.Add(ghBar);
+
+        var wtCalChk = new CheckBox
+        {
+            Content = "📅 War Thunder Yıllık İndirim Takvimi (Canlı Geri Sayım)",
+            IsChecked = App.Settings.Data.NewTabShowWarThunderSaleCalendar,
+            Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+        };
+        wtCalChk.Checked += (_, _) => { App.Settings.Data.NewTabShowWarThunderSaleCalendar = true; SyncNewTabs(); };
+        wtCalChk.Unchecked += (_, _) => { App.Settings.Data.NewTabShowWarThunderSaleCalendar = false; SyncNewTabs(); };
+
+        topStack.Children.Add(ghDock);
+        topStack.Children.Add(wtCalChk);
+        topBar.Child = topStack;
+        DockPanel.SetDock(topBar, Dock.Top);
+        root.Children.Add(topBar);
 
         // Main 2-column grid
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(255) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var leftDock = new DockPanel { Margin = new Thickness(0, 0, 14, 0) };
-        var addBtn = new Button
+
+        // Quick Templates section at top of left panel
+        var tplBox = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        tplBox.Children.Add(new TextBlock
         {
-            Style = (Style)Application.Current.Resources["PillButton"],
-            Content = "+ Yeni Özel Widget", Height = 32, Margin = new Thickness(0, 8, 0, 0),
-            Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0)
-        };
-        addBtn.SetResourceReference(Control.BackgroundProperty, "Accent1Brush");
-        DockPanel.SetDock(addBtn, Dock.Bottom);
-        leftDock.Children.Add(addBtn);
+            Text = "HAZIR ŞABLONDAN EKLE", FontSize = 10.5, FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(2, 0, 0, 6)
+        });
+        var tplWrap = new WrapPanel();
+        tplBox.Children.Add(tplWrap);
+        DockPanel.SetDock(tplBox, Dock.Top);
+        leftDock.Children.Add(tplBox);
+
+        // Reorder bar at bottom
+        var reorderRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var upBtn = new Button { Style = (Style)Application.Current.Resources["PillButton"], Content = "↑ Yukarı", Height = 28, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 6, 0) };
+        var dnBtn = new Button { Style = (Style)Application.Current.Resources["PillButton"], Content = "↓ Aşağı", Height = 28, Padding = new Thickness(10, 0, 10, 0) };
+        reorderRow.Children.Add(upBtn);
+        reorderRow.Children.Add(dnBtn);
+        DockPanel.SetDock(reorderRow, Dock.Bottom);
+        leftDock.Children.Add(reorderRow);
 
         var list = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Brushes.White, Padding = new Thickness(4) };
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
@@ -3109,7 +3140,7 @@ public partial class MainWindow
         Grid.SetColumn(leftDock, 0);
         grid.Children.Add(leftDock);
 
-        var editorPanel = new StackPanel();
+        var editorPanel = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
         var editorScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = editorPanel };
         Grid.SetColumn(editorScroll, 1);
         grid.Children.Add(editorScroll);
@@ -3119,6 +3150,17 @@ public partial class MainWindow
         CustomWidgetItem? selected = App.Settings.Data.CustomWidgets.FirstOrDefault();
         bool suppress = false;
 
+        static string KindHelp(string kind) => kind switch
+        {
+            "checklist" => "💡 Her satıra bir görev yaz. Yeni Sekmede işaretlediklerin otomatik kaydedilir.\nÖrnek:\nMatematik ödevini bitir\nGitHub güncellemesini yayınla",
+            "links" or "link" => "💡 Her satıra:  Ad | https://site.com  şeklinde birden fazla bağlantı yazabilirsin.\nÖrnek:\nYouTube | https://youtube.com\nGitHub | https://github.com",
+            "countdown" => "💡 Hedef tarihi YYYY-AA-GG (veya YYYY-AA-GG HH:MM) formatında gir.\nÖrnek: 2027-05-08",
+            "progress" => "💡 Mevcut/Hedef veya yüzde değeri gir.\nÖrnek: 65/100  veya  72%",
+            "iframe" => "💡 Gömülecek sayfanın/widget'ın https:// adresini yapıştır (örn. hava durumu, Spotify/YouTube embed, takvim).",
+            "html" => "💡 Kendi HTML, inline CSS veya <script> kodunu yazabilirsin. Örnek:\n<div style='font-size:18px;font-weight:700;'>Merhaba!</div>",
+            _ => "💡 İstediğin düz metin, hatırlatma veya kısa notu buraya yazabilirsin."
+        };
+
         void Populate(string? selId = null)
         {
             suppress = true;
@@ -3127,12 +3169,19 @@ public partial class MainWindow
                 list.Items.Clear();
                 foreach (var cw in App.Settings.Data.CustomWidgets)
                 {
-                    var li = new ListBoxItem
+                    var row = new StackPanel { Orientation = Orientation.Horizontal };
+                    row.Children.Add(new Border
                     {
-                        Content = $"{cw.Icon} {cw.Title}" + (cw.Enabled ? "" : " (Gizli)"),
-                        Tag = cw, Padding = new Thickness(8, 7, 8, 7),
-                        Foreground = cw.Enabled ? Brushes.White : new SolidColorBrush(Color.FromRgb(148, 163, 184))
-                    };
+                        Width = 8, Height = 8, CornerRadius = new CornerRadius(4),
+                        Background = SafeB(cw.AccentColor), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center
+                    });
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = $"{cw.Icon} {cw.Title}" + (cw.Enabled ? "" : " (Gizli)"),
+                        Foreground = cw.Enabled ? Brushes.White : new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    var li = new ListBoxItem { Content = row, Tag = cw, Padding = new Thickness(8, 7, 8, 7) };
                     list.Items.Add(li);
                     if (cw.Id == (selId ?? selected?.Id)) list.SelectedItem = li;
                 }
@@ -3147,9 +3196,9 @@ public partial class MainWindow
             {
                 editorPanel.Children.Add(new TextBlock
                 {
-                    Text = "Henüz özel widget yok. Sol alttan '+ Yeni Özel Widget' butonuna tıklayarak Not, Hızlı Bağlantı, Gömülü Sayfa (iframe) veya Özel HTML widget'ı ekleyebilirsin.",
+                    Text = "Henüz özel widget eklemedin.\n\nSol üstteki 'HAZIR ŞABLONDAN EKLE' butonlarından birine (Not, Liste, Linkler, Sayaç, Hedef, Embed veya HTML) tıklayarak saniyeler içinde kendi widget'ını oluşturabilirsin.",
                     TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                    FontSize = 12.5, Margin = new Thickness(8, 24, 8, 0)
+                    FontSize = 13, LineHeight = 20, Margin = new Thickness(10, 28, 10, 0)
                 });
                 return;
             }
@@ -3169,42 +3218,118 @@ public partial class MainWindow
                 return tb;
             }
 
-            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            // Icon + Title + quick icon chips
+            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
             topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var iconTb = StyledTb(cw.Icon); iconTb.TextAlignment = TextAlignment.Center; iconTb.Margin = new Thickness(0, 0, 8, 0);
+            var iconTb = StyledTb(cw.Icon); iconTb.TextAlignment = TextAlignment.Center; iconTb.FontSize = 14; iconTb.Margin = new Thickness(0, 0, 8, 0);
             var titleTb = StyledTb(cw.Title);
             Grid.SetColumn(iconTb, 0); Grid.SetColumn(titleTb, 1);
             topRow.Children.Add(iconTb); topRow.Children.Add(titleTb);
             editorPanel.Children.Add(new TextBlock { Text = "Simge & Başlık", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
             editorPanel.Children.Add(topRow);
 
-            editorPanel.Children.Add(new TextBlock { Text = "Widget Türü", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
-            var kindCombo = new ComboBox { Height = 32, Margin = new Thickness(0, 0, 0, 10) };
-            kindCombo.Items.Add(new ComboBoxItem { Content = "📝 Mini Not / Metin", Tag = "note" });
-            kindCombo.Items.Add(new ComboBoxItem { Content = "🔗 Hızlı Bağlantı Kartı", Tag = "link" });
-            kindCombo.Items.Add(new ComboBoxItem { Content = "🌐 Gömülü Web / Embed (iframe)", Tag = "iframe" });
-            kindCombo.Items.Add(new ComboBoxItem { Content = "💻 Özel HTML / CSS", Tag = "html" });
-            kindCombo.SelectedIndex = (cw.Kind ?? "note").ToLowerInvariant() switch { "link" => 1, "iframe" => 2, "html" => 3, _ => 0 };
-            editorPanel.Children.Add(kindCombo);
+            var iconChips = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            foreach (var g in new[] { "✦", "📝", "✅", "🔗", "⏳", "📊", "🌐", "💻", "🎮", "🎵", "📅", "⚡" })
+            {
+                var glyph = g;
+                var b = new Button { Style = (Style)Application.Current.Resources["PillButton"], Content = glyph, Width = 28, Height = 24, Padding = new Thickness(0), Margin = new Thickness(0, 0, 4, 4), FontSize = 11.5 };
+                b.Click += (_, _) => iconTb.Text = glyph;
+                iconChips.Children.Add(b);
+            }
+            editorPanel.Children.Add(iconChips);
 
-            editorPanel.Children.Add(new TextBlock { Text = "Alt Başlık (isteğe bağlı)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            // Type + Size + Height row
+            var metaGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+
+            var kindCol = new StackPanel();
+            kindCol.Children.Add(new TextBlock { Text = "Widget Türü", FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 3) });
+            var kindCombo = new ComboBox { Height = 32 };
+            var kinds = new[] { ("note", "📝 Mini Not"), ("checklist", "✅ Kontrol Listesi"), ("links", "🔗 Hızlı Bağlantılar"), ("countdown", "⏳ Geri Sayım"), ("progress", "📊 Hedef / İlerleme"), ("iframe", "🌐 Gömülü Web (iframe)"), ("html", "💻 Özel HTML / CSS") };
+            foreach (var (k, lbl) in kinds) kindCombo.Items.Add(new ComboBoxItem { Content = lbl, Tag = k });
+            var curKind = (cw.Kind ?? "note").ToLowerInvariant() == "link" ? "links" : (cw.Kind ?? "note").ToLowerInvariant();
+            kindCombo.SelectedIndex = Math.Max(0, Array.FindIndex(kinds, x => x.Item1 == curKind));
+            kindCol.Children.Add(kindCombo);
+            Grid.SetColumn(kindCol, 0); metaGrid.Children.Add(kindCol);
+
+            var sizeCol = new StackPanel();
+            sizeCol.Children.Add(new TextBlock { Text = "Genişlik", FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 3) });
+            var sizeCombo = new ComboBox { Height = 32 };
+            sizeCombo.Items.Add(new ComboBoxItem { Content = "Dar", Tag = "sm" });
+            sizeCombo.Items.Add(new ComboBoxItem { Content = "Orta", Tag = "md" });
+            sizeCombo.Items.Add(new ComboBoxItem { Content = "Geniş", Tag = "lg" });
+            sizeCombo.SelectedIndex = (cw.Size ?? "md").ToLowerInvariant() switch { "sm" => 0, "lg" => 2, _ => 1 };
+            sizeCol.Children.Add(sizeCombo);
+            Grid.SetColumn(sizeCol, 2); metaGrid.Children.Add(sizeCol);
+
+            var hCol = new StackPanel();
+            hCol.Children.Add(new TextBlock { Text = "Yükseklik", FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 3) });
+            var hTb = StyledTb((cw.HeightPx <= 0 ? 190 : cw.HeightPx).ToString(), 32);
+            hCol.Children.Add(hTb);
+            Grid.SetColumn(hCol, 4); metaGrid.Children.Add(hCol);
+            editorPanel.Children.Add(metaGrid);
+
+            // Accent color picker
+            var chosenAccent = cw.AccentColor ?? "";
+            var accRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            accRow.Children.Add(new TextBlock { Text = "Vurgu Rengi:", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            foreach (var hex in new[] { "", "#7E9AD0", "#A855F7", "#34D399", "#F59E0B", "#F43F5E", "#38BDF8", "#E2E8F0" })
+            {
+                var hx = hex;
+                var dotBtn = new Button
+                {
+                    Width = 20, Height = 20, Margin = new Thickness(0, 0, 6, 0), Padding = new Thickness(0),
+                    Background = string.IsNullOrEmpty(hx) ? (Brush)Application.Current.Resources["AccentBrightBrush"] : SafeB(hx),
+                    BorderBrush = string.Equals(chosenAccent, hx, StringComparison.OrdinalIgnoreCase) ? Brushes.White : Brushes.Transparent,
+                    BorderThickness = new Thickness(2),
+                    ToolTip = string.IsNullOrEmpty(hx) ? "Tema Rengi" : hx
+                };
+                dotBtn.Click += (_, _) => { chosenAccent = hx; cw.AccentColor = hx; Render(cw); };
+                accRow.Children.Add(dotBtn);
+            }
+            editorPanel.Children.Add(accRow);
+
+            // Contextual help banner
+            var helpBanner = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(38, 126, 154, 208)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(90, 126, 154, 208)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 10)
+            };
+            var helpTxt = new TextBlock { Text = KindHelp(curKind), FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)), TextWrapping = TextWrapping.Wrap, LineHeight = 16 };
+            helpBanner.Child = helpTxt;
+            editorPanel.Children.Add(helpBanner);
+            hCol.Visibility = curKind is "iframe" or "html" ? Visibility.Visible : Visibility.Collapsed;
+            kindCombo.SelectionChanged += (_, _) =>
+            {
+                var k = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "note";
+                helpTxt.Text = KindHelp(k);
+                hCol.Visibility = k is "iframe" or "html" ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            editorPanel.Children.Add(new TextBlock { Text = "Alt Başlık / Açıklama (isteğe bağlı)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
             var subTb = StyledTb(cw.Subtitle ?? ""); subTb.Margin = new Thickness(0, 0, 0, 10);
             editorPanel.Children.Add(subTb);
 
-            var contentLbl = new TextBlock { Text = "İçerik (Metin / URL / HTML)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) };
-            editorPanel.Children.Add(contentLbl);
+            editorPanel.Children.Add(new TextBlock { Text = "İçerik", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
             var contentTb = StyledTb(cw.Content ?? "", height: 120, multi: true); contentTb.Margin = new Thickness(0, 0, 0, 10);
             editorPanel.Children.Add(contentTb);
 
             var enabledChk = new CheckBox { Content = "Yeni Sekmede Göster", IsChecked = cw.Enabled, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 14) };
             editorPanel.Children.Add(enabledChk);
 
-            var actions = new DockPanel();
+            var actions = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var leftActs = new StackPanel { Orientation = Orientation.Horizontal };
             var saveBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["PillButton"],
-                Content = "✓ Kaydet", Height = 32, Padding = new Thickness(16, 0, 16, 0),
+                Content = "✓ Kaydet", Height = 32, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, 0, 8, 0),
                 Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0)
             };
             saveBtn.SetResourceReference(Control.BackgroundProperty, "Accent1Brush");
@@ -3213,6 +3338,8 @@ public partial class MainWindow
                 cw.Icon = string.IsNullOrWhiteSpace(iconTb.Text) ? "✦" : iconTb.Text.Trim();
                 cw.Title = string.IsNullOrWhiteSpace(titleTb.Text) ? "Özel Widget" : titleTb.Text.Trim();
                 cw.Kind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "note";
+                cw.Size = (sizeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "md";
+                cw.HeightPx = int.TryParse(hTb.Text, out var parsedH) ? Math.Clamp(parsedH, 100, 480) : 190;
                 cw.Subtitle = subTb.Text ?? "";
                 cw.Content = contentTb.Text ?? "";
                 cw.Enabled = enabledChk.IsChecked == true;
@@ -3220,6 +3347,19 @@ public partial class MainWindow
                 Populate(cw.Id);
                 ShowQuickToast($"'{cw.Title}' widget'ı kaydedildi.");
             };
+            var dupBtn = new Button { Style = (Style)Application.Current.Resources["PillButton"], Content = "⧉ Kopyala", Height = 32, Padding = new Thickness(12, 0, 12, 0) };
+            dupBtn.Click += (_, _) =>
+            {
+                var copy = new CustomWidgetItem { Title = (cw.Title ?? "Özel Widget") + " (Kopya)", Icon = cw.Icon ?? "✦", Kind = cw.Kind ?? "note", Size = cw.Size ?? "md", HeightPx = cw.HeightPx, AccentColor = cw.AccentColor ?? "", Subtitle = cw.Subtitle ?? "", Content = cw.Content ?? "", Enabled = cw.Enabled };
+                App.Settings.Data.CustomWidgets.Add(copy);
+                SyncNewTabs();
+                selected = copy;
+                Populate(copy.Id);
+                Render(copy);
+            };
+            leftActs.Children.Add(saveBtn);
+            leftActs.Children.Add(dupBtn);
+
             var delBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["PillButton"],
@@ -3236,9 +3376,57 @@ public partial class MainWindow
                 Render(selected);
             };
             actions.Children.Add(delBtn);
-            actions.Children.Add(saveBtn);
+            actions.Children.Add(leftActs);
             editorPanel.Children.Add(actions);
         }
+
+        // Populate 1-click template buttons
+        void AddTemplateBtn(string label, Func<CustomWidgetItem> factory)
+        {
+            var b = new Button { Style = (Style)Application.Current.Resources["PillButton"], Content = label, Height = 26, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 5, 5), FontSize = 11 };
+            b.Click += (_, _) =>
+            {
+                var created = factory();
+                App.Settings.Data.CustomWidgets.Add(created);
+                SyncNewTabs();
+                selected = created;
+                Populate(created.Id);
+                Render(created);
+            };
+            tplWrap.Children.Add(b);
+        }
+        AddTemplateBtn("+ 📝 Not", () => new() { Icon = "📝", Title = "Hızlı Not", Kind = "note", Content = "Buraya hatırlatmanı yaz...", AccentColor = "#7E9AD0" });
+        AddTemplateBtn("+ ✅ Liste", () => new() { Icon = "✅", Title = "Günlük Liste", Kind = "checklist", Content = "İlk görev\nİkinci görev\nÜçüncü görev", AccentColor = "#34D399" });
+        AddTemplateBtn("+ 🔗 Linkler", () => new() { Icon = "🔗", Title = "Sık Kullanılanlar", Kind = "links", Content = "GitHub | https://github.com\nYouTube | https://youtube.com", AccentColor = "#38BDF8" });
+        AddTemplateBtn("+ ⏳ Sayaç", () => new() { Icon = "⏳", Title = "Geri Sayım", Kind = "countdown", Subtitle = "Büyük gün!", Content = DateTime.Now.AddDays(30).ToString("yyyy-MM-dd"), AccentColor = "#F59E0B" });
+        AddTemplateBtn("+ 📊 Hedef", () => new() { Icon = "📊", Title = "Hedef Takibi", Kind = "progress", Subtitle = "Tamamlanan", Content = "40/100", AccentColor = "#A855F7" });
+        AddTemplateBtn("+ 🌐 Embed", () => new() { Icon = "🌐", Title = "Web Embed", Kind = "iframe", HeightPx = 210, Content = "https://wttr.in/?format=3", AccentColor = "#38BDF8" });
+        AddTemplateBtn("+ 💻 HTML", () => new() { Icon = "💻", Title = "Özel HTML", Kind = "html", HeightPx = 160, Content = "<div style='font-size:15px;font-weight:700;'>Özel Widget</div><div style='color:#94a3b8;font-size:12px;margin-top:4px;'>HTML ve CSS ile dilediğini tasarla.</div>", AccentColor = "#F43F5E" });
+
+        upBtn.Click += (_, _) =>
+        {
+            if (selected == null) return;
+            int idx = App.Settings.Data.CustomWidgets.IndexOf(selected);
+            if (idx > 0)
+            {
+                App.Settings.Data.CustomWidgets.RemoveAt(idx);
+                App.Settings.Data.CustomWidgets.Insert(idx - 1, selected);
+                SyncNewTabs();
+                Populate(selected.Id);
+            }
+        };
+        dnBtn.Click += (_, _) =>
+        {
+            if (selected == null) return;
+            int idx = App.Settings.Data.CustomWidgets.IndexOf(selected);
+            if (idx >= 0 && idx < App.Settings.Data.CustomWidgets.Count - 1)
+            {
+                App.Settings.Data.CustomWidgets.RemoveAt(idx);
+                App.Settings.Data.CustomWidgets.Insert(idx + 1, selected);
+                SyncNewTabs();
+                Populate(selected.Id);
+            }
+        };
 
         list.SelectionChanged += (_, _) =>
         {
@@ -3248,16 +3436,6 @@ public partial class MainWindow
                 selected = cw;
                 Render(cw);
             }
-        };
-
-        addBtn.Click += (_, _) =>
-        {
-            var created = new CustomWidgetItem { Title = $"Özel Widget {App.Settings.Data.CustomWidgets.Count + 1}", Icon = "✦", Kind = "note", Content = "", Enabled = true };
-            App.Settings.Data.CustomWidgets.Add(created);
-            SyncNewTabs();
-            selected = created;
-            Populate(created.Id);
-            Render(created);
         };
 
         Populate(selected?.Id);

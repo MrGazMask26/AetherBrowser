@@ -117,9 +117,12 @@ public class CustomWidgetItem
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string Title { get; set; } = "Özel Widget";
     public string Icon { get; set; } = "✦";
-    public string Kind { get; set; } = "note"; // note | link | iframe | html
+    public string Kind { get; set; } = "note"; // note | checklist | links | link | countdown | progress | iframe | html
     public string Content { get; set; } = "";
     public string Subtitle { get; set; } = "";
+    public string Size { get; set; } = "md"; // sm | md | lg
+    public int HeightPx { get; set; } = 190;
+    public string AccentColor { get; set; } = "";
     public bool Enabled { get; set; } = true;
 }
 
@@ -223,6 +226,7 @@ public class SettingsData
     public bool NewTabShowWarThunderEvents { get; set; } = true;
     public bool NewTabShowWarThunderProfile { get; set; } = true;
     public bool NewTabShowFreeGames { get; set; } = true;
+    public bool NewTabShowWarThunderSaleCalendar { get; set; } = true;
     public bool NewTabShowGitHubRepos { get; set; } = false;
     public string GitHubReposUsername { get; set; } = "";
     public List<CustomWidgetItem> CustomWidgets { get; set; } = [];
@@ -951,10 +955,10 @@ public class SettingsService
                 var speedStr = vidSpeed.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
                 var volStr = vidVol.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
                 videoBgHtml =
-                    $"<video id='bgvid' autoplay loop muted playsinline preload='auto' src='{System.Net.WebUtility.HtmlEncode(vidSrc)}' style='position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;opacity:{bgOp.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)};{bgFilterCss}z-index:0;pointer-events:none;'></video>" +
+                    $"<video id='bgvid' autoplay loop muted playsinline preload='metadata' src='{System.Net.WebUtility.HtmlEncode(vidSrc)}' style='position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;opacity:{bgOp.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)};{bgFilterCss}z-index:0;pointer-events:none;'></video>" +
                     "<div id='bgOverlay' style='position:fixed;inset:0;background:radial-gradient(circle at center,rgba(10,12,18,.18),rgba(10,12,18,.58));z-index:1;pointer-events:none;'></div>" +
                     "<div id='bgvidErr' style='display:none;position:fixed;bottom:52px;right:16px;z-index:9;background:rgba(127,29,29,.9);color:#fecaca;font-size:11.5px;padding:6px 12px;border-radius:8px;border:1px solid #ef4444;'></div>" +
-                    $"<script>(function(){{const v=document.getElementById('bgvid');if(!v)return;const targetVol={volStr};v.muted=true;v.defaultMuted=true;v.playbackRate={speedStr};const tryPlay=()=>{{v.playbackRate={speedStr};const p=v.play();if(p&&p.catch)p.catch(()=>{{}});}};v.addEventListener('canplay',tryPlay);v.addEventListener('loadeddata',tryPlay);v.addEventListener('error',()=>{{const e=document.getElementById('bgvidErr');if(e){{e.style.display='block';e.textContent='Video oynatılamadı (H.264 .mp4 veya .webm dosyası seçin).';}}}});if(targetVol>0){{const unmute=()=>{{v.muted=false;v.volume=targetVol;window.removeEventListener('pointerdown',unmute);}};window.addEventListener('pointerdown',unmute);}}document.addEventListener('visibilitychange',()=>{{if(document.hidden){{try{{v.pause();}}catch{{}}}}else if(!window.__aetherWpPaused){{tryPlay();}}}});tryPlay();setTimeout(tryPlay,120);}})();</script>";
+                    $"<script>(function(){{const v=document.getElementById('bgvid');if(!v)return;const targetVol={volStr};v.muted=true;v.defaultMuted=true;v.playbackRate={speedStr};const tryPlay=()=>{{if(document.hidden||!document.hasFocus()||window.__aetherWpPaused)return;v.playbackRate={speedStr};const p=v.play();if(p&&p.catch)p.catch(()=>{{}});}};const pauseVid=()=>{{try{{v.pause();}}catch{{}}}};v.addEventListener('canplay',tryPlay);v.addEventListener('loadeddata',tryPlay);v.addEventListener('error',()=>{{const e=document.getElementById('bgvidErr');if(e){{e.style.display='block';e.textContent='Video oynatılamadı (H.264 .mp4 veya .webm dosyası seçin).';}}}});if(targetVol>0){{const unmute=()=>{{v.muted=false;v.volume=targetVol;window.removeEventListener('pointerdown',unmute);}};window.addEventListener('pointerdown',unmute);}}document.addEventListener('visibilitychange',()=>{{if(document.hidden)pauseVid();else tryPlay();}});window.addEventListener('blur',pauseVid);window.addEventListener('focus',tryPlay);tryPlay();setTimeout(tryPlay,120);}})();</script>";
             }
             else
             {
@@ -968,7 +972,12 @@ public class SettingsService
         static string BuildWidgetToggleRow(string label, string key, bool isOn) =>
             $"<label style='display:flex;justify-content:space-between;align-items:center;padding:6px 2px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;color:#d8dee9;'><span>{System.Net.WebUtility.HtmlEncode(label)}</span><input type='checkbox' {(isOn ? "checked" : "")} onchange=\"toggleNtWidget('{key}', this.checked)\" style='accent-color:#7e9ad0;width:14px;height:14px;cursor:pointer;'/></label>";
 
-        string studioDockHtml =
+        bool disableBlur = Data.EcoMode || effectiveStyle is "video" or "studio_video" or "studio_web" or "stars" or "matrix" or "waves" or "constellation" or "rain" or "fluid" or "grid3d";
+        string ecoBlurOverrideStyle = disableBlur
+            ? "<style>.tile,.widget,.search-box,.search,.stats,#wpDock,#widgetPanel{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background-color:rgba(14,17,24,.86)!important;}</style>"
+            : "";
+
+        string studioDockHtml = ecoBlurOverrideStyle +
             "<div id='wpDock' style='position:fixed;bottom:14px;right:16px;z-index:12;display:flex;gap:4px;align-items:center;background:rgba(16,18,24,.78);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:4px 8px;opacity:.76;transition:opacity .18s;' onmouseenter='this.style.opacity=1' onmouseleave='this.style.opacity=.76'>" +
             "<button type='button' id='wpPauseBtn' title='Canlı Sahneyi Duraklat / Oynat' onclick='toggleWpPause()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⏸</button>" +
             (validLib.Count > 1 ? "<button type='button' title='Sonraki Duvar Kağıdı' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'cycle_wallpaper_next'}))\" style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⏭</button>" : "") +
@@ -985,6 +994,7 @@ public class SettingsService
             BuildWidgetToggleRow("Mini Medya Kontrol", "newTabShowMediaControl", Data.NewTabShowMediaControl) +
             BuildWidgetToggleRow("Yapılacaklar", "newTabShowTodo", Data.NewTabShowTodo) +
             BuildWidgetToggleRow("War Thunder İndirimleri", "newTabShowWarThunderSales", Data.NewTabShowWarThunderSales) +
+            BuildWidgetToggleRow("War Thunder İndirim Takvimi", "newTabShowWarThunderSaleCalendar", Data.NewTabShowWarThunderSaleCalendar) +
             BuildWidgetToggleRow("War Thunder Etkinlikleri", "newTabShowWarThunderEvents", Data.NewTabShowWarThunderEvents) +
             BuildWidgetToggleRow("War Thunder Hesap & Canlı", "newTabShowWarThunderProfile", Data.NewTabShowWarThunderProfile) +
             BuildWidgetToggleRow("Ücretsiz Oyun Radarı (Epic)", "newTabShowFreeGames", Data.NewTabShowFreeGames) +
@@ -1520,6 +1530,61 @@ public class SettingsService
             fgSb.Append("</div>");
             widgets.Add(fgSb.ToString());
         }
+        if (Data.NewTabShowWarThunderSaleCalendar)
+        {
+            widgets.Add("""
+                <div class="widget wt-widget" id="wtCalWidget" style="min-width:300px;max-width:370px;">
+                  <div class="wt-hdr" style="margin-bottom:8px;">
+                    <div class="w-title" style="margin:0">📅 War Thunder İndirim Takvimi</div>
+                    <a href="https://store.gaijin.net/storefront.php?category=WarThunder" style="font-size:10.5px;color:#7e9ad0;text-decoration:none;font-weight:600;">Mağaza ↗</a>
+                  </div>
+                  <div id="wtCalNext" style="background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.38);border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:#fde68a;font-weight:600;">Hesaplanıyor...</div>
+                  <div id="wtCalList" style="display:flex;flex-direction:column;gap:5px;font-size:11.5px;"></div>
+                  <script>(function(){
+                    const now = new Date();
+                    const y = now.getFullYear();
+                    const events = [
+                      { icon:'🧧', name:'Ay Yeni Yılı İndirimi', sm:1, sd:29, em:2, ed:5, disc:'%30–50 Paket', label:'Ocak sonu – Şubat' },
+                      { icon:'🎖', name:'Mayıs / Zafer Günü', sm:4, sd:29, em:5, ed:12, disc:'%30 SL/GE • %50 Paket', label:'29 Nis – 12 May' },
+                      { icon:'☀', name:'Yaz İndirimi (Summer)', sm:6, sd:24, em:7, ed:8, disc:'%50 Paket', label:'24 Haz – 8 Tem' },
+                      { icon:'🎂', name:'WT Yıldönümü', sm:10, sd:29, em:11, ed:12, disc:'%50 SL/GE/Prem/Paket', label:'29 Eki – 12 Kas' },
+                      { icon:'🖤', name:'Black Friday', sm:11, sd:24, em:11, ed:30, disc:'Özel Siyah Paket', label:'24 – 30 Kas' },
+                      { icon:'❄', name:'Kış / Yılbaşı İndirimi', sm:12, sd:19, em:1, ed:2, disc:'%50 SL/GE/Prem/Paket', label:'19 Ara – 2 Oca' }
+                    ];
+                    function resolve(ev){
+                      let s = new Date(y, ev.sm - 1, ev.sd, 0, 0, 0);
+                      let e = new Date(ev.em < ev.sm ? y + 1 : y, ev.em - 1, ev.ed, 23, 59, 59);
+                      if (now > e) {
+                        s = new Date(y + 1, ev.sm - 1, ev.sd, 0, 0, 0);
+                        e = new Date(ev.em < ev.sm ? y + 2 : y + 1, ev.em - 1, ev.ed, 23, 59, 59);
+                      }
+                      const active = now >= s && now <= e;
+                      const days = Math.max(0, Math.ceil((s - now) / 86400000));
+                      return { ...ev, s, e, active, days };
+                    }
+                    const items = events.map(resolve).sort((a,b) => (a.active ? -1 : b.active ? 1 : a.days - b.days));
+                    const next = items[0];
+                    const nextEl = document.getElementById('wtCalNext');
+                    if (nextEl && next) {
+                      nextEl.innerHTML = next.active
+                        ? `🔥 <b>${next.name}</b> şu an AKTİF! (${next.disc})`
+                        : `⏳ Sıradaki: <b>${next.name}</b> — <b>${next.days} gün</b> kaldı`;
+                    }
+                    const listEl = document.getElementById('wtCalList');
+                    if (listEl) {
+                      listEl.innerHTML = items.map(it => {
+                        const badge = it.active
+                          ? '<span style="background:#dc2626;color:#fff;padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:800;">AKTİF</span>'
+                          : `<span style="background:rgba(148,163,184,.16);color:#cbd5e1;padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:600;">${it.days}g</span>`;
+                        return `<a class="wt-item" href="https://warthunder.com/en/news/?tags=Sale" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;">` +
+                               `<div style="min-width:0;flex:1;"><div style="font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.icon} ${it.name}</div>` +
+                               `<div style="font-size:10px;color:#94a3b8;">${it.label} • ${it.disc}</div></div>${badge}</a>`;
+                      }).join('');
+                    }
+                  })();</script>
+                </div>
+                """);
+        }
         if (Data.NewTabShowGitHubRepos)
         {
             var ghUser = (Data.GitHubReposUsername ?? "").Trim().TrimStart('@');
@@ -1583,29 +1648,131 @@ public class SettingsService
         {
             foreach (var cw in Data.CustomWidgets.Where(w => w.Enabled))
             {
+                var safeId = System.Text.RegularExpressions.Regex.Replace(cw.Id ?? "cw", "[^a-zA-Z0-9_-]", "");
                 var safeIcon = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(cw.Icon) ? "✦" : cw.Icon);
                 var safeTitle = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(cw.Title) ? "Özel Widget" : cw.Title);
                 var safeSub = System.Net.WebUtility.HtmlEncode(cw.Subtitle ?? "");
                 var kind = (cw.Kind ?? "note").Trim().ToLowerInvariant();
-                var cwSb = new System.Text.StringBuilder();
-                cwSb.Append("<div class='widget' style='min-width:260px;max-width:360px;'>");
-                cwSb.Append($"<div class='w-title'><span>{safeIcon} {safeTitle}</span></div>");
-                if (kind == "link")
+                var (minW, maxW) = (cw.Size ?? "md").ToLowerInvariant() switch
                 {
-                    var href = (cw.Content ?? "").Trim();
-                    if (!href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !href.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                        href = "https://" + href;
-                    cwSb.Append($"<a class='wt-item' href='{System.Net.WebUtility.HtmlEncode(href)}' style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;'>" +
-                                $"<div style='min-width:0;flex:1;'><div style='font-size:12px;font-weight:600;color:#e2e8f0;'>{(string.IsNullOrEmpty(safeSub) ? safeTitle : safeSub)}</div>" +
-                                $"<div style='font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(href)}</div></div>" +
-                                "<span style='font-size:13px;color:#7e9ad0;'>↗</span></a>");
+                    "sm" => ("220px", "260px"),
+                    "lg" => ("380px", "480px"),
+                    _ => ("280px", "350px")
+                };
+                int hPx = Math.Clamp(cw.HeightPx <= 0 ? 190 : cw.HeightPx, 100, 480);
+                var accent = !string.IsNullOrWhiteSpace(cw.AccentColor) && cw.AccentColor.StartsWith('#') ? cw.AccentColor : accBright;
+                var borderStyle = $"border-top:2px solid {System.Net.WebUtility.HtmlEncode(accent)};";
+
+                var cwSb = new System.Text.StringBuilder();
+                cwSb.Append($"<div class='widget' style='min-width:{minW};max-width:{maxW};{borderStyle}'>");
+                cwSb.Append($"<div class='w-title' style='display:flex;justify-content:space-between;align-items:center;'><span>{safeIcon} {safeTitle}</span></div>");
+
+                if (kind == "link" || kind == "links")
+                {
+                    var lines = (cw.Content ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (lines.Length == 0)
+                    {
+                        cwSb.Append("<div style='font-size:11.5px;color:#94a3b8;'>Bağlantı eklenmedi.</div>");
+                    }
+                    else
+                    {
+                        cwSb.Append("<div style='display:flex;flex-direction:column;gap:5px;'>");
+                        foreach (var rawLine in lines.Take(12))
+                        {
+                            var parts = rawLine.Split('|', 2, StringSplitOptions.TrimEntries);
+                            string lbl = parts.Length == 2 ? parts[0] : (string.IsNullOrEmpty(safeSub) ? rawLine : safeSub);
+                            string href = parts.Length == 2 ? parts[1] : rawLine;
+                            if (!href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !href.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                                href = "https://" + href;
+                            cwSb.Append($"<a class='wt-item' href='{System.Net.WebUtility.HtmlEncode(href)}' style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 9px;'>" +
+                                        $"<div style='min-width:0;flex:1;'><div style='font-size:12px;font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(lbl)}</div>" +
+                                        $"<div style='font-size:10px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(href)}</div></div>" +
+                                        $"<span style='font-size:12px;color:{System.Net.WebUtility.HtmlEncode(accent)};'>↗</span></a>");
+                        }
+                        cwSb.Append("</div>");
+                    }
+                }
+                else if (kind == "checklist")
+                {
+                    var lines = (cw.Content ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var jsItems = System.Text.Json.JsonSerializer.Serialize(lines.Take(20));
+                    cwSb.Append($"<div id='cw_chk_{safeId}' style='display:flex;flex-direction:column;gap:5px;font-size:12px;'></div>");
+                    cwSb.Append($$"""
+                        <script>(function(){
+                          const items = {{jsItems}};
+                          const key = 'aether_cw_chk_{{safeId}}';
+                          let st = {}; try { st = JSON.parse(localStorage.getItem(key)||'{}'); } catch(e){}
+                          const host = document.getElementById('cw_chk_{{safeId}}');
+                          function draw(){
+                            host.innerHTML = '';
+                            if(!items.length){ host.innerHTML = '<div style="color:#94a3b8;font-size:11.5px;">Madde eklenmedi.</div>'; return; }
+                            items.forEach((txt, idx) => {
+                              const done = !!st[idx];
+                              const lbl = document.createElement('label');
+                              lbl.style.cssText = 'display:flex;align-items:center;gap:7px;cursor:pointer;padding:3px 2px;color:' + (done ? '#64748b;text-decoration:line-through;' : '#e2e8f0;');
+                              const cb = document.createElement('input');
+                              cb.type = 'checkbox'; cb.checked = done; cb.style.cssText = 'accent-color:{{accent}};cursor:pointer;';
+                              cb.onchange = () => { st[idx] = cb.checked; try{localStorage.setItem(key, JSON.stringify(st));}catch(e){} draw(); };
+                              const sp = document.createElement('span'); sp.textContent = txt;
+                              lbl.append(cb, sp); host.append(lbl);
+                            });
+                          }
+                          draw();
+                        })();</script>
+                        """);
+                }
+                else if (kind == "countdown")
+                {
+                    var jsTarget = System.Text.Json.JsonSerializer.Serialize((cw.Content ?? "").Trim());
+                    cwSb.Append($"<div id='cw_cd_{safeId}' style='font-size:19px;font-weight:800;letter-spacing:.02em;color:#f8fafc;padding:4px 0;'>...</div>");
+                    if (!string.IsNullOrEmpty(safeSub))
+                        cwSb.Append($"<div style='font-size:11px;color:#94a3b8;'>{safeSub}</div>");
+                    cwSb.Append($$"""
+                        <script>(function(){
+                          const raw = {{jsTarget}};
+                          const el = document.getElementById('cw_cd_{{safeId}}');
+                          const tgt = Date.parse(raw);
+                          if(!el || isNaN(tgt)){ if(el) el.textContent = 'Geçersiz tarih (YYYY-AA-GG)'; return; }
+                          function tick(){
+                            const diff = tgt - Date.now();
+                            if(diff <= 0){ el.textContent = '🎉 Süre doldu!'; return; }
+                            const d = Math.floor(diff/86400000);
+                            const h = Math.floor((diff%86400000)/3600000);
+                            const m = Math.floor((diff%3600000)/60000);
+                            el.textContent = `${d}g  ${h}s  ${m}dk`;
+                          }
+                          tick(); setInterval(tick, 30000);
+                        })();</script>
+                        """);
+                }
+                else if (kind == "progress")
+                {
+                    var raw = (cw.Content ?? "").Trim().Replace("%", "");
+                    double pct = 0;
+                    string label = cw.Content ?? "0%";
+                    if (raw.Contains('/'))
+                    {
+                        var p = raw.Split('/');
+                        if (double.TryParse(p[0], System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var a) &&
+                            double.TryParse(p[1], System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var b) && b > 0)
+                            pct = Math.Clamp(a / b * 100.0, 0, 100);
+                    }
+                    else if (double.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v))
+                    {
+                        pct = Math.Clamp(v, 0, 100);
+                        label = $"{pct:0}%";
+                    }
+                    if (!string.IsNullOrEmpty(safeSub))
+                        cwSb.Append($"<div style='font-size:11px;color:#94a3b8;margin-bottom:6px;'>{safeSub}</div>");
+                    cwSb.Append($"<div style='display:flex;justify-content:space-between;font-size:11.5px;color:#e2e8f0;font-weight:600;margin-bottom:5px;'><span>İlerleme</span><span>{System.Net.WebUtility.HtmlEncode(label)}</span></div>");
+                    cwSb.Append($"<div style='width:100%;height:9px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;'><div style='width:{pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%;height:100%;background:{System.Net.WebUtility.HtmlEncode(accent)};border-radius:99px;'></div></div>");
                 }
                 else if (kind == "iframe")
                 {
                     var srcUrl = (cw.Content ?? "").Trim();
                     if (srcUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || srcUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
                     {
-                        cwSb.Append($"<iframe src='{System.Net.WebUtility.HtmlEncode(srcUrl)}' style='width:100%;height:190px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(0,0,0,.25);' sandbox='allow-scripts allow-same-origin allow-forms allow-popups' loading='lazy'></iframe>");
+                        cwSb.Append($"<iframe src='{System.Net.WebUtility.HtmlEncode(srcUrl)}' style='width:100%;height:{hPx}px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(0,0,0,.25);' sandbox='allow-scripts allow-same-origin allow-forms allow-popups' loading='lazy'></iframe>");
                     }
                     else
                     {
@@ -1614,7 +1781,7 @@ public class SettingsService
                 }
                 else if (kind == "html")
                 {
-                    cwSb.Append($"<div class='cw-html' style='font-size:12px;color:#e2e8f0;overflow:hidden;'>{cw.Content}</div>");
+                    cwSb.Append($"<div class='cw-html' style='font-size:12px;color:#e2e8f0;max-height:{hPx}px;overflow:auto;'>{cw.Content}</div>");
                 }
                 else // note
                 {

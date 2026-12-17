@@ -36,7 +36,7 @@ public class BrowserTab : Grid
             "--enable-smooth-scrolling",
             "--autoplay-policy=document-user-activation-required",
             "--enable-features=BackForwardCache,ParallelDownloading,HardwareMediaKeyHandling,MediaSessionService,UseEcoQoSForBackgroundProcess",
-            "--disable-features=msWebOOUI,msPdfOOUI"
+            "--disable-features=msWebOOUI,msPdfOOUI,Vulkan"
         };
 
         if (gpuPref == "no_gpu")
@@ -47,8 +47,10 @@ public class BrowserTab : Grid
         }
         else if (gpuPref == "low_power" || eco)
         {
-            // Prefer integrated power-saving GPU (e.g. Intel Iris Xe) and avoid heavy VRAM rasterization
+            // Prefer integrated power-saving GPU and avoid heavy 60fps VRAM rasterization
             flags.Add("--force_low_power_gpu");
+            flags.Add("--disable-gpu-rasterization");
+            flags.Add("--num-raster-threads=2");
         }
         else
         {

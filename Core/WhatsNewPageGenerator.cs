@@ -24,11 +24,23 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.17.9";
+    public const string CurrentReleaseId = "2.18.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.17.9", "2026-12-17", "Aether v2.17.9 — Özel Widget'lar, GitHub Repoları & Notlardan Sekmeye Atlama", "Güncel",
+        new("2.18.1", "2026-12-17", "Aether v2.18.1 — Widget Stüdyosu, Alt+Tab Odak Düzeltmesi & WT İndirim Takvimi", "Güncel",
+        [
+            "Gelişmiş Widget Stüdyosu (7 Tür + Hazır Şablonlar): Tek tıkla hazır şablondan Mini Not, İnteraktif Kontrol Listesi, Çoklu Hızlı Bağlantılar, Canlı Geri Sayım Sayacı, İlerleme/Hedef Çubuğu, Gömülü Web (iframe) ve Özel HTML/CSS widget'ları ekle; genişlik, yükseklik, vurgu rengi, sıraya alma (↑/↓) ve kopyalama destekli.",
+            "Alt+Tab Medya & Sayfa Odak Düzeltmesi: Alt+Tab ile Aether'e döndüğünde veya küçültmeden açıldığında klavye odağı otomatik olarak aktif sekmeye (WebView2) geri verilir; YouTube/medya tuşları (Boşluk, F, oklar) tıklamadan çalışmaya devam eder.",
+            "War Thunder Yıllık İndirim Takvimi Widget'ı: Ay Yeni Yılı, Mayıs, Yaz, Yıldönümü, Black Friday ve Kış indirimlerini canlı geri sayım ve durum rozetiyle (AKTİF / X gün) Yeni Sekmede gösterir."
+        ]),
+        new("2.18.0", "2026-12-17", "Aether v2.18.0 — GPU Optimizasyonu & Odak Dışı Video Duraklatma", "Önceki",
+        [
+            "Canlı Duvar Kağıdı Üstünde Blur Kapatma: Canlı video/animasyon arka planı veya Eko Mod aktifken Yeni Sekmedeki tüm kart/widget'ların 60fps backdrop-filter: blur yükü otomatik kaldırılıp koyu yarı saydam cama geçer (~%60–80 GPU düşüşü).",
+            "Odak Dışı Otomatik Duraklatma: Aether penceresi arka plana alındığında veya başka uygulamaya geçildiğinde (window.blur) canlı video duvar kağıdı anında duraklatılır, geri dönünce devam eder.",
+            "WebView2 & WPF GPU İnce Ayarı: Dahili GPU / Eko Mod için --disable-gpu-rasterization, --num-raster-threads=2 ve Vulkan kapatma eklendi; 'Sıfır GPU' modunda WPF arayüzü de tamamen SoftwareOnly çalışır."
+        ]),
+        new("2.17.9", "2026-12-17", "Aether v2.17.9 — Özel Widget'lar, GitHub Repoları & Notlardan Sekmeye Atlama", "Önceki",
         [
             "GitHub Repoları Widget'ı: Yeni Sekmedeki 'Widget'lar' menüsünden aktif edilebilir; herhangi bir GitHub kullanıcı adını yazarak son güncellenen 6 public repoyu yıldız ve dil bilgisiyle (5 dk önbellekli) canlı görüntüler.",
             "Özel Widget Ekleme & Yönetici: Yeni Sekmeye kendi Mini Not, Hızlı Bağlantı Kartı, Gömülü Web (iframe) veya Özel HTML/CSS widget'larını ekleyip düzenleyebilir, gizleyip silebilirsin.",
