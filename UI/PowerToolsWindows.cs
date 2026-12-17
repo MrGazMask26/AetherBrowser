@@ -1198,7 +1198,7 @@ public class GxControlWindow : Window
         _kpiRam.Text = $"{procMb:F0} MB + {totalJs:F0} JS";
         _kpiTabs.Text = $"{_tabs.Count - sleeping} / {sleeping} ({_tabs.Count})";
         var d = App.Settings.Data;
-        var modeName = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(d.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase))?.Name ?? "Normal";
+        var modeName = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(d.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase))?.Name ?? "Serbest (Özel)";
         _kpiMode.Text = modeName + (d.EcoMode ? " • Eko" : "");
         _kpiSpeed.Text = d.IdmSpeedLimitKBps <= 0 ? "Sınırsız" : $"{d.IdmSpeedLimitKBps / 1024.0:0.#} MB/s";
     }
@@ -1234,18 +1234,30 @@ public class NotesAndReadingWindow : Window
         var topN = new StackPanel(); topN.Children.Add(tbTitle); topN.Children.Add(tbBody); topN.Children.Add(nBtns);
         DockPanel.SetDock(topN, Dock.Top);
         _notesList = new ListBox { Background = (Brush)Application.Current.Resources["SurfaceBrush"], BorderBrush = (Brush)Application.Current.Resources["LineBrush"], Foreground = Brushes.White };
+        ScrollViewer.SetHorizontalScrollBarVisibility(_notesList, ScrollBarVisibility.Disabled);
+        _notesList.MouseLeftButtonUp += (_, _) =>
+        {
+            if (_notesList.SelectedItem is ListBoxItem li && li.Tag is NoteEntry n && !string.IsNullOrWhiteSpace(n.SourceUrl) &&
+                (n.SourceUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || n.SourceUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || n.SourceUrl.StartsWith("file://", StringComparison.OrdinalIgnoreCase)))
+            {
+                openUrl(n.SourceUrl);
+            }
+        };
         noteDock.Children.Add(topN); noteDock.Children.Add(_notesList);
         tabs.Items.Add(new TabItem { Header = "📝 Notlar", Content = noteDock });
 
         // Tab 2: Offline Reading List
         var readDock = new DockPanel { Margin = new Thickness(4) };
         _readList = new ListBox { Background = (Brush)Application.Current.Resources["SurfaceBrush"], BorderBrush = (Brush)Application.Current.Resources["LineBrush"], Foreground = Brushes.White };
-        _readList.MouseDoubleClick += (_, _) =>
+        ScrollViewer.SetHorizontalScrollBarVisibility(_readList, ScrollBarVisibility.Disabled);
+        _readList.MouseLeftButtonUp += (_, _) =>
         {
             if (_readList.SelectedItem is ListBoxItem li && li.Tag is ReadingListItem r)
             {
-                if (File.Exists(r.LocalPath)) openUrl(new Uri(r.LocalPath).AbsoluteUri);
-                else openUrl(r.Url);
+                if (!string.IsNullOrWhiteSpace(r.Url) && (r.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || r.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                    openUrl(r.Url);
+                else if (File.Exists(r.LocalPath))
+                    openUrl(new Uri(r.LocalPath).AbsoluteUri);
             }
         };
         readDock.Children.Add(_readList);
@@ -1260,14 +1272,90 @@ public class NotesAndReadingWindow : Window
     {
         _notesList.Items.Clear();
         foreach (var n in App.Vault.GetNotes())
-            _notesList.Items.Add(new ListBoxItem { Content = $"📝 {n.Title} ({n.UpdatedAt})\n{n.Body}", Tag = n });
+        {
+            var entry = n;
+            var grid = new Grid { Margin = new Thickness(2, 3, 2, 3) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel();
+            left.Children.Add(new TextBlock
+            {
+                Text = $"📝 {entry.Title}  •  {entry.UpdatedAt}",
+                FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            if (!string.IsNullOrWhiteSpace(entry.Body))
+                left.Children.Add(new TextBlock
+                {
+                    Text = entry.Body, FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                    TextWrapping = TextWrapping.Wrap, MaxHeight = 48, Margin = new Thickness(0, 2, 0, 0)
+                });
+            if (!string.IsNullOrWhiteSpace(entry.SourceUrl))
+                left.Children.Add(new TextBlock
+                {
+                    Text = $"↗ {entry.SourceUrl}", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(126, 154, 208)),
+                    TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0),
+                    ToolTip = "Tıklayınca bu siteye gider (açıksa açık sekmeye geçer)"
+                });
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            var del = new Button
+            {
+                Content = "🗑", ToolTip = "Notu sil",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(7, 2, 7, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            del.Click += (_, e) => { e.Handled = true; App.Vault.DeleteNote(entry.Id); RefreshNotes(); };
+            Grid.SetColumn(del, 1);
+            grid.Children.Add(del);
+
+            _notesList.Items.Add(new ListBoxItem { Content = grid, Tag = entry, HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = System.Windows.Input.Cursors.Hand });
+        }
     }
 
     private void RefreshReading()
     {
         _readList.Items.Clear();
-        foreach (var r in App.Settings.Data.ReadingList)
-            _readList.Items.Add(new ListBoxItem { Content = $"📄 {r.Title}  •  {r.SavedAt}  (Açmak için çift tıkla)", Tag = r });
+        foreach (var r in App.Settings.Data.ReadingList.ToList())
+        {
+            var item = r;
+            var grid = new Grid { Margin = new Thickness(2, 3, 2, 3) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel();
+            left.Children.Add(new TextBlock
+            {
+                Text = $"📄 {item.Title}  •  {item.SavedAt}",
+                FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            if (!string.IsNullOrWhiteSpace(item.Url))
+                left.Children.Add(new TextBlock
+                {
+                    Text = $"↗ {item.Url}", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(126, 154, 208)),
+                    TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0),
+                    ToolTip = "Tıklayınca siteye gider (açıksa açık sekmeye geçer)"
+                });
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            var del = new Button
+            {
+                Content = "🗑", ToolTip = "Listeden kaldır",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(7, 2, 7, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            del.Click += (_, e) => { e.Handled = true; App.Settings.Data.ReadingList.Remove(item); App.Settings.Save(); RefreshReading(); };
+            Grid.SetColumn(del, 1);
+            grid.Children.Add(del);
+
+            _readList.Items.Add(new ListBoxItem { Content = grid, Tag = item, HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = System.Windows.Input.Cursors.Hand });
+        }
     }
 }
 

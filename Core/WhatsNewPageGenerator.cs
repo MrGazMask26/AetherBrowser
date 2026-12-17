@@ -24,11 +24,33 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.17.5";
+    public const string CurrentReleaseId = "2.17.9";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.17.5", "2026-12-16", "Aether v2.17.5 — HLS Master Önceliği & Boş/Eksik MKV Koruması", "Güncel",
+        new("2.17.9", "2026-12-17", "Aether v2.17.9 — Özel Widget'lar, GitHub Repoları & Notlardan Sekmeye Atlama", "Güncel",
+        [
+            "GitHub Repoları Widget'ı: Yeni Sekmedeki 'Widget'lar' menüsünden aktif edilebilir; herhangi bir GitHub kullanıcı adını yazarak son güncellenen 6 public repoyu yıldız ve dil bilgisiyle (5 dk önbellekli) canlı görüntüler.",
+            "Özel Widget Ekleme & Yönetici: Yeni Sekmeye kendi Mini Not, Hızlı Bağlantı Kartı, Gömülü Web (iframe) veya Özel HTML/CSS widget'larını ekleyip düzenleyebilir, gizleyip silebilirsin.",
+            "Notlar & Okuma Listesi Akıllı Yönlendirme: Bir nota veya okuma listesi öğesine tıkladığında kaynak site zaten açıksa (farklı çalışma alanında veya pencerede olsa bile) doğrudan o sekmeye geçer, açık değilse yeni sekmede açar."
+        ]),
+        new("2.17.8", "2026-12-17", "Aether v2.17.8 — Medya Merkezi Sadece Ses (MP3) İndirme", "Önceki",
+        [
+            "Video Sekmesine '♪ Sadece Ses (MP3)' Eklendi: Hem kalite açılır listesinde hem de doğrudan '↓ Video İndir' butonunun yanında tek tıkla '♪ Sadece Ses (MP3)' seçeneği yer alır (seçildiğinde altyazı kutusu otomatik devre dışı kalır).",
+            "Yakalanan Akış Kartlarına '♪ MP3' Butonu: HLS ve MP4 video akış kartlarına da tek tıkla '♪ MP3' butonu eklendi; şifreli/Cloudflare korumalı HLS akışlarından bile ffmpeg ile kayıpsız MP3 ayıklanıp Müzik klasörüne kaydedilir."
+        ]),
+        new("2.17.7", "2026-12-17", "Aether v2.17.7 — Mod Stüdyosu Canlı Tema & Fluent Giriş Alanları", "Önceki",
+        [
+            "Canlı Tema Senkronizasyonu: Mod Stüdyosu penceresi, kartlar ve mod listesi artık DynamicResource kullanır; içeriden tema veya mod değiştirdiğinde pencerenin kendisi de anında yeni renklere bürünür.",
+            "Yuvarlatılmış Fluent Metin Kutuları & Çift Çizim Düzeltmesi: Tüm metin girişleri odakta vurgu rengi alan yuvarlatılmış çerçevelere kavuştu, ad/simge yazarken üst banner anlık güncellenir ve seçim sırasında çift yenileme (flicker) giderildi."
+        ]),
+        new("2.17.6", "2026-12-17", "Aether v2.17.6 — Normal Mod Kaldırıldı, Kalıcı Tema/Konteyner & Yeni Mod Stüdyosu", "Önceki",
+        [
+            "Normal Mod Kaldırıldı & Varsayılan Ayarlar Butonu: Artık tarayıcı seni zorla 'Normal' moda/temaya döndürmez. Tüm modlar kullanıcıya aittir; istediğin zaman tek tıkla '↺ Varsayılan Ayarlara Dön' butonuyla sıfırlayabilirsin.",
+            "Kalıcı Tema & Konteyner Tutarlılığı: Çalışma alanı değiştirirken genel temanın veya aktif mod temasının ezilmesi giderildi; özel temalar (CustomThemes) artık konteynerlerde ve modlarda tam desteklenir ve yeniden başlatmada eksiksiz hatırlanır.",
+            "Yenilenen Tarayıcı Modları Stüdyosu: Canlı tema önizleme başlığı, hızlı simge seçici, Aktif Et/Kapat anahtarı, Mod Kopyalama ve tüm modları silme/düzenleme özgürlüğüyle modern Fluent arayüze kavuştu."
+        ]),
+        new("2.17.5", "2026-12-16", "Aether v2.17.5 — HLS Master Önceliği & Boş/Eksik MKV Koruması", "Önceki",
         [
             "Boş/Sadece Altyazılı MKV Engellendi: ffmpeg birleştirmesinde zorunlu video+ses eşlemesi (-map 0:v:0 -map 1:a:0) ve en az %45 boyut doğrulaması eklendi; 45 KB sadece altyazılı bozuk MKV oluşması imkânsız hale getirildi.",
             "Master Playlist Önceliği & Ses-Üzerine-Yazma Koruması: Çözümlenen HLS listelerinde ses (/a) akışının video (/v) önbelleğini ezmesi ve master (/m) yerine tekil ses listesinin seçilmesi tamamen giderildi."

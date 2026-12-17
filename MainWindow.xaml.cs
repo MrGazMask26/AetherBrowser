@@ -597,19 +597,32 @@ public partial class MainWindow : Window
 
     private string _activeWindowThemeKey = "";
 
-    public void ApplyEffectiveThemeForActiveTab(bool force = false)
+    private (string ThemeName, bool IsContainerOverride) ResolveEffectiveThemeForTab(BrowserTab? tab)
     {
-        var tab = ActiveTab;
-        string containerTheme = "";
+        var d = App.Settings.Data;
+        // 1. Active tab's container custom/built-in theme (highest priority)
         if (tab != null && !string.IsNullOrWhiteSpace(tab.ContainerName))
         {
             var cDef = App.Settings.GetContainerDef(tab.ContainerName);
-            if (!string.IsNullOrWhiteSpace(cDef.Theme) && SettingsService.Themes.ContainsKey(cDef.Theme))
-                containerTheme = cDef.Theme;
+            if (SettingsService.ThemeExists(cDef.Theme))
+                return (cDef.Theme, true);
         }
+        // 2. Active user browser mode's theme (consistent across restarts & workspace switches)
+        var activeMode = App.Settings.GetActiveBrowserMode();
+        if (activeMode != null && SettingsService.ThemeExists(activeMode.Theme))
+            return (activeMode.Theme, false);
+        // 3. Explicit per-workspace theme override (non-destructive!)
+        if (!string.IsNullOrWhiteSpace(_activeWorkspaceId) &&
+            d.WorkspaceThemes.TryGetValue(_activeWorkspaceId, out var wsTheme) &&
+            SettingsService.ThemeExists(wsTheme))
+            return (wsTheme, false);
+        // 4. Global user theme
+        return (d.Theme, false);
+    }
 
-        bool isContainerOverride = !string.IsNullOrEmpty(containerTheme);
-        string targetTheme = isContainerOverride ? containerTheme : App.Settings.Data.Theme;
+    public void ApplyEffectiveThemeForActiveTab(bool force = false)
+    {
+        var (targetTheme, isContainerOverride) = ResolveEffectiveThemeForTab(ActiveTab);
         string stateKey = $"{targetTheme}|{(isContainerOverride ? "C" : "G")}|{(isContainerOverride ? "" : App.Settings.Data.CustomAccent)}";
         if (!force && string.Equals(_activeWindowThemeKey, stateKey, StringComparison.Ordinal)) return;
         _activeWindowThemeKey = stateKey;
@@ -650,18 +663,7 @@ public partial class MainWindow : Window
         RootGrid.Margin = new Thickness(0);
 
         var d = App.Settings.Data;
-        var activeTab = ActiveTab;
-        string effectiveThemeName = d.Theme;
-        bool isContainerOverride = false;
-        if (activeTab != null && !string.IsNullOrWhiteSpace(activeTab.ContainerName))
-        {
-            var cDef = App.Settings.GetContainerDef(activeTab.ContainerName);
-            if (!string.IsNullOrWhiteSpace(cDef.Theme) && SettingsService.Themes.ContainsKey(cDef.Theme))
-            {
-                effectiveThemeName = cDef.Theme;
-                isContainerOverride = true;
-            }
-        }
+        var (effectiveThemeName, isContainerOverride) = ResolveEffectiveThemeForTab(ActiveTab);
         var th = SettingsService.GetTheme(effectiveThemeName);
         var borderHex = d.AccentWindowBorder
             ? (!isContainerOverride && !string.IsNullOrWhiteSpace(d.CustomAccent) ? d.CustomAccent : th.AccentBright)
@@ -2963,7 +2965,10 @@ public partial class MainWindow : Window
         };
         mTheme.Items.Add(mDefaultTheme);
         mTheme.Items.Add(new Separator());
-        foreach (var themeKey in SettingsService.Themes.Keys)
+        var allThemeNames = SettingsService.Themes.Keys
+            .Concat(App.Settings.Data.CustomThemes.Select(ct => ct.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        foreach (var themeKey in allThemeNames)
         {
             var tk = themeKey;
             bool sel = cDef.Theme.Equals(tk, StringComparison.OrdinalIgnoreCase);
@@ -5212,6 +5217,48 @@ public partial class MainWindow : Window
         };
         row2.Children.Add(dlBtn);
 
+        if (!isAudio && m.StreamType is not ("SUB" or "EBOOK" or "AUDIO"))
+        {
+            var mp3Btn = new Button
+            {
+                Content = "♪ MP3",
+                ToolTip = "Bu video akışından yalnızca sesi (MP3) indir",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(8, 3, 8, 3), FontSize = 11, Margin = new Thickness(0, 0, 5, 0)
+            };
+            mp3Btn.Click += async (_, _) =>
+            {
+                var tab = ActiveTab;
+                if (m.StreamType == "HLS")
+                {
+                    var cookies = tab != null ? await tab.GetCookieHeaderAsync(m.Url) : "";
+                    var ctx = new AetherV2.Core.Idm.IdmRequestContext
+                    {
+                        Url = m.Url,
+                        Referer = string.IsNullOrWhiteSpace(m.Referer) ? (tab?.CurrentUrl ?? m.Url) : m.Referer,
+                        UserAgent = tab?.GetEffectiveUserAgent() ?? AetherV2.Core.Idm.IdmHttp.DefaultUserAgent,
+                        Cookie = cookies,
+                        CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(m.Url),
+                        BrowserFetchAsync = tab != null ? (u, ct) => tab.FetchBytesViaBrowserAsync(u, ct) : null,
+                        IncludeSubtitles = false
+                    };
+                    if (!string.IsNullOrWhiteSpace(m.Origin))
+                        ctx.ExtraHeaders["Origin"] = m.Origin;
+                    if (tab != null)
+                        foreach (var kv in tab.GetCachedHlsPlaylistsSnapshot())
+                            ctx.CachedPlaylists[kv.Key] = kv.Value;
+                    _downloads.StartIdmHlsDownload(ctx, m.Title, targetHeight: 0, audioOnly: true);
+                }
+                else
+                {
+                    _downloads.StartVideoDownload(m.Url, m.Title, m.Referer, audioOnly: true);
+                }
+                MediaTabs.SelectedIndex = 4;
+                AppendMediaLog("INFO", "Sadece ses (MP3) indirmesi başlatıldı.");
+            };
+            row2.Children.Add(mp3Btn);
+        }
+
         if (m.StreamType is not ("SUB" or "EBOOK"))
         {
             var playBtn = new Button
@@ -5401,6 +5448,27 @@ public partial class MainWindow : Window
         AppendMediaLog(res.Ok ? "SUCCESS" : "WARN", res.Ok ? $"İncelendi: {res.Title}" : res.Error);
     }
 
+    private void VideoQualityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (VideoSubsCheck == null) return;
+        var tag = (VideoQualityCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
+        bool isAudioOnly = tag == "audio_mp3";
+        VideoSubsCheck.IsEnabled = !isAudioOnly;
+        if (isAudioOnly) VideoSubsCheck.IsChecked = false;
+    }
+
+    private void DownloadPageVideoAudio_Click(object sender, RoutedEventArgs e)
+    {
+        var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
+        var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
+        if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+        var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
+        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: true, quality: "best", downloadSubs: false);
+        if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
+        MediaTabs.SelectedIndex = 4;
+        AppendMediaLog("INFO", "Sadece ses (MP3) indirmesi başlatıldı.");
+    }
+
     private void DownloadPageVideo_Click(object sender, RoutedEventArgs e)
     {
         var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
@@ -5408,11 +5476,12 @@ public partial class MainWindow : Window
         if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
         var quality = (VideoQualityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? App.Settings.Data.DefaultVideoQuality;
-        bool subs = VideoSubsCheck.IsChecked == true;
-        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: false, quality: quality, downloadSubs: subs);
+        bool isAudioOnly = quality == "audio_mp3";
+        bool subs = !isAudioOnly && VideoSubsCheck.IsChecked == true;
+        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: isAudioOnly, quality: isAudioOnly ? "best" : quality, downloadSubs: subs);
         if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
         MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("INFO", $"Video indirmesi başlatıldı ({quality}).");
+        AppendMediaLog("INFO", isAudioOnly ? "Sadece ses (MP3) indirmesi başlatıldı." : $"Video indirmesi başlatıldı ({quality}).");
     }
 
     private async void DownloadPageMp3_Click(object sender, RoutedEventArgs e)
@@ -5861,6 +5930,12 @@ public partial class MainWindow : Window
                         if (d.NewTabShowFreeGames && FreeGamesService.GetCached().Count == 0)
                             _ = Task.Run(async () => { if ((await FreeGamesService.RefreshAsync()).Count > 0) Dispatcher.Invoke(RefreshOpenNewTabs); });
                         break;
+                    case "newTabShowGitHubRepos":
+                        d.NewTabShowGitHubRepos = val.GetBoolean();
+                        break;
+                    case "gitHubReposUsername":
+                        d.GitHubReposUsername = (val.GetString() ?? "").Trim().TrimStart('@');
+                        break;
                     case "warThunderNickname": d.WarThunderNickname = (val.GetString() ?? "").Trim(); break;
                     case "warThunderWishlist": d.WarThunderWishlist = (val.GetString() ?? "").Trim(); break;
                     case "newTabTileSize": d.NewTabTileSize = val.GetInt32(); break;
@@ -5955,9 +6030,19 @@ public partial class MainWindow : Window
                 if (key.StartsWith("newTab", StringComparison.OrdinalIgnoreCase) ||
                     key.StartsWith("warThunder", StringComparison.OrdinalIgnoreCase) ||
                     key.StartsWith("wallpaper", StringComparison.OrdinalIgnoreCase) ||
-                    key is "theme" or "customAccent" or "customBrandTitle")
+                    key is "theme" or "customAccent" or "customBrandTitle" or "gitHubReposUsername")
                 {
+                    App.Settings.WriteSpeedDialHtml();
                     RefreshOpenNewTabs();
+                }
+                if (key == "theme")
+                {
+                    var curMode = App.Settings.GetActiveBrowserMode();
+                    if (curMode != null && !string.IsNullOrWhiteSpace(curMode.Theme))
+                        curMode.Theme = d.Theme;
+                    if (!string.IsNullOrWhiteSpace(_activeWorkspaceId))
+                        d.WorkspaceThemes.Remove(_activeWorkspaceId);
+                    App.Settings.Save();
                 }
                 if (key is "theme" or "customAccent" or "backdropMode" or "accentWindowBorder" or "iconStyle" or "tabStyle" or
                     "tabCloseMode" or "uiDensity" or "uiFontSize" or "cornerStyle" or "omniboxRadius" or "fontFamily" or
@@ -6529,6 +6614,11 @@ public partial class MainWindow : Window
                 App.Settings.Data.Theme = name;
                 App.Settings.Data.CustomAccent = "";
                 App.Settings.Data.NewTabStyle = ntStyle;
+                var activeModeCs = App.Settings.GetActiveBrowserMode();
+                if (activeModeCs != null && !string.IsNullOrWhiteSpace(activeModeCs.Theme))
+                    activeModeCs.Theme = name;
+                if (!string.IsNullOrWhiteSpace(_activeWorkspaceId))
+                    App.Settings.Data.WorkspaceThemes.Remove(_activeWorkspaceId);
                 App.Settings.Save();
                 App.Settings.WriteSpeedDialHtml();
                 RefreshOpenNewTabs();
@@ -6546,6 +6636,11 @@ public partial class MainWindow : Window
                 d.CustomThemes.RemoveAll(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
                 d.CustomThemes.Add(preset);
                 d.Theme = name;
+                var activeModeCt = App.Settings.GetActiveBrowserMode();
+                if (activeModeCt != null && !string.IsNullOrWhiteSpace(activeModeCt.Theme))
+                    activeModeCt.Theme = name;
+                if (!string.IsNullOrWhiteSpace(_activeWorkspaceId))
+                    d.WorkspaceThemes.Remove(_activeWorkspaceId);
                 App.Settings.Save();
                 App.ApplyTheme(name);
                 ApplyAestheticPreferences();
@@ -6580,6 +6675,7 @@ public partial class MainWindow : Window
                 }
             }
             else if (action == "open_extensions") OpenExtensions_Click(this, new RoutedEventArgs());
+            else if (action == "open_custom_widgets") OpenCustomWidgetsManagerDialog();
             else if (action == "open_vault") OpenVault_Click(this, new RoutedEventArgs());
             else if (action == "open_userscripts") OpenUserScripts();
             else if (action == "open_import_backup") OpenImportAndBackup();

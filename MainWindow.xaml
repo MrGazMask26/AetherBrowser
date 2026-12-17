@@ -46,9 +46,9 @@
                         Padding="8,2" FontSize="11" Height="25" Margin="0,0,4,0" VerticalAlignment="Center"
                         ToolTip="Çalışma Alanları (Workspaces)" Click="WorkspaceBtn_Click"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-                <Button x:Name="ModeBtn" DockPanel.Dock="Left" Content="◇ Normal ▾" Style="{StaticResource PillButton}"
+                <Button x:Name="ModeBtn" DockPanel.Dock="Left" Content="✧ Modlar ▾" Style="{StaticResource PillButton}"
                         Padding="8,2" FontSize="11" Height="25" Margin="0,0,6,0" VerticalAlignment="Center"
-                        ToolTip="Tarayıcı Modu (Normal • İş / Ofis • Eğlence • Özelleştirilmiş)" Click="ModeBtn_Click"
+                        ToolTip="Tarayıcı Modları (Özel Modlarını Yönet ve Değiştir)" Click="ModeBtn_Click"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <Button x:Name="TabSearchBtn" DockPanel.Dock="Right" Content="⌄" Style="{StaticResource NavIconButton}"
                         Width="26" Height="26" VerticalAlignment="Center"
@@ -605,13 +605,14 @@
                                         </Border>
                                         <DockPanel Margin="0,0,0,8">
                                             <TextBlock Text="Kalite:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5" Margin="0,0,6,0"/>
-                                            <ComboBox x:Name="VideoQualityCombo" Width="115" SelectedIndex="0" Margin="0,0,10,0">
+                                            <ComboBox x:Name="VideoQualityCombo" Width="148" SelectedIndex="0" Margin="0,0,10,0" SelectionChanged="VideoQualityCombo_SelectionChanged">
                                                 <ComboBoxItem Content="En İyi (Max)" Tag="best"/>
                                                 <ComboBoxItem Content="4K (2160p)" Tag="2160"/>
                                                 <ComboBoxItem Content="1080p HD" Tag="1080"/>
                                                 <ComboBoxItem Content="720p HD" Tag="720"/>
                                                 <ComboBoxItem Content="480p" Tag="480"/>
                                                 <ComboBoxItem Content="360p" Tag="360"/>
+                                                <ComboBoxItem Content="♪ Sadece Ses (MP3)" Tag="audio_mp3"/>
                                             </ComboBox>
                                             <CheckBox x:Name="VideoSubsCheck" Content="Altyazı (.srt)" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11.5"/>
                                         </DockPanel>
@@ -619,7 +620,17 @@
                                                  Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
                                                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                                                  ToolTip="İsteğe bağlı: Farklı bir video linki yapıştır (boş bırakırsan aktif sekme indirilir)"/>
-                                        <Button Content="↓ Video İndir (Aktif Sekme / Yapıştırılan Link)" Style="{StaticResource PillButton}" Click="DownloadPageVideo_Click" Padding="10,6"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="6"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Content="↓ Video İndir" Style="{StaticResource PillButton}" Click="DownloadPageVideo_Click" Padding="10,6"
+                                                    ToolTip="Aktif sekme veya yapıştırılan linki seçili kalitede indir"/>
+                                            <Button Grid.Column="2" Content="♪ Sadece Ses (MP3)" Style="{StaticResource PillButton}" Click="DownloadPageVideoAudio_Click" Padding="10,6"
+                                                    ToolTip="Görüntü olmadan yalnızca yüksek kalite MP3 ses indir"/>
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
                                 <Button Content="Video Klasörünü Aç" Style="{StaticResource PillButton}" Click="OpenVideosFolder_Click"/>
@@ -795,7 +806,7 @@
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button Content="← Geri Dön" Style="{StaticResource PillButton}" Height="32" Padding="12,0" Margin="0,0,6,0"
                                 Click="FocusBlockBack_Click"/>
-                        <Button Content="Normal Moda Geç" Style="{StaticResource PillButton}" Height="32" Padding="12,0" Margin="0,0,6,0"
+                        <Button Content="Modu Kapat" Style="{StaticResource PillButton}" Height="32" Padding="12,0" Margin="0,0,6,0"
                                 Click="FocusBlockSwitchNormal_Click"/>
                         <Button Content="Bu Siteye İzin Ver" Style="{StaticResource PillButton}" Height="32" Padding="12,0"
                                 Background="{DynamicResource Accent1Brush}" Foreground="White" BorderThickness="0"

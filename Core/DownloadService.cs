@@ -806,31 +806,36 @@ public class DownloadService
     /// True IDM Native HLS Downloader: parallel segments + AES-128 decryption + separate audio track muxing into 1 MP4.
     /// Automatically falls back to yt-dlp for live streams or DRM-protected manifests.
     /// </summary>
-    public DownloadItem StartIdmHlsDownload(IdmRequestContext ctx, string rawTitle, int targetHeight = 0)
+    public DownloadItem StartIdmHlsDownload(IdmRequestContext ctx, string rawTitle, int targetHeight = 0, bool audioOnly = false)
     {
-        var title = SanitizeName(rawTitle, "Video");
-        var destDir = PromptDownloadDirIfAsked(App.Settings.Data.DirVideos, title);
-        if (destDir == null) return new DownloadItem { Title = $"{title}.mp4", Kind = "Video", Status = "İptal edildi.", IsDone = true };
+        var title = SanitizeName(rawTitle, audioOnly ? "Ses" : "Video");
+        var defaultRoot = audioOnly ? App.Settings.Data.DirMusic : App.Settings.Data.DirVideos;
+        var destDir = PromptDownloadDirIfAsked(defaultRoot, title);
+        var defaultExt = audioOnly ? ".mp3" : ".mp4";
+        var kind = audioOnly ? "MP3" : "Video";
+        if (destDir == null) return new DownloadItem { Title = $"{title}{defaultExt}", Kind = kind, Status = "İptal edildi.", IsDone = true };
         Directory.CreateDirectory(destDir);
         var basePath = Path.Combine(destDir, title);
-        var item = new DownloadItem { Title = $"{title}.mp4", Kind = "Video", OutputPath = basePath + ".mp4", Status = "HLS listesi çözülüyor (IDM)..." };
+        if (audioOnly) ctx.IncludeSubtitles = false;
+        var item = new DownloadItem { Title = $"{title}{defaultExt}", Kind = kind, OutputPath = basePath + defaultExt, Status = audioOnly ? "Ses akışı çözülüyor (IDM)..." : "HLS listesi çözülüyor (IDM)..." };
         Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
             var ctl = CreateIdmControl(item);
+            var ffmpegPath = FindTool("ffmpeg.exe");
             var opt = new IdmHlsDownloader.Options(
                 TargetHeight: targetHeight,
                 OutputMp4: true,
-                FfmpegPath: FindTool("ffmpeg.exe"),
+                FfmpegPath: ffmpegPath,
                 Workers: Math.Clamp(App.Settings.Data.ParallelFragments, 4, 16));
 
             var hls = new IdmHlsDownloader(ctx, basePath, opt, ctl, prog =>
             {
                 if (prog.Phase == "playlist") { item.Status = "HLS listesi okunuyor..."; return; }
-                if (prog.Phase == "mux") { item.Percent = 98; item.Status = "Ses ve görüntü birleştiriliyor (MP4)..."; return; }
+                if (prog.Phase == "mux") { item.Percent = 96; item.Status = audioOnly ? "Ses MP3 formatına dönüştürülüyor..." : "Ses ve görüntü birleştiriliyor (MP4)..."; return; }
                 if (prog.Phase == "paused") { item.Status = $"Duraklatıldı (%{item.Percent})"; return; }
-                int pct = prog.Fraction >= 0 ? Math.Clamp((int)(prog.Fraction * 97), 0, 97) : item.Percent;
+                int pct = prog.Fraction >= 0 ? Math.Clamp((int)(prog.Fraction * 95), 0, 95) : item.Percent;
                 item.Percent = pct;
                 var eta = prog.BytesPerSecond > 512 && prog.Total > prog.Downloaded
                     ? FormatEta((prog.Total - prog.Downloaded) / prog.BytesPerSecond) : "";
@@ -842,15 +847,41 @@ public class DownloadService
             try
             {
                 var res = await hls.RunAsync(item.Cts.Token);
-                item.OutputPath = res.Path;
-                item.Title = Path.GetFileName(res.Path);
+                var finalPath = res.Path;
+                if (audioOnly && !string.IsNullOrWhiteSpace(ffmpegPath) && File.Exists(ffmpegPath) && File.Exists(finalPath) &&
+                    !finalPath.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
+                {
+                    item.Percent = 98;
+                    item.Status = "MP3 sesi çıkartılıyor (ffmpeg)...";
+                    var mp3Path = IdmFileName.UniquePath(destDir, title, ".mp3");
+                    var psi = new ProcessStartInfo(ffmpegPath, $"-y -hide_banner -loglevel error -i \"{finalPath}\" -vn -c:a libmp3lame -q:a 2 \"{mp3Path}\"")
+                    {
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true
+                    };
+                    using var p = Process.Start(psi);
+                    if (p != null)
+                    {
+                        await p.WaitForExitAsync(item.Cts.Token);
+                        if (p.ExitCode == 0 && File.Exists(mp3Path) && new FileInfo(mp3Path).Length > 0)
+                        {
+                            try { File.Delete(finalPath); } catch { }
+                            finalPath = mp3Path;
+                        }
+                        else
+                        {
+                            try { if (File.Exists(mp3Path)) File.Delete(mp3Path); } catch { }
+                        }
+                    }
+                }
+                item.OutputPath = finalPath;
+                item.Title = Path.GetFileName(finalPath);
                 item.Percent = 100;
                 item.IsDone = true;
-                var finalSize = File.Exists(res.Path) ? new FileInfo(res.Path).Length : 0;
+                var finalSize = File.Exists(finalPath) ? new FileInfo(finalPath).Length : 0;
                 item.Status = string.IsNullOrEmpty(res.Warning)
-                    ? $"✓ Tamamlandı — Ses+Görüntü ({FormatBytes(finalSize)})"
+                    ? (audioOnly ? $"✓ Tamamlandı — Sadece Ses ({FormatBytes(finalSize)})" : $"✓ Tamamlandı — Ses+Görüntü ({FormatBytes(finalSize)})")
                     : $"✓ {res.Warning}";
-                Log("SUCCESS", $"IDM HLS tamamlandı: {res.Path}");
+                Log("SUCCESS", $"IDM HLS tamamlandı: {finalPath}");
             }
             catch (HttpRequestException hre) when (hre.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
             {
@@ -858,7 +889,7 @@ public class DownloadService
                 Log("WARN", $"IDM HLS 403 aldı, yt-dlp + tarayıcı başlıkları ile yeniden deneniyor...");
                 item.Status = "403 koruması aşılıyor (yt-dlp)...";
                 var qStr = targetHeight > 0 ? targetHeight.ToString() : "best";
-                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: false, quality: qStr, downloadSubs: App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
+                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: audioOnly, quality: qStr, downloadSubs: !audioOnly && App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                     extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
             }
             catch (IdmNotSupportedException nse)
@@ -867,7 +898,7 @@ public class DownloadService
                 Log("INFO", $"Yerel HLS desteklemiyor ({nse.Message}), yt-dlp devralıyor...");
                 item.Status = "yt-dlp devralıyor...";
                 var qStr = targetHeight > 0 ? targetHeight.ToString() : "best";
-                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: false, quality: qStr, downloadSubs: App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
+                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: audioOnly, quality: qStr, downloadSubs: !audioOnly && App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                     extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
             }
             catch (Exception ex)

@@ -112,6 +112,17 @@ public class ReadingListItem
     public string SavedAt { get; set; } = "";
 }
 
+public class CustomWidgetItem
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Title { get; set; } = "Özel Widget";
+    public string Icon { get; set; } = "✦";
+    public string Kind { get; set; } = "note"; // note | link | iframe | html
+    public string Content { get; set; } = "";
+    public string Subtitle { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+}
+
 public class CommandChainItem
 {
     public string Name { get; set; } = "";
@@ -212,6 +223,9 @@ public class SettingsData
     public bool NewTabShowWarThunderEvents { get; set; } = true;
     public bool NewTabShowWarThunderProfile { get; set; } = true;
     public bool NewTabShowFreeGames { get; set; } = true;
+    public bool NewTabShowGitHubRepos { get; set; } = false;
+    public string GitHubReposUsername { get; set; } = "";
+    public List<CustomWidgetItem> CustomWidgets { get; set; } = [];
     public string WarThunderNickname { get; set; } = "";
     public string WarThunderWishlist { get; set; } = "";
     public int NewTabTileSize { get; set; } = 104; // 88 | 104 | 124
@@ -295,19 +309,13 @@ public class SettingsData
         new() { Id = "gaming", Name = "Oyun", Icon = "❖", Color = "#FA1E4E" },
     ];
     public string ActiveWorkspaceId { get; set; } = "default";
-    public string ActiveBrowserModeId { get; set; } = "normal";
+    public string ActiveBrowserModeId { get; set; } = "";
     public NormalModeSnapshot? SavedNormalMode { get; set; }
+    public bool ModesMigratedNoNormalV1 { get; set; } = false;
     public List<BrowserModeDef> BrowserModes { get; set; } = CreateDefaultBrowserModes();
 
     public static List<BrowserModeDef> CreateDefaultBrowserModes() =>
     [
-        new()
-        {
-            Id = "normal", Name = "Normal", Icon = "◇", Theme = "",
-            DisableLiveWallpaper = false, ShowWarThunderWidgets = true, ShowBookmarksBar = true,
-            CompactMode = false, MuteUiSounds = false, EcoMode = false, TargetWorkspaceId = "default",
-            FocusBlockerEnabled = false, IsBuiltIn = true
-        },
         new()
         {
             Id = "work", Name = "İş / Ofis", Icon = "⟐", Theme = "Obsidian Graphite",
@@ -315,18 +323,18 @@ public class SettingsData
             CompactMode = false, MuteUiSounds = true, EcoMode = false, TargetWorkspaceId = "work",
             FocusBlockerEnabled = true,
             FocusBlockDomains = ["youtube.com", "twitch.tv", "instagram.com", "tiktok.com", "x.com", "reddit.com", "kick.com"],
-            IsBuiltIn = true
+            IsBuiltIn = false
         },
         new()
         {
             Id = "fun", Name = "Eğlence / Oyun", Icon = "❖", Theme = "Opera GX Red",
             DisableLiveWallpaper = false, ShowWarThunderWidgets = true, ShowBookmarksBar = true,
             CompactMode = false, MuteUiSounds = false, EcoMode = true, TargetWorkspaceId = "gaming",
-            FocusBlockerEnabled = false, IsBuiltIn = true
+            FocusBlockerEnabled = false, IsBuiltIn = false
         },
         new()
         {
-            Id = "custom", Name = "Özelleştirilmiş", Icon = "✧", Theme = "Tokyo Night",
+            Id = "custom", Name = "Kişisel Modum", Icon = "✧", Theme = "Tokyo Night",
             DisableLiveWallpaper = false, ShowWarThunderWidgets = true, ShowBookmarksBar = true,
             CompactMode = false, MuteUiSounds = false, EcoMode = false, TargetWorkspaceId = "",
             FocusBlockerEnabled = false, IsBuiltIn = false
@@ -585,6 +593,13 @@ public class SettingsService
         };
     }
 
+    public static bool ThemeExists(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (Themes.ContainsKey(name)) return true;
+        return App.Settings?.Data.CustomThemes?.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
+    }
+
     public static ThemePreset GetTheme(string name)
     {
         if (Themes.TryGetValue(name, out var t)) return t;
@@ -662,14 +677,25 @@ public class SettingsService
             Data.WebPanelsYouTubeSeeded = true;
             dirty = true;
         }
-        if (Data.BrowserModes == null || Data.BrowserModes.Count == 0)
+        Data.BrowserModes ??= [];
+        if (!Data.ModesMigratedNoNormalV1)
         {
-            Data.BrowserModes = SettingsData.CreateDefaultBrowserModes();
+            // Remove legacy "normal" built-in mode; users manage their own custom modes and can reset via dedicated button
+            int removed = Data.BrowserModes.RemoveAll(m => m.Id.Equals("normal", StringComparison.OrdinalIgnoreCase));
+            foreach (var m in Data.BrowserModes) m.IsBuiltIn = false;
+            if (Data.BrowserModes.Count == 0)
+                Data.BrowserModes = SettingsData.CreateDefaultBrowserModes();
+            if (string.Equals(Data.ActiveBrowserModeId, "normal", StringComparison.OrdinalIgnoreCase))
+                Data.ActiveBrowserModeId = "";
+            Data.SavedNormalMode = null;
+            Data.ModesMigratedNoNormalV1 = true;
             dirty = true;
+            _ = removed;
         }
-        if (string.IsNullOrWhiteSpace(Data.ActiveBrowserModeId))
+        if (!string.IsNullOrWhiteSpace(Data.ActiveBrowserModeId) &&
+            !Data.BrowserModes.Any(m => m.Id.Equals(Data.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase)))
         {
-            Data.ActiveBrowserModeId = "normal";
+            Data.ActiveBrowserModeId = "";
             dirty = true;
         }
         if (string.IsNullOrWhiteSpace(Data.GitHubUpdateRepo))
@@ -698,11 +724,10 @@ public class SettingsService
         if (dirty) Save();
     }
 
-    public BrowserModeDef GetActiveBrowserMode()
+    public BrowserModeDef? GetActiveBrowserMode()
     {
-        return Data.BrowserModes?.FirstOrDefault(m => m.Id.Equals(Data.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase))
-               ?? Data.BrowserModes?.FirstOrDefault()
-               ?? new BrowserModeDef { Id = "normal", Name = "Normal", Icon = "🌐", IsBuiltIn = true };
+        if (string.IsNullOrWhiteSpace(Data.ActiveBrowserModeId)) return null;
+        return Data.BrowserModes?.FirstOrDefault(m => m.Id.Equals(Data.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase));
     }
 
     public ContainerDef GetContainerDef(string? name)
@@ -867,7 +892,7 @@ public class SettingsService
 
         // Wallpaper Engine Studio: resolve active library scene (only advance playlist on genuine new-tab creation!)
         var activeMode = GetActiveBrowserMode();
-        bool suppressLiveBg = activeMode.DisableLiveWallpaper && !activeMode.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
+        bool suppressLiveBg = activeMode != null && activeMode.DisableLiveWallpaper;
         WallpaperLibraryItem? activeScene = null;
         var validLib = suppressLiveBg
             ? new List<WallpaperLibraryItem>()
@@ -963,6 +988,8 @@ public class SettingsService
             BuildWidgetToggleRow("War Thunder Etkinlikleri", "newTabShowWarThunderEvents", Data.NewTabShowWarThunderEvents) +
             BuildWidgetToggleRow("War Thunder Hesap & Canlı", "newTabShowWarThunderProfile", Data.NewTabShowWarThunderProfile) +
             BuildWidgetToggleRow("Ücretsiz Oyun Radarı (Epic)", "newTabShowFreeGames", Data.NewTabShowFreeGames) +
+            BuildWidgetToggleRow("GitHub Repoları", "newTabShowGitHubRepos", Data.NewTabShowGitHubRepos) +
+            "<button type='button' onclick=\"toggleWidgetPanel();window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_custom_widgets'}))\" style='margin-top:10px;width:100%;padding:7px 10px;border-radius:8px;border:1px solid rgba(126,154,208,.45);background:rgba(91,118,168,.22);color:#e2e8f0;font-size:11.5px;font-weight:600;cursor:pointer;'>+ Özel Widget Ekle / Yönet</button>" +
             "</div>" +
             $"<script>(function(){{window.__aetherWpPaused=false;window.toggleWidgetPanel=function(){{const p=document.getElementById('widgetPanel');if(p)p.style.display=p.style.display==='none'?'block':'none';}};window.toggleNtWidget=function(k,val){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'set_field',key:k,value:!!val}}));}};window.toggleWpPause=function(){{window.__aetherWpPaused=!window.__aetherWpPaused;const b=document.getElementById('wpPauseBtn');if(b)b.textContent=window.__aetherWpPaused?'▶':'⏸';const v=document.getElementById('bgvid');if(v&&v.tagName==='VIDEO'){{if(window.__aetherWpPaused)v.pause();else v.play().catch(()=>{{}});}}if(!window.__aetherWpPaused)window.dispatchEvent(new Event('aether-wp-resume'));}};const useParallax={(useParallax ? "true" : "false")};if(useParallax){{let tx=0,ty=0,cx=0,cy=0,pRaf=0;function pLoop(){{pRaf=0;if(document.hidden||window.__aetherWpPaused)return;cx+=(tx-cx)*0.12;cy+=(ty-cy)*0.12;const el=document.getElementById('bgvid')||document.getElementById('bgCanvas');if(el)el.style.transform=`translate3d(${{cx.toFixed(1)}}px,${{cy.toFixed(1)}}px,0) scale(1.06)`;if(Math.abs(tx-cx)>0.08||Math.abs(ty-cy)>0.08)pRaf=requestAnimationFrame(pLoop);}}window.addEventListener('mousemove',e=>{{tx=((e.clientX/window.innerWidth)-0.5)*-22;ty=((e.clientY/window.innerHeight)-0.5)*-14;if(!pRaf&&!document.hidden&&!window.__aetherWpPaused)pRaf=requestAnimationFrame(pLoop);}},{{passive:true}});}}}})();</script>";
 
@@ -1492,6 +1519,113 @@ public class SettingsService
             }
             fgSb.Append("</div>");
             widgets.Add(fgSb.ToString());
+        }
+        if (Data.NewTabShowGitHubRepos)
+        {
+            var ghUser = (Data.GitHubReposUsername ?? "").Trim().TrimStart('@');
+            var safeGhUser = System.Net.WebUtility.HtmlEncode(ghUser);
+            var jsGhUser = System.Text.Json.JsonSerializer.Serialize(ghUser);
+            var ghSb = new System.Text.StringBuilder();
+            ghSb.Append("<div class='widget' style='min-width:300px;max-width:360px;'>");
+            ghSb.Append("<div class='w-title' style='display:flex;justify-content:space-between;align-items:center;'>" +
+                        "<span>⌘ GitHub Repoları</span>" +
+                        $"<button type='button' onclick='editGhUser()' title='GitHub kullanıcı adını değiştir' style='background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);color:#cbd5e1;border-radius:6px;padding:2px 7px;font-size:10.5px;cursor:pointer;'>{(string.IsNullOrEmpty(ghUser) ? "Ayarla" : "@" + safeGhUser)}</button>" +
+                        "</div>");
+            ghSb.Append("<div id='ghUserForm' style='display:" + (string.IsNullOrEmpty(ghUser) ? "flex" : "none") + ";gap:6px;margin-bottom:8px;'>" +
+                        $"<input id='ghUserInput' type='text' value='{safeGhUser}' placeholder='GitHub kullanıcı adı (örn. octocat)' style='flex:1;min-width:0;background:rgba(0,0,0,.32);border:1px solid rgba(255,255,255,.14);border-radius:7px;padding:5px 8px;color:#fff;font-size:11.5px;outline:none;'/>" +
+                        "<button type='button' onclick='saveGhUser()' style='background:#5b76a8;border:none;color:#fff;border-radius:7px;padding:5px 10px;font-size:11.5px;font-weight:600;cursor:pointer;'>Kaydet</button>" +
+                        "</div>");
+            ghSb.Append("<div id='ghRepoList' style='display:flex;flex-direction:column;gap:6px;font-size:12px;color:#94a3b8;'>" +
+                        (string.IsNullOrEmpty(ghUser) ? "Public repolarını görmek için yukarıya GitHub kullanıcı adını gir." : "Repolar yükleniyor...") +
+                        "</div>");
+            ghSb.Append("</div>");
+            ghSb.Append($$"""
+                <script>(function(){
+                  const user = {{jsGhUser}};
+                  window.editGhUser = function(){
+                    const f = document.getElementById('ghUserForm');
+                    if(f){ f.style.display = f.style.display === 'none' ? 'flex' : 'none'; const i=document.getElementById('ghUserInput'); if(i && f.style.display==='flex') i.focus(); }
+                  };
+                  window.saveGhUser = function(){
+                    const i = document.getElementById('ghUserInput');
+                    const v = (i ? i.value : '').trim().replace(/^@+/, '');
+                    try { localStorage.removeItem('aether_gh_repos_' + user); } catch(e){}
+                    window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'set_field',key:'gitHubReposUsername',value:v}));
+                  };
+                  if(!user) return;
+                  const box = document.getElementById('ghRepoList');
+                  function esc(s){ return String(s||'').replace(/[&<>'"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])); }
+                  function render(repos){
+                    if(!Array.isArray(repos) || repos.length === 0){ box.innerHTML = '<div>Public repo bulunamadı.</div>'; return; }
+                    box.innerHTML = repos.slice(0,6).map(r => {
+                      const lang = r.language ? `<span style="opacity:.8;">${esc(r.language)}</span>` : '';
+                      const stars = `<span>★ ${Number(r.stargazers_count||0)}</span>`;
+                      const desc = r.description ? `<div style="font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;">${esc(r.description)}</div>` : '';
+                      return `<a class="wt-item" href="${esc(r.html_url)}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;">` +
+                             `<div style="min-width:0;flex:1;"><div style="font-size:12px;font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.name)}</div>${desc}</div>` +
+                             `<div style="display:flex;flex-direction:column;align-items:flex-end;font-size:10px;color:#cbd5e1;flex-shrink:0;gap:1px;">${stars}${lang}</div></a>`;
+                    }).join('');
+                  }
+                  const cacheKey = 'aether_gh_repos_' + user;
+                  try {
+                    const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+                    if(cached && (Date.now() - cached.t) < 300000 && Array.isArray(cached.d)){ render(cached.d); return; }
+                  } catch(e){}
+                  fetch('https://api.github.com/users/' + encodeURIComponent(user) + '/repos?sort=updated&per_page=6', { headers: { 'Accept': 'application/vnd.github+json' } })
+                    .then(r => r.ok ? r.json() : Promise.reject('HTTP ' + r.status))
+                    .then(d => { try { localStorage.setItem(cacheKey, JSON.stringify({t:Date.now(), d})); } catch(e){} render(d); })
+                    .catch(err => { box.innerHTML = `<div style="color:#fca5a5;">Yüklenemedi (${esc(err)}).</div>`; });
+                })();</script>
+                """);
+            widgets.Add(ghSb.ToString());
+        }
+        if (Data.CustomWidgets != null && Data.CustomWidgets.Count > 0)
+        {
+            foreach (var cw in Data.CustomWidgets.Where(w => w.Enabled))
+            {
+                var safeIcon = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(cw.Icon) ? "✦" : cw.Icon);
+                var safeTitle = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(cw.Title) ? "Özel Widget" : cw.Title);
+                var safeSub = System.Net.WebUtility.HtmlEncode(cw.Subtitle ?? "");
+                var kind = (cw.Kind ?? "note").Trim().ToLowerInvariant();
+                var cwSb = new System.Text.StringBuilder();
+                cwSb.Append("<div class='widget' style='min-width:260px;max-width:360px;'>");
+                cwSb.Append($"<div class='w-title'><span>{safeIcon} {safeTitle}</span></div>");
+                if (kind == "link")
+                {
+                    var href = (cw.Content ?? "").Trim();
+                    if (!href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !href.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        href = "https://" + href;
+                    cwSb.Append($"<a class='wt-item' href='{System.Net.WebUtility.HtmlEncode(href)}' style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;'>" +
+                                $"<div style='min-width:0;flex:1;'><div style='font-size:12px;font-weight:600;color:#e2e8f0;'>{(string.IsNullOrEmpty(safeSub) ? safeTitle : safeSub)}</div>" +
+                                $"<div style='font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(href)}</div></div>" +
+                                "<span style='font-size:13px;color:#7e9ad0;'>↗</span></a>");
+                }
+                else if (kind == "iframe")
+                {
+                    var srcUrl = (cw.Content ?? "").Trim();
+                    if (srcUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || srcUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        cwSb.Append($"<iframe src='{System.Net.WebUtility.HtmlEncode(srcUrl)}' style='width:100%;height:190px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(0,0,0,.25);' sandbox='allow-scripts allow-same-origin allow-forms allow-popups' loading='lazy'></iframe>");
+                    }
+                    else
+                    {
+                        cwSb.Append("<div style='font-size:11.5px;color:#94a3b8;'>Geçerli bir https:// adresi girin.</div>");
+                    }
+                }
+                else if (kind == "html")
+                {
+                    cwSb.Append($"<div class='cw-html' style='font-size:12px;color:#e2e8f0;overflow:hidden;'>{cw.Content}</div>");
+                }
+                else // note
+                {
+                    var body = System.Net.WebUtility.HtmlEncode(cw.Content ?? "").Replace("\r\n", "<br/>").Replace("\n", "<br/>");
+                    if (!string.IsNullOrEmpty(safeSub))
+                        cwSb.Append($"<div style='font-size:11px;color:#94a3b8;margin-bottom:4px;'>{safeSub}</div>");
+                    cwSb.Append($"<div style='font-size:12px;color:#e2e8f0;line-height:1.45;white-space:pre-wrap;word-break:break-word;'>{(string.IsNullOrEmpty(body) ? "<span style=\"opacity:.6;\">(Boş not)</span>" : body)}</div>");
+                }
+                cwSb.Append("</div>");
+                widgets.Add(cwSb.ToString());
+            }
         }
         var widgetsHtml = widgets.Count > 0 ? $"<div class='widgets'>{string.Join("\n", widgets)}</div>" : "";
 

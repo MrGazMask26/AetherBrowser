@@ -157,7 +157,11 @@ public partial class App : Application
             catch (Exception ex) { LogError("ShieldsService.Init", ex); }
         });
 
-        ApplyTheme(Settings.Data.Theme);
+        var startupMode = Settings.GetActiveBrowserMode();
+        var startupTheme = (startupMode != null && SettingsService.ThemeExists(startupMode.Theme))
+            ? startupMode.Theme
+            : Settings.Data.Theme;
+        ApplyTheme(startupTheme);
 
         if (launchStandaloneReader || !string.IsNullOrEmpty(cliBookPath))
         {

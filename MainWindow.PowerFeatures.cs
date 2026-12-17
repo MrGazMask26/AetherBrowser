@@ -30,98 +30,160 @@ public partial class MainWindow
     private void UpdateModeButton()
     {
         var m = App.Settings.GetActiveBrowserMode();
-        ModeBtn.Content = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)} ▾";
-        bool isSpecial = !m.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
-        ModeBtn.BorderBrush = isSpecial
-            ? (Brush)Application.Current.Resources["AccentBrightBrush"]
-            : (Brush)Application.Current.Resources["LineBrush"];
-        ModeBtn.Foreground = isSpecial
-            ? (Brush)Application.Current.Resources["AccentBrightBrush"]
-            : (Brush)Application.Current.Resources["TextPrimaryBrush"];
+        if (m != null)
+        {
+            ModeBtn.Content = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)} ▾";
+            ModeBtn.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
+            ModeBtn.Foreground = (Brush)Application.Current.Resources["AccentBrightBrush"];
+        }
+        else
+        {
+            ModeBtn.Content = "✧ Modlar ▾";
+            ModeBtn.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
+            ModeBtn.Foreground = (Brush)Application.Current.Resources["TextPrimaryBrush"];
+        }
     }
 
     private void ModeBtn_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
-        var activeId = App.Settings.Data.ActiveBrowserModeId;
-        foreach (var mode in App.Settings.Data.BrowserModes)
+        var activeId = App.Settings.Data.ActiveBrowserModeId ?? "";
+
+        if (App.Settings.Data.BrowserModes.Count == 0)
         {
-            var m = mode;
-            var mi = new MenuItem
-            {
-                Header = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)}",
-                IsCheckable = true,
-                IsChecked = m.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase)
-            };
-            mi.Click += (_, _) => ApplyBrowserMode(m.Id);
-            menu.Items.Add(mi);
+            var emptyItem = new MenuItem { Header = "Henüz özel mod yok", IsEnabled = false };
+            menu.Items.Add(emptyItem);
         }
+        else
+        {
+            foreach (var mode in App.Settings.Data.BrowserModes)
+            {
+                var m = mode;
+                bool isActive = m.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase);
+                var mi = new MenuItem
+                {
+                    Header = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)}",
+                    IsCheckable = true,
+                    IsChecked = isActive
+                };
+                mi.Click += (_, _) =>
+                {
+                    if (isActive) DeactivateBrowserMode();
+                    else ApplyBrowserMode(m.Id);
+                };
+                menu.Items.Add(mi);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeId))
+        {
+            menu.Items.Add(new Separator());
+            var mOff = new MenuItem { Header = "✕ Aktif Modu Kapat (Temayı Koru)" };
+            mOff.Click += (_, _) => DeactivateBrowserMode();
+            menu.Items.Add(mOff);
+        }
+
         menu.Items.Add(new Separator());
-        var mEdit = new MenuItem { Header = "Modları Özelleştir ve Yönet..." };
+        var mEdit = new MenuItem { Header = "✦ Mod Stüdyosunu Aç ve Yönet..." };
         mEdit.Click += (_, _) => OpenBrowserModesManagerDialog();
         menu.Items.Add(mEdit);
+
+        var mReset = new MenuItem { Header = "↺ Varsayılan Ayarlara Dön" };
+        mReset.Click += (_, _) => ResetToDefaultSettings();
+        menu.Items.Add(mReset);
+
         menu.PlacementTarget = ModeBtn;
         menu.IsOpen = true;
     }
 
-    public void ApplyBrowserMode(string modeId)
+    public void DeactivateBrowserMode()
     {
+        var d = App.Settings.Data;
+        if (string.IsNullOrWhiteSpace(d.ActiveBrowserModeId)) return;
+        d.ActiveBrowserModeId = "";
+        _focusAllowedHosts.Clear();
+        App.Settings.Save();
+        App.Settings.WriteSpeedDialHtml();
+
+        foreach (var w in App.OpenWindows)
+        {
+            w.ApplyEffectiveThemeForActiveTab(force: true);
+            w.UpdateModeButton();
+            w.RefreshOpenNewTabs();
+            w.CheckFocusBlockerForTab(w.ActiveTab);
+        }
+
+        ShowQuickToast("Aktif mod kapatıldı — mevcut teman korundu.");
+        App.ActivityLog.Log("MODE", "INFO", "Aktif tarayıcı modu kapatıldı (tema korundu).");
+    }
+
+    public void ResetToDefaultSettings()
+    {
+        var d = App.Settings.Data;
+        d.ActiveBrowserModeId = "";
+        d.SavedNormalMode = null;
+        d.WorkspaceThemes.Clear();
+        d.Theme = "Brave Nightly";
+        d.CustomAccent = "";
+        d.ShowBookmarksBar = true;
+        d.CompactMode = false;
+        d.EcoMode = false;
+        d.SoundPack = "cyber";
+        d.NewTabShowWarThunderSales = true;
+        d.NewTabShowWarThunderEvents = true;
+        d.NewTabShowWarThunderProfile = true;
+        _focusAllowedHosts.Clear();
+
+        App.Settings.Save();
+        App.ApplyTheme(d.Theme);
+        App.Settings.WriteSpeedDialHtml();
+
+        foreach (var w in App.OpenWindows)
+        {
+            w._compactModeActive = false;
+            w.BookmarksBarBorder.Visibility = Visibility.Visible;
+            w.SidebarRail.Visibility = d.ShowSidebarRail ? Visibility.Visible : Visibility.Collapsed;
+            w.RootGrid.RowDefinitions[1].Height = new GridLength(44);
+            foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(t != w.ActiveTab && !t.IsAudible);
+            w.ApplyEffectiveThemeForActiveTab(force: true);
+            w.UpdateModeButton();
+            w.RebuildTabStrips();
+            w.RefreshOpenNewTabs();
+            w.CheckFocusBlockerForTab(w.ActiveTab);
+        }
+
+        ShowQuickToast("↺ Varsayılan tema ve ayarlara dönüldü.");
+        App.ActivityLog.Log("MODE", "INFO", "Tarayıcı varsayılan tema ve ayarlara sıfırlandı.");
+    }
+
+    public void ApplyBrowserMode(string? modeId)
+    {
+        if (string.IsNullOrWhiteSpace(modeId))
+        {
+            DeactivateBrowserMode();
+            return;
+        }
         var d = App.Settings.Data;
         var target = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(modeId, StringComparison.OrdinalIgnoreCase));
         if (target == null) return;
 
-        bool leavingNormal = (d.ActiveBrowserModeId.Equals("normal", StringComparison.OrdinalIgnoreCase) || d.SavedNormalMode == null)
-                             && !target.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
-        if (leavingNormal)
-        {
-            d.SavedNormalMode = new NormalModeSnapshot
-            {
-                Theme = d.Theme,
-                ShowBookmarksBar = d.ShowBookmarksBar,
-                CompactMode = d.CompactMode,
-                SoundPack = d.SoundPack,
-                EcoMode = d.EcoMode,
-                NewTabShowWarThunderSales = d.NewTabShowWarThunderSales,
-                NewTabShowWarThunderEvents = d.NewTabShowWarThunderEvents,
-                NewTabShowWarThunderProfile = d.NewTabShowWarThunderProfile,
-                WorkspaceId = _activeWorkspaceId
-            };
-        }
-
         d.ActiveBrowserModeId = target.Id;
         _focusAllowedHosts.Clear();
 
-        if (target.Id.Equals("normal", StringComparison.OrdinalIgnoreCase) && d.SavedNormalMode != null)
-        {
-            var snap = d.SavedNormalMode;
-            d.Theme = snap.Theme;
-            d.ShowBookmarksBar = snap.ShowBookmarksBar;
-            d.CompactMode = snap.CompactMode;
-            d.SoundPack = snap.SoundPack;
-            d.EcoMode = snap.EcoMode;
-            d.NewTabShowWarThunderSales = snap.NewTabShowWarThunderSales;
-            d.NewTabShowWarThunderEvents = snap.NewTabShowWarThunderEvents;
-            d.NewTabShowWarThunderProfile = snap.NewTabShowWarThunderProfile;
-            if (!string.IsNullOrWhiteSpace(snap.WorkspaceId) && d.Workspaces.Any(w => w.Id == snap.WorkspaceId))
-                SwitchWorkspace(snap.WorkspaceId);
-        }
-        else
-        {
-            bool themeExists = !string.IsNullOrWhiteSpace(target.Theme) &&
-                (SettingsService.Themes.ContainsKey(target.Theme) || d.CustomThemes.Any(ct => ct.Name.Equals(target.Theme, StringComparison.OrdinalIgnoreCase)));
-            if (themeExists)
-                d.Theme = target.Theme;
-            d.ShowBookmarksBar = target.ShowBookmarksBar;
-            d.CompactMode = target.CompactMode;
-            if (target.MuteUiSounds) d.SoundPack = "off";
-            else if (d.SavedNormalMode != null && d.SoundPack == "off") d.SoundPack = d.SavedNormalMode.SoundPack;
-            d.EcoMode = target.EcoMode;
-            d.NewTabShowWarThunderSales = target.ShowWarThunderWidgets;
-            d.NewTabShowWarThunderEvents = target.ShowWarThunderWidgets;
-            d.NewTabShowWarThunderProfile = target.ShowWarThunderWidgets;
-            if (!string.IsNullOrWhiteSpace(target.TargetWorkspaceId) && d.Workspaces.Any(w => w.Id == target.TargetWorkspaceId))
-                SwitchWorkspace(target.TargetWorkspaceId);
-        }
+        if (SettingsService.ThemeExists(target.Theme))
+            d.Theme = target.Theme;
+
+        d.ShowBookmarksBar = target.ShowBookmarksBar;
+        d.CompactMode = target.CompactMode;
+        if (target.MuteUiSounds) d.SoundPack = "off";
+        else if (d.SoundPack == "off") d.SoundPack = "cyber";
+        d.EcoMode = target.EcoMode;
+        d.NewTabShowWarThunderSales = target.ShowWarThunderWidgets;
+        d.NewTabShowWarThunderEvents = target.ShowWarThunderWidgets;
+        d.NewTabShowWarThunderProfile = target.ShowWarThunderWidgets;
+
+        if (!string.IsNullOrWhiteSpace(target.TargetWorkspaceId) && d.Workspaces.Any(w => w.Id == target.TargetWorkspaceId))
+            SwitchWorkspace(target.TargetWorkspaceId);
 
         App.Settings.Save();
         App.ApplyTheme(d.Theme);
@@ -134,7 +196,7 @@ public partial class MainWindow
             w.SidebarRail.Visibility = (!d.CompactMode && d.ShowSidebarRail) ? Visibility.Visible : Visibility.Collapsed;
             w.RootGrid.RowDefinitions[1].Height = new GridLength(d.CompactMode ? 36 : 44);
             foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(d.EcoMode || (t != w.ActiveTab && !t.IsAudible));
-            w.ApplyEffectiveThemeForActiveTab();
+            w.ApplyEffectiveThemeForActiveTab(force: true);
             w.UpdateModeButton();
             w.RebuildTabStrips();
             w.RefreshOpenNewTabs();
@@ -152,11 +214,11 @@ public partial class MainWindow
 
         if (!string.IsNullOrEmpty(gameName))
         {
-            // Remember current mode only if not already in "fun" mode
-            if (!d.ActiveBrowserModeId.Equals("fun", StringComparison.OrdinalIgnoreCase))
+            var funMode = d.BrowserModes.FirstOrDefault(m => m.Id.Equals("fun", StringComparison.OrdinalIgnoreCase) || m.EcoMode);
+            if (funMode != null && !d.ActiveBrowserModeId.Equals(funMode.Id, StringComparison.OrdinalIgnoreCase))
             {
-                _preAutoGameModeId = d.ActiveBrowserModeId;
-                ApplyBrowserMode("fun");
+                _preAutoGameModeId = d.ActiveBrowserModeId ?? "";
+                ApplyBrowserMode(funMode.Id);
             }
             // Immediately suspend non-audible background tabs for maximum FPS!
             foreach (var w in App.OpenWindows)
@@ -170,15 +232,15 @@ public partial class MainWindow
             ShowQuickToast($"{gameName} algılandı — Otomatik Oyun ve Eko Modu aktif.");
             App.ActivityLog.Log("GAME", "INFO", $"Oyun algılandı ({gameName}): Otomatik Oyun & Eko Modu etkinleştirildi.");
         }
-        else if (!string.IsNullOrEmpty(_preAutoGameModeId))
+        else if (_preAutoGameModeId != null)
         {
             var restoreId = _preAutoGameModeId;
             _preAutoGameModeId = null;
-            if (d.ActiveBrowserModeId.Equals("fun", StringComparison.OrdinalIgnoreCase))
-            {
+            if (string.IsNullOrEmpty(restoreId))
+                DeactivateBrowserMode();
+            else
                 ApplyBrowserMode(restoreId);
-                ShowQuickToast("Oyun kapandı — önceki tarayıcı moduna dönüldü.");
-            }
+            ShowQuickToast("Oyun kapandı — önceki tarayıcı durumuna dönüldü.");
         }
     }
 
@@ -186,7 +248,7 @@ public partial class MainWindow
     {
         if (tab == null || tab != ActiveTab) { FocusBlockPopup.IsOpen = false; return; }
         var mode = App.Settings.GetActiveBrowserMode();
-        if (!mode.FocusBlockerEnabled || mode.FocusBlockDomains == null || mode.FocusBlockDomains.Count == 0)
+        if (mode == null || !mode.FocusBlockerEnabled || mode.FocusBlockDomains == null || mode.FocusBlockDomains.Count == 0)
         {
             FocusBlockPopup.IsOpen = false;
             return;
@@ -236,7 +298,7 @@ public partial class MainWindow
     private void FocusBlockSwitchNormal_Click(object sender, RoutedEventArgs e)
     {
         FocusBlockPopup.IsOpen = false;
-        ApplyBrowserMode("normal");
+        DeactivateBrowserMode();
     }
 
     private void FocusBlockAllowOnce_Click(object sender, RoutedEventArgs e)
@@ -807,176 +869,415 @@ public partial class MainWindow
         }
     }
 
+    private Window? _browserModesStudioWin;
+
     private void OpenBrowserModesManagerDialog()
     {
+        if (_browserModesStudioWin != null && _browserModesStudioWin.IsLoaded)
+        {
+            if (_browserModesStudioWin.WindowState == WindowState.Minimized)
+                _browserModesStudioWin.WindowState = WindowState.Normal;
+            _browserModesStudioWin.Activate();
+            _browserModesStudioWin.Focus();
+            return;
+        }
+
+        static SolidColorBrush SafeBrush(string hex, string fallback = "#7C3AED")
+        {
+            try { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); }
+            catch { return new SolidColorBrush((Color)ColorConverter.ConvertFromString(fallback)); }
+        }
+
         var dlg = new Window
         {
             Owner = this,
             Title = "Aether — Tarayıcı Modları Stüdyosu",
-            Width = 690,
-            Height = 560,
-            ResizeMode = ResizeMode.NoResize,
+            Width = 790,
+            Height = 620,
+            MinWidth = 720,
+            MinHeight = 540,
+            ResizeMode = ResizeMode.CanResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = (Brush)Application.Current.Resources["BgBrush"],
             Foreground = Brushes.White
         };
+        dlg.SetResourceReference(Control.BackgroundProperty, "BgBrush");
+        _browserModesStudioWin = dlg;
+        dlg.Closed += (_, _) => _browserModesStudioWin = null;
 
-        var root = new Grid { Margin = new Thickness(16) };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+        var root = new Grid { Margin = new Thickness(18) };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Left: mode list + add button
-        var leftDock = new DockPanel { Margin = new Thickness(0, 0, 14, 0) };
+        // Left: header + mode list + New Mode + Reset to Defaults
+        var leftDock = new DockPanel { Margin = new Thickness(0, 0, 16, 0) };
+
+        var leftHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        leftHeader.Children.Add(new TextBlock
+        {
+            Text = "Özel Modlarım",
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var countBadge = new Border
+        {
+            Background = (Brush)Application.Current.Resources["CardBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 2, 8, 2),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var countLbl = new TextBlock { FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)) };
+        countBadge.Child = countLbl;
+        DockPanel.SetDock(countBadge, Dock.Right);
+        leftHeader.Children.Add(countBadge);
+        DockPanel.SetDock(leftHeader, Dock.Top);
+        leftDock.Children.Add(leftHeader);
+
+        var leftFooter = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         var newModeBtn = new Button
         {
             Style = (Style)Application.Current.Resources["PillButton"],
-            Content = "+ Yeni Mod Ekle",
-            Height = 32,
-            Margin = new Thickness(0, 8, 0, 0),
+            Content = "+ Yeni Mod Oluştur",
+            Height = 34,
+            Margin = new Thickness(0, 0, 0, 8),
             Background = (Brush)Application.Current.Resources["Accent1Brush"],
             Foreground = Brushes.White,
             BorderThickness = new Thickness(0),
             FontWeight = FontWeights.SemiBold
         };
-        DockPanel.SetDock(newModeBtn, Dock.Bottom);
-        leftDock.Children.Add(newModeBtn);
+        var resetDefaultsBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Content = "↺ Varsayılan Ayarlara Dön",
+            Height = 32,
+            Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+            ToolTip = "Aktif modu kapatır ve tarayıcıyı varsayılan tema ile ayarlara sıfırlar"
+        };
+        leftFooter.Children.Add(newModeBtn);
+        leftFooter.Children.Add(resetDefaultsBtn);
+        DockPanel.SetDock(leftFooter, Dock.Bottom);
+        leftDock.Children.Add(leftFooter);
 
         var modeList = new ListBox
         {
-            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
-            BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
-            BorderThickness = new Thickness(1),
-            Foreground = Brushes.White
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = Brushes.White,
+            Padding = new Thickness(4)
         };
-        leftDock.Children.Add(modeList);
+        ScrollViewer.SetHorizontalScrollBarVisibility(modeList, ScrollBarVisibility.Disabled);
+        var modeListBorder = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            ClipToBounds = true,
+            Child = modeList
+        };
+        modeListBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        modeListBorder.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+        leftDock.Children.Add(modeListBorder);
         Grid.SetColumn(leftDock, 0);
         root.Children.Add(leftDock);
 
-        // Right: editor panel
+        // Right: editor scroll
         var editorScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var editorPanel = new StackPanel();
+        var editorPanel = new StackPanel { Margin = new Thickness(0, 0, 4, 0) };
         editorScroll.Content = editorPanel;
         Grid.SetColumn(editorScroll, 1);
         root.Children.Add(editorScroll);
 
-        BrowserModeDef? selectedMode = App.Settings.GetActiveBrowserMode();
+        BrowserModeDef? selectedMode = App.Settings.GetActiveBrowserMode() ?? App.Settings.Data.BrowserModes.FirstOrDefault();
+        bool suppressSelect = false;
+
+        Border MakeInputBox(TextBox tb, Thickness margin = default)
+        {
+            tb.Background = Brushes.Transparent;
+            tb.BorderThickness = new Thickness(0);
+            tb.Foreground = Brushes.White;
+            tb.CaretBrush = Brushes.White;
+            tb.VerticalContentAlignment = VerticalAlignment.Center;
+            var b = new Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Height = tb.Height > 0 ? tb.Height : 34,
+                Margin = margin,
+                Child = tb
+            };
+            b.SetResourceReference(Border.BackgroundProperty, "BgBrush");
+            b.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+            tb.GotKeyboardFocus += (_, _) => b.SetResourceReference(Border.BorderBrushProperty, "AccentBrightBrush");
+            tb.LostKeyboardFocus += (_, _) => b.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+            return b;
+        }
+
+        Border MakeCard(string heading, UIElement body)
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = heading,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            sp.Children.Add(body);
+            var card = new Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(16),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = sp
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+            return card;
+        }
 
         void PopulateList(string? selectId = null)
         {
-            modeList.Items.Clear();
+            suppressSelect = true;
+            try
+            {
+                modeList.Items.Clear();
+                countLbl.Text = $"{App.Settings.Data.BrowserModes.Count} mod";
+                var activeId = App.Settings.Data.ActiveBrowserModeId ?? "";
+
             foreach (var m in App.Settings.Data.BrowserModes)
             {
-                bool isAct = m.Id.Equals(App.Settings.Data.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase);
+                bool isAct = m.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase);
+                var th = SettingsService.GetTheme(SettingsService.ThemeExists(m.Theme) ? m.Theme : App.Settings.Data.Theme);
+
+                var itemGrid = new Grid { Margin = new Thickness(2, 2, 2, 2) };
+                itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                itemGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var dot = new Border
+                {
+                    Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
+                    Background = SafeBrush(th.AccentBright),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0)
+                };
+                Grid.SetColumn(dot, 0);
+                itemGrid.Children.Add(dot);
+
+                var txtStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                txtStack.Children.Add(new TextBlock
+                {
+                    Text = $"{m.Icon} {m.Name}",
+                    Foreground = isAct ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.White,
+                    FontWeight = isAct ? FontWeights.SemiBold : FontWeights.Normal,
+                    FontSize = 13,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                var subText = string.IsNullOrWhiteSpace(m.Theme) ? "Mevcut Temayı Koru" : m.Theme;
+                txtStack.Children.Add(new TextBlock
+                {
+                    Text = subText,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    FontSize = 10.5,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                Grid.SetColumn(txtStack, 1);
+                itemGrid.Children.Add(txtStack);
+
+                if (isAct)
+                {
+                    var badge = new Border
+                    {
+                        Background = SafeBrush(th.Accent1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(6, 2, 6, 2),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(6, 0, 0, 0),
+                        Child = new TextBlock { Text = "AKTİF", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
+                    };
+                    Grid.SetColumn(badge, 2);
+                    itemGrid.Children.Add(badge);
+                }
+
                 var li = new ListBoxItem
                 {
-                    Content = $"{m.Icon} {m.Name}" + (isAct ? "  ●" : ""),
+                    Content = itemGrid,
                     Tag = m,
-                    Padding = new Thickness(10, 8, 10, 8),
-                    Foreground = isAct ? (Brush)Application.Current.Resources["AccentBrightBrush"] : Brushes.White,
-                    FontWeight = isAct ? FontWeights.SemiBold : FontWeights.Normal
+                    Padding = new Thickness(8, 7, 8, 7),
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch
                 };
                 modeList.Items.Add(li);
                 if (m.Id.Equals(selectId ?? selectedMode?.Id, StringComparison.OrdinalIgnoreCase))
                     modeList.SelectedItem = li;
             }
+            }
+            finally { suppressSelect = false; }
         }
 
-        void RenderEditor(BrowserModeDef m)
+        void RenderEditor(BrowserModeDef? m)
         {
             editorPanel.Children.Clear();
-            bool isNormal = m.Id.Equals("normal", StringComparison.OrdinalIgnoreCase);
-
-            var titleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            titleRow.Children.Add(new TextBlock
+            if (m == null)
             {
-                Text = $"{m.Icon} {m.Name}",
-                FontSize = 16,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            var applyNowBtn = new Button
-            {
-                Style = (Style)Application.Current.Resources["PillButton"],
-                Content = "Bu Moda Geç",
-                Height = 28,
-                Padding = new Thickness(12, 0, 12, 0),
-                Background = (Brush)Application.Current.Resources["Accent1Brush"],
-                Foreground = Brushes.White,
-                BorderThickness = new Thickness(0),
-                FontWeight = FontWeights.SemiBold
-            };
-            DockPanel.SetDock(applyNowBtn, Dock.Right);
-            applyNowBtn.Click += (_, _) =>
-            {
-                ApplyBrowserMode(m.Id);
-                PopulateList(m.Id);
-            };
-            titleRow.Children.Add(applyNowBtn);
-            editorPanel.Children.Add(titleRow);
-
-            if (isNormal)
-            {
-                editorPanel.Children.Add(new TextBlock
+                var emptyCard = new Border
                 {
-                    Text = "Normal mod, tarayıcının kendi standart ayarlarını (tema, duvar kağıdı, widget'lar, yer imi çubuğu ve sesler) korur. Başka bir moda geçip tekrar Normal'e döndüğünde tüm varsayılan ayarların eksiksiz geri yüklenir.",
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                    FontSize = 12.5,
-                    Margin = new Thickness(0, 6, 0, 0)
-                });
+                    Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+                    BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(14),
+                    Padding = new Thickness(28),
+                    Margin = new Thickness(0, 20, 0, 0)
+                };
+                var es = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                es.Children.Add(new TextBlock { Text = "✧", FontSize = 32, HorizontalAlignment = HorizontalAlignment.Center, Foreground = (Brush)Application.Current.Resources["AccentBrightBrush"] });
+                es.Children.Add(new TextBlock { Text = "Henüz bir özel mod seçili değil", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 6) });
+                es.Children.Add(new TextBlock { Text = "Sol alttaki '+ Yeni Mod Oluştur' butonuna tıklayarak kendine özel tema, çalışma alanı, performans ve odak kuralları içeren modlar yaratabilirsin.", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 12.5, MaxWidth = 380 });
+                emptyCard.Child = es;
+                editorPanel.Children.Add(emptyCard);
                 return;
             }
 
-            // Icon + Name
-            var nameGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+            bool isActive = m.Id.Equals(App.Settings.Data.ActiveBrowserModeId, StringComparison.OrdinalIgnoreCase);
+            var previewTheme = SettingsService.GetTheme(SettingsService.ThemeExists(m.Theme) ? m.Theme : App.Settings.Data.Theme);
+
+            // Live Preview Banner
+            var banner = new Border
+            {
+                Background = SafeBrush(previewTheme.Surface),
+                BorderBrush = SafeBrush(previewTheme.AccentBright),
+                BorderThickness = new Thickness(1.5),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 14, 16, 14),
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            var bannerDock = new DockPanel();
+            var toggleActiveBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = isActive ? "✕ Modu Kapat" : "▶ Aktif Et",
+                Height = 32,
+                Padding = new Thickness(14, 0, 14, 0),
+                Background = isActive ? (Brush)Application.Current.Resources["CardBrush"] : SafeBrush(previewTheme.Accent1),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(isActive ? 1 : 0),
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(toggleActiveBtn, Dock.Right);
+            toggleActiveBtn.Click += (_, _) =>
+            {
+                if (isActive) DeactivateBrowserMode();
+                else ApplyBrowserMode(m.Id);
+                PopulateList(m.Id);
+                RenderEditor(m);
+            };
+            bannerDock.Children.Add(toggleActiveBtn);
+
+            var bannerTitle = new TextBlock
+            {
+                Text = $"{m.Icon} {m.Name}",
+                FontSize = 17,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White
+            };
+            var bannerSub = new TextBlock
+            {
+                Text = (isActive ? "● Şu an aktif  •  " : "Pasif  •  ") + (string.IsNullOrWhiteSpace(m.Theme) ? "Mevcut Temayı Koru" : $"Tema: {m.Theme}"),
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            var bannerLeft = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            bannerLeft.Children.Add(bannerTitle);
+            bannerLeft.Children.Add(bannerSub);
+            bannerDock.Children.Add(bannerLeft);
+            banner.Child = bannerDock;
+            editorPanel.Children.Add(banner);
+
+            // Card 1: Identity & Appearance
+            var idPanel = new StackPanel();
+            var nameGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
             nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var iconBox = new TextBox
             {
-                Text = m.Icon, Height = 30, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 8, 0),
-                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
-                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+                Text = m.Icon, Height = 34, Padding = new Thickness(4, 0, 4, 0),
+                TextAlignment = TextAlignment.Center, FontSize = 15
             };
             var nameBox = new TextBox
             {
-                Text = m.Name, Height = 30, Padding = new Thickness(8, 4, 8, 4),
-                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
-                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+                Text = m.Name, Height = 34, Padding = new Thickness(10, 0, 10, 0), FontSize = 13
             };
-            Grid.SetColumn(iconBox, 0); Grid.SetColumn(nameBox, 1);
-            nameGrid.Children.Add(iconBox); nameGrid.Children.Add(nameBox);
-            editorPanel.Children.Add(new TextBlock { Text = "Simge & Mod Adı", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
-            editorPanel.Children.Add(nameGrid);
+            iconBox.TextChanged += (_, _) => bannerTitle.Text = $"{(string.IsNullOrWhiteSpace(iconBox.Text) ? "✧" : iconBox.Text.Trim())} {(string.IsNullOrWhiteSpace(nameBox.Text) ? "Özel Mod" : nameBox.Text)}";
+            nameBox.TextChanged += (_, _) => bannerTitle.Text = $"{(string.IsNullOrWhiteSpace(iconBox.Text) ? "✧" : iconBox.Text.Trim())} {(string.IsNullOrWhiteSpace(nameBox.Text) ? "Özel Mod" : nameBox.Text)}";
+            var iconWrap = MakeInputBox(iconBox, new Thickness(0, 0, 8, 0));
+            var nameWrap = MakeInputBox(nameBox);
+            Grid.SetColumn(iconWrap, 0); Grid.SetColumn(nameWrap, 1);
+            nameGrid.Children.Add(iconWrap); nameGrid.Children.Add(nameWrap);
+            idPanel.Children.Add(nameGrid);
 
-            // Theme selector
-            editorPanel.Children.Add(new TextBlock { Text = "Tema", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            // Quick icon chips
+            var chipWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+            foreach (var ic in new[] { "◈", "⟐", "❖", "✧", "🌙", "⚡", "🎯", "🎨", "🎧", "🛡" })
+            {
+                var glyph = ic;
+                var chip = new Button
+                {
+                    Style = (Style)Application.Current.Resources["PillButton"],
+                    Content = glyph, Width = 30, Height = 26, Padding = new Thickness(0), Margin = new Thickness(0, 0, 5, 4),
+                    FontSize = 12
+                };
+                chip.Click += (_, _) => { iconBox.Text = glyph; bannerTitle.Text = $"{glyph} {nameBox.Text}"; };
+                chipWrap.Children.Add(chip);
+            }
+            idPanel.Children.Add(chipWrap);
+
+            // Theme + Workspace 2-column row
+            var twGrid = new Grid();
+            twGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            twGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            twGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var themeCol = new StackPanel();
+            themeCol.Children.Add(new TextBlock { Text = "Mod Teması", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
             var themeCombo = new ComboBox
             {
-                Height = 30, Margin = new Thickness(0, 0, 0, 10),
-                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White,
+                Height = 32,
+                Background = (Brush)Application.Current.Resources["BgBrush"], Foreground = Brushes.White,
                 BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
             };
             themeCombo.Items.Add("Mevcut Temayı Koru");
             foreach (var tk in SettingsService.Themes.Keys) themeCombo.Items.Add(tk);
             foreach (var ct in App.Settings.Data.CustomThemes)
                 if (!SettingsService.Themes.ContainsKey(ct.Name)) themeCombo.Items.Add(ct.Name);
-            bool hasMatch = !string.IsNullOrWhiteSpace(m.Theme) &&
-                (SettingsService.Themes.ContainsKey(m.Theme) || App.Settings.Data.CustomThemes.Any(ct => ct.Name.Equals(m.Theme, StringComparison.OrdinalIgnoreCase)));
-            themeCombo.SelectedItem = hasMatch ? m.Theme : "Mevcut Temayı Koru";
-            editorPanel.Children.Add(themeCombo);
+            themeCombo.SelectedItem = SettingsService.ThemeExists(m.Theme) ? m.Theme : "Mevcut Temayı Koru";
+            themeCombo.SelectionChanged += (_, _) =>
+            {
+                var chosen = themeCombo.SelectedItem as string ?? "";
+                var pt = SettingsService.GetTheme(chosen == "Mevcut Temayı Koru" ? App.Settings.Data.Theme : chosen);
+                banner.Background = SafeBrush(pt.Surface);
+                banner.BorderBrush = SafeBrush(pt.AccentBright);
+                if (!isActive) toggleActiveBtn.Background = SafeBrush(pt.Accent1);
+                bannerSub.Text = (isActive ? "● Şu an aktif  •  " : "Pasif  •  ") + (chosen == "Mevcut Temayı Koru" ? "Mevcut Temayı Koru" : $"Tema: {chosen}");
+            };
+            themeCol.Children.Add(themeCombo);
+            Grid.SetColumn(themeCol, 0);
+            twGrid.Children.Add(themeCol);
 
-            // Target Workspace
-            editorPanel.Children.Add(new TextBlock { Text = "Otomatik Çalışma Alanı", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            var wsCol = new StackPanel();
+            wsCol.Children.Add(new TextBlock { Text = "Otomatik Çalışma Alanı", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
             var wsCombo = new ComboBox
             {
-                Height = 30, Margin = new Thickness(0, 0, 0, 12),
-                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White,
+                Height = 32,
+                Background = (Brush)Application.Current.Resources["BgBrush"], Foreground = Brushes.White,
                 BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
             };
             wsCombo.Items.Add(new ComboBoxItem { Content = "Değiştirme (Mevcut Alan)", Tag = "" });
-            int wsSelIdx = 0;
-            int wi = 1;
+            int wsSelIdx = 0, wi = 1;
             foreach (var ws in App.Settings.Data.Workspaces)
             {
                 wsCombo.Items.Add(new ComboBoxItem { Content = $"{ws.Icon} {ws.Name}", Tag = ws.Id });
@@ -984,47 +1285,58 @@ public partial class MainWindow
                 wi++;
             }
             wsCombo.SelectedIndex = wsSelIdx;
-            editorPanel.Children.Add(wsCombo);
+            wsCol.Children.Add(wsCombo);
+            Grid.SetColumn(wsCol, 2);
+            twGrid.Children.Add(wsCol);
+            idPanel.Children.Add(twGrid);
+            editorPanel.Children.Add(MakeCard("KİMLİK & GÖRÜNÜM", idPanel));
 
+            // Card 2: Behavior & Performance
+            var behPanel = new StackPanel();
             CheckBox MakeChk(string label, bool val) => new()
             {
-                Content = label, IsChecked = val, Foreground = Brushes.White, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 7)
+                Content = label, IsChecked = val, Foreground = Brushes.White, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 8)
             };
             var chkNoLiveBg = MakeChk("Canlı Duvar Kağıdını Gizle (Sade / Ofis Arka Planı)", m.DisableLiveWallpaper);
-            var chkWt = MakeChk("War Thunder Widget'larını Göster", m.ShowWarThunderWidgets);
             var chkBm = MakeChk("Yer İmleri Çubuğunu Göster", m.ShowBookmarksBar);
-            var chkCompact = MakeChk("Kompakt Modu Aç (Üst Araç Çubuğunu Gizle)", m.CompactMode);
+            var chkCompact = MakeChk("Kompakt Modu Aç (Üst Araç Çubuğunu Daralt)", m.CompactMode);
             var chkMuteUi = MakeChk("Arayüz Seslerini Sustur", m.MuteUiSounds);
             var chkEco = MakeChk("Eko / Düşük RAM ve GPU Modunu Aç (Oyunlar için)", m.EcoMode);
-            var chkFocus = MakeChk("Odak Korumasını Aç (Dikkat Dağıtıcı Site Uyarısı)", m.FocusBlockerEnabled);
-            editorPanel.Children.Add(chkNoLiveBg);
-            editorPanel.Children.Add(chkWt);
-            editorPanel.Children.Add(chkBm);
-            editorPanel.Children.Add(chkCompact);
-            editorPanel.Children.Add(chkMuteUi);
-            editorPanel.Children.Add(chkEco);
-            editorPanel.Children.Add(chkFocus);
+            var chkWt = MakeChk("War Thunder Widget'larını Göster", m.ShowWarThunderWidgets);
+            behPanel.Children.Add(chkNoLiveBg);
+            behPanel.Children.Add(chkBm);
+            behPanel.Children.Add(chkCompact);
+            behPanel.Children.Add(chkMuteUi);
+            behPanel.Children.Add(chkEco);
+            behPanel.Children.Add(chkWt);
+            editorPanel.Children.Add(MakeCard("DAVRANIŞ & PERFORMANS", behPanel));
 
-            editorPanel.Children.Add(new TextBlock { Text = "Odak Koruması Siteleri (virgülle ayırın)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 4, 0, 4) });
+            // Card 3: Focus Protection
+            var focPanel = new StackPanel();
+            var chkFocus = MakeChk("Odak Korumasını Aç (Dikkat Dağıtıcı Site Uyarısı)", m.FocusBlockerEnabled);
+            focPanel.Children.Add(chkFocus);
+            focPanel.Children.Add(new TextBlock { Text = "Engellenecek Siteler (virgülle ayırın)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 2, 0, 4) });
             var domainsBox = new TextBox
             {
                 Text = string.Join(", ", m.FocusBlockDomains ?? []),
-                Height = 30, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 0, 14),
-                Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, CaretBrush = Brushes.White,
-                BorderBrush = (Brush)Application.Current.Resources["LineBrush"]
+                Height = 34, Padding = new Thickness(10, 0, 10, 0), FontSize = 12.5
             };
-            editorPanel.Children.Add(domainsBox);
+            focPanel.Children.Add(MakeInputBox(domainsBox));
+            editorPanel.Children.Add(MakeCard("ODAK KORUMASI", focPanel));
 
-            var actionRow = new StackPanel { Orientation = Orientation.Horizontal };
+            // Action Bar
+            var actionRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8) };
+            var leftActions = new StackPanel { Orientation = Orientation.Horizontal };
+
             var saveBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["PillButton"],
-                Content = "Kaydet ve Uygula", Height = 32, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 8, 0),
+                Content = "✓ Kaydet ve Uygula", Height = 34, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, 0, 8, 0),
                 Background = (Brush)Application.Current.Resources["Accent1Brush"], Foreground = Brushes.White, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold
             };
             saveBtn.Click += (_, _) =>
             {
-                m.Icon = string.IsNullOrWhiteSpace(iconBox.Text) ? "✨" : iconBox.Text.Trim();
+                m.Icon = string.IsNullOrWhiteSpace(iconBox.Text) ? "✧" : iconBox.Text.Trim();
                 m.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "Özel Mod" : nameBox.Text.Trim();
                 var th = themeCombo.SelectedItem as string ?? "";
                 m.Theme = th == "Mevcut Temayı Koru" ? "" : th;
@@ -1044,33 +1356,69 @@ public partial class MainWindow
                 App.Settings.Save();
                 ApplyBrowserMode(m.Id);
                 PopulateList(m.Id);
+                RenderEditor(m);
             };
-            actionRow.Children.Add(saveBtn);
+            leftActions.Children.Add(saveBtn);
 
-            if (!m.IsBuiltIn)
+            var dupBtn = new Button
             {
-                var delBtn = new Button
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = "⧉ Kopyala", Height = 34, Padding = new Thickness(12, 0, 12, 0)
+            };
+            dupBtn.Click += (_, _) =>
+            {
+                var copy = new BrowserModeDef
                 {
-                    Style = (Style)Application.Current.Resources["PillButton"],
-                    Content = "Modu Sil", Height = 32, Padding = new Thickness(12, 0, 12, 0)
+                    Id = "mode_" + Guid.NewGuid().ToString("N")[..6],
+                    Name = m.Name + " (Kopya)",
+                    Icon = m.Icon,
+                    Theme = m.Theme,
+                    DisableLiveWallpaper = m.DisableLiveWallpaper,
+                    ShowWarThunderWidgets = m.ShowWarThunderWidgets,
+                    ShowBookmarksBar = m.ShowBookmarksBar,
+                    CompactMode = m.CompactMode,
+                    MuteUiSounds = m.MuteUiSounds,
+                    EcoMode = m.EcoMode,
+                    TargetWorkspaceId = m.TargetWorkspaceId,
+                    FocusBlockerEnabled = m.FocusBlockerEnabled,
+                    FocusBlockDomains = [.. (m.FocusBlockDomains ?? [])],
+                    IsBuiltIn = false
                 };
-                delBtn.Click += (_, _) =>
-                {
-                    bool wasActive = App.Settings.Data.ActiveBrowserModeId.Equals(m.Id, StringComparison.OrdinalIgnoreCase);
-                    App.Settings.Data.BrowserModes.Remove(m);
-                    App.Settings.Save();
-                    if (wasActive) ApplyBrowserMode("normal");
-                    selectedMode = App.Settings.GetActiveBrowserMode();
-                    PopulateList(selectedMode.Id);
-                    RenderEditor(selectedMode);
-                };
-                actionRow.Children.Add(delBtn);
-            }
+                App.Settings.Data.BrowserModes.Add(copy);
+                App.Settings.Save();
+                selectedMode = copy;
+                PopulateList(copy.Id);
+                RenderEditor(copy);
+            };
+            leftActions.Children.Add(dupBtn);
+
+            var delBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = "🗑 Modu Sil", Height = 34, Padding = new Thickness(14, 0, 14, 0),
+                Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0)
+            };
+            DockPanel.SetDock(delBtn, Dock.Right);
+            delBtn.Click += (_, _) =>
+            {
+                bool wasActive = App.Settings.Data.ActiveBrowserModeId.Equals(m.Id, StringComparison.OrdinalIgnoreCase);
+                App.Settings.Data.BrowserModes.Remove(m);
+                App.Settings.Save();
+                if (wasActive) DeactivateBrowserMode();
+                selectedMode = App.Settings.Data.BrowserModes.FirstOrDefault();
+                PopulateList(selectedMode?.Id);
+                RenderEditor(selectedMode);
+            };
+            actionRow.Children.Add(delBtn);
+            actionRow.Children.Add(leftActions);
             editorPanel.Children.Add(actionRow);
         }
 
         modeList.SelectionChanged += (_, _) =>
         {
+            if (suppressSelect) return;
             if (modeList.SelectedItem is ListBoxItem li && li.Tag is BrowserModeDef m)
             {
                 selectedMode = m;
@@ -1083,9 +1431,9 @@ public partial class MainWindow
             var created = new BrowserModeDef
             {
                 Id = "mode_" + Guid.NewGuid().ToString("N")[..6],
-                Name = "Yeni Mod",
-                Icon = "🌙",
-                Theme = "",
+                Name = $"Özel Mod {App.Settings.Data.BrowserModes.Count + 1}",
+                Icon = "✧",
+                Theme = App.Settings.Data.Theme,
                 IsBuiltIn = false
             };
             App.Settings.Data.BrowserModes.Add(created);
@@ -1095,10 +1443,17 @@ public partial class MainWindow
             RenderEditor(created);
         };
 
-        PopulateList(selectedMode.Id);
+        resetDefaultsBtn.Click += (_, _) =>
+        {
+            ResetToDefaultSettings();
+            PopulateList(selectedMode?.Id);
+            RenderEditor(selectedMode);
+        };
+
+        PopulateList(selectedMode?.Id);
         RenderEditor(selectedMode);
         dlg.Content = root;
-        dlg.ShowDialog();
+        dlg.Show();
     }
 
     private void UpdateWorkspaceButton()
@@ -1263,14 +1618,9 @@ public partial class MainWindow
         UpdateWorkspaceButton();
         App.ActivityLog.Log("TAB", "INFO", $"Çalışma alanı değiştirildi: {workspaceId}");
 
-        // Apply per-workspace custom theme if configured!
-        if (App.Settings.Data.WorkspaceThemes.TryGetValue(workspaceId, out var wsTheme) && !string.IsNullOrWhiteSpace(wsTheme))
-        {
-            App.Settings.Data.Theme = wsTheme;
-            App.Settings.Save();
-            App.ApplyTheme(wsTheme);
-            ApplyAestheticPreferences();
-        }
+        // Non-destructive effective theme refresh (never overwrites user's global theme or active mode theme!)
+        ApplyEffectiveThemeForActiveTab(force: true);
+        ApplyAestheticPreferences();
 
         int firstInWs = _tabs.FindIndex(t => t.WorkspaceId == workspaceId);
         if (firstInWs >= 0) SwitchToTab(firstInWs);
@@ -2396,7 +2746,9 @@ public partial class MainWindow
                 };
                 themeCombo.Items.Add("Tarayıcı Varsayılanı");
                 foreach (var tk in SettingsService.Themes.Keys) themeCombo.Items.Add(tk);
-                themeCombo.SelectedItem = string.IsNullOrWhiteSpace(def.Theme) || !SettingsService.Themes.ContainsKey(def.Theme)
+                foreach (var ct in App.Settings.Data.CustomThemes)
+                    if (!SettingsService.Themes.ContainsKey(ct.Name)) themeCombo.Items.Add(ct.Name);
+                themeCombo.SelectedItem = string.IsNullOrWhiteSpace(def.Theme) || !SettingsService.ThemeExists(def.Theme)
                     ? "Tarayıcı Varsayılanı"
                     : def.Theme;
                 themeCombo.SelectionChanged += (_, _) =>
@@ -2617,8 +2969,305 @@ public partial class MainWindow
                 if (t.IsSleeping) t.WakeTab(); else t.SleepTab();
                 RebuildTabStrips();
             }));
+    public void OpenOrFocusUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        static string Norm(string u)
+        {
+            var s = (u ?? "").Trim();
+            int hash = s.IndexOf('#');
+            if (hash >= 0) s = s[..hash];
+            return s.TrimEnd('/').ToLowerInvariant();
+        }
+        var target = Norm(url);
+        foreach (var win in App.OpenWindows)
+        {
+            for (int i = 0; i < win._tabs.Count; i++)
+            {
+                var t = win._tabs[i];
+                if (Norm(t.CurrentUrl) == target)
+                {
+                    if (win.WindowState == WindowState.Minimized) win.WindowState = WindowState.Normal;
+                    win.Activate();
+                    if (t.WorkspaceId != win._activeWorkspaceId)
+                        win.SwitchWorkspace(t.WorkspaceId);
+                    win.SwitchToTab(i);
+                    win.RebuildTabStrips();
+                    return;
+                }
+            }
+        }
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        AddNewTab(url, switchTo: true);
+    }
+
+    private Window? _customWidgetsWin;
+
+    public void OpenCustomWidgetsManagerDialog()
+    {
+        if (_customWidgetsWin != null && _customWidgetsWin.IsLoaded)
+        {
+            if (_customWidgetsWin.WindowState == WindowState.Minimized) _customWidgetsWin.WindowState = WindowState.Normal;
+            _customWidgetsWin.Activate();
+            return;
+        }
+
+        var dlg = new Window
+        {
+            Owner = this,
+            Title = "Aether — Özel Widget & GitHub Yöneticisi",
+            Width = 740,
+            Height = 560,
+            MinWidth = 660,
+            MinHeight = 480,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Foreground = Brushes.White
+        };
+        dlg.SetResourceReference(Control.BackgroundProperty, "BgBrush");
+        _customWidgetsWin = dlg;
+        dlg.Closed += (_, _) => _customWidgetsWin = null;
+
+        void SyncNewTabs()
+        {
+            App.Settings.Save();
+            App.Settings.WriteSpeedDialHtml();
+            foreach (var w in App.OpenWindows) w.RefreshOpenNewTabs();
+        }
+
+        var root = new DockPanel { Margin = new Thickness(16) };
+
+        // Top: GitHub Repos Widget quick config bar
+        var ghBar = new Border
+        {
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 12)
+        };
+        ghBar.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        ghBar.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+        var ghDock = new DockPanel();
+        var ghChk = new CheckBox
+        {
+            Content = "⌘ GitHub Repoları Widget'ını Göster",
+            IsChecked = App.Settings.Data.NewTabShowGitHubRepos,
+            Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
+        };
+        var ghSaveBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Content = "Kaydet", Height = 28, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(6, 0, 0, 0)
+        };
+        var ghUserBox = new TextBox
+        {
+            Text = App.Settings.Data.GitHubReposUsername ?? "",
+            Width = 190, Height = 28, Padding = new Thickness(8, 3, 8, 3),
+            Foreground = Brushes.White, CaretBrush = Brushes.White, VerticalContentAlignment = VerticalAlignment.Center,
+            ToolTip = "GitHub kullanıcı adı (örn. octocat)"
+        };
+        ghUserBox.SetResourceReference(Control.BackgroundProperty, "BgBrush");
+        ghUserBox.SetResourceReference(Control.BorderBrushProperty, "LineBrush");
+        ghSaveBtn.Click += (_, _) =>
+        {
+            App.Settings.Data.NewTabShowGitHubRepos = ghChk.IsChecked == true;
+            App.Settings.Data.GitHubReposUsername = (ghUserBox.Text ?? "").Trim().TrimStart('@');
+            SyncNewTabs();
+            ShowQuickToast("GitHub widget ayarları güncellendi.");
+        };
+        ghChk.Checked += (_, _) => { App.Settings.Data.NewTabShowGitHubRepos = true; SyncNewTabs(); };
+        ghChk.Unchecked += (_, _) => { App.Settings.Data.NewTabShowGitHubRepos = false; SyncNewTabs(); };
+        DockPanel.SetDock(ghSaveBtn, Dock.Right);
+        DockPanel.SetDock(ghUserBox, Dock.Right);
+        ghDock.Children.Add(ghSaveBtn);
+        ghDock.Children.Add(ghUserBox);
+        ghDock.Children.Add(ghChk);
+        ghBar.Child = ghDock;
+        DockPanel.SetDock(ghBar, Dock.Top);
+        root.Children.Add(ghBar);
+
+        // Main 2-column grid
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var leftDock = new DockPanel { Margin = new Thickness(0, 0, 14, 0) };
+        var addBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["PillButton"],
+            Content = "+ Yeni Özel Widget", Height = 32, Margin = new Thickness(0, 8, 0, 0),
+            Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0)
+        };
+        addBtn.SetResourceReference(Control.BackgroundProperty, "Accent1Brush");
+        DockPanel.SetDock(addBtn, Dock.Bottom);
+        leftDock.Children.Add(addBtn);
+
+        var list = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Brushes.White, Padding = new Thickness(4) };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var listBorder = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = list };
+        listBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+        listBorder.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+        leftDock.Children.Add(listBorder);
+        Grid.SetColumn(leftDock, 0);
+        grid.Children.Add(leftDock);
+
+        var editorPanel = new StackPanel();
+        var editorScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = editorPanel };
+        Grid.SetColumn(editorScroll, 1);
+        grid.Children.Add(editorScroll);
+        root.Children.Add(grid);
+
+        App.Settings.Data.CustomWidgets ??= [];
+        CustomWidgetItem? selected = App.Settings.Data.CustomWidgets.FirstOrDefault();
+        bool suppress = false;
+
+        void Populate(string? selId = null)
+        {
+            suppress = true;
+            try
+            {
+                list.Items.Clear();
+                foreach (var cw in App.Settings.Data.CustomWidgets)
+                {
+                    var li = new ListBoxItem
+                    {
+                        Content = $"{cw.Icon} {cw.Title}" + (cw.Enabled ? "" : " (Gizli)"),
+                        Tag = cw, Padding = new Thickness(8, 7, 8, 7),
+                        Foreground = cw.Enabled ? Brushes.White : new SolidColorBrush(Color.FromRgb(148, 163, 184))
+                    };
+                    list.Items.Add(li);
+                    if (cw.Id == (selId ?? selected?.Id)) list.SelectedItem = li;
+                }
+            }
+            finally { suppress = false; }
+        }
+
+        void Render(CustomWidgetItem? cw)
+        {
+            editorPanel.Children.Clear();
+            if (cw == null)
+            {
+                editorPanel.Children.Add(new TextBlock
+                {
+                    Text = "Henüz özel widget yok. Sol alttan '+ Yeni Özel Widget' butonuna tıklayarak Not, Hızlı Bağlantı, Gömülü Sayfa (iframe) veya Özel HTML widget'ı ekleyebilirsin.",
+                    TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    FontSize = 12.5, Margin = new Thickness(8, 24, 8, 0)
+                });
+                return;
+            }
+
+            TextBox StyledTb(string text, int height = 32, bool multi = false)
+            {
+                var tb = new TextBox
+                {
+                    Text = text, Height = height, Padding = new Thickness(8, 5, 8, 5),
+                    Foreground = Brushes.White, CaretBrush = Brushes.White,
+                    AcceptsReturn = multi, TextWrapping = multi ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                    VerticalScrollBarVisibility = multi ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden,
+                    VerticalContentAlignment = multi ? VerticalAlignment.Top : VerticalAlignment.Center
+                };
+                tb.SetResourceReference(Control.BackgroundProperty, "SurfaceBrush");
+                tb.SetResourceReference(Control.BorderBrushProperty, "LineBrush");
+                return tb;
+            }
+
+            var topRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+            topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var iconTb = StyledTb(cw.Icon); iconTb.TextAlignment = TextAlignment.Center; iconTb.Margin = new Thickness(0, 0, 8, 0);
+            var titleTb = StyledTb(cw.Title);
+            Grid.SetColumn(iconTb, 0); Grid.SetColumn(titleTb, 1);
+            topRow.Children.Add(iconTb); topRow.Children.Add(titleTb);
+            editorPanel.Children.Add(new TextBlock { Text = "Simge & Başlık", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            editorPanel.Children.Add(topRow);
+
+            editorPanel.Children.Add(new TextBlock { Text = "Widget Türü", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            var kindCombo = new ComboBox { Height = 32, Margin = new Thickness(0, 0, 0, 10) };
+            kindCombo.Items.Add(new ComboBoxItem { Content = "📝 Mini Not / Metin", Tag = "note" });
+            kindCombo.Items.Add(new ComboBoxItem { Content = "🔗 Hızlı Bağlantı Kartı", Tag = "link" });
+            kindCombo.Items.Add(new ComboBoxItem { Content = "🌐 Gömülü Web / Embed (iframe)", Tag = "iframe" });
+            kindCombo.Items.Add(new ComboBoxItem { Content = "💻 Özel HTML / CSS", Tag = "html" });
+            kindCombo.SelectedIndex = (cw.Kind ?? "note").ToLowerInvariant() switch { "link" => 1, "iframe" => 2, "html" => 3, _ => 0 };
+            editorPanel.Children.Add(kindCombo);
+
+            editorPanel.Children.Add(new TextBlock { Text = "Alt Başlık (isteğe bağlı)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) });
+            var subTb = StyledTb(cw.Subtitle ?? ""); subTb.Margin = new Thickness(0, 0, 0, 10);
+            editorPanel.Children.Add(subTb);
+
+            var contentLbl = new TextBlock { Text = "İçerik (Metin / URL / HTML)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 4) };
+            editorPanel.Children.Add(contentLbl);
+            var contentTb = StyledTb(cw.Content ?? "", height: 120, multi: true); contentTb.Margin = new Thickness(0, 0, 0, 10);
+            editorPanel.Children.Add(contentTb);
+
+            var enabledChk = new CheckBox { Content = "Yeni Sekmede Göster", IsChecked = cw.Enabled, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 14) };
+            editorPanel.Children.Add(enabledChk);
+
+            var actions = new DockPanel();
+            var saveBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = "✓ Kaydet", Height = 32, Padding = new Thickness(16, 0, 16, 0),
+                Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0)
+            };
+            saveBtn.SetResourceReference(Control.BackgroundProperty, "Accent1Brush");
+            saveBtn.Click += (_, _) =>
+            {
+                cw.Icon = string.IsNullOrWhiteSpace(iconTb.Text) ? "✦" : iconTb.Text.Trim();
+                cw.Title = string.IsNullOrWhiteSpace(titleTb.Text) ? "Özel Widget" : titleTb.Text.Trim();
+                cw.Kind = (kindCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "note";
+                cw.Subtitle = subTb.Text ?? "";
+                cw.Content = contentTb.Text ?? "";
+                cw.Enabled = enabledChk.IsChecked == true;
+                SyncNewTabs();
+                Populate(cw.Id);
+                ShowQuickToast($"'{cw.Title}' widget'ı kaydedildi.");
+            };
+            var delBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Content = "🗑 Sil", Height = 32, Padding = new Thickness(12, 0, 12, 0),
+                Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)), Foreground = Brushes.White, BorderThickness = new Thickness(0)
+            };
+            DockPanel.SetDock(delBtn, Dock.Right);
+            delBtn.Click += (_, _) =>
+            {
+                App.Settings.Data.CustomWidgets.Remove(cw);
+                SyncNewTabs();
+                selected = App.Settings.Data.CustomWidgets.FirstOrDefault();
+                Populate(selected?.Id);
+                Render(selected);
+            };
+            actions.Children.Add(delBtn);
+            actions.Children.Add(saveBtn);
+            editorPanel.Children.Add(actions);
+        }
+
+        list.SelectionChanged += (_, _) =>
+        {
+            if (suppress) return;
+            if (list.SelectedItem is ListBoxItem li && li.Tag is CustomWidgetItem cw)
+            {
+                selected = cw;
+                Render(cw);
+            }
+        };
+
+        addBtn.Click += (_, _) =>
+        {
+            var created = new CustomWidgetItem { Title = $"Özel Widget {App.Settings.Data.CustomWidgets.Count + 1}", Icon = "✦", Kind = "note", Content = "", Enabled = true };
+            App.Settings.Data.CustomWidgets.Add(created);
+            SyncNewTabs();
+            selected = created;
+            Populate(created.Id);
+            Render(created);
+        };
+
+        Populate(selected?.Id);
+        Render(selected);
+        dlg.Content = root;
+        dlg.Show();
+    }
+
     private void OpenNotes_Click(object sender, RoutedEventArgs e) =>
-        OpenOrFocusWindow(() => new NotesAndReadingWindow(ActiveTab?.CurrentUrl ?? "", ActiveTab?.CurrentTitle ?? "", u => AddNewTab(u, true)));
+        OpenOrFocusWindow(() => new NotesAndReadingWindow(ActiveTab?.CurrentUrl ?? "", ActiveTab?.CurrentTitle ?? "", OpenOrFocusUrl));
     private void OpenUserScripts() => OpenOrFocusWindow(() => new UserScriptsWindow());
     private void OpenImportAndBackup() => OpenOrFocusWindow(() => new ImportAndBackupWindow(RebuildBookmarksBar));
     private void OpenRss_Click(object sender, RoutedEventArgs e) => OpenOrFocusWindow(() => new RssReaderWindow(u => AddNewTab(u, true)));
