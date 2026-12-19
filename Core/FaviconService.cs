@@ -85,14 +85,18 @@ public class FaviconService
             if (data != null)
             {
                 try { await File.WriteAllBytesAsync(fp, data); } catch { }
-                Application.Current?.Dispatcher.Invoke(() =>
+                Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
-                    var img = LoadImageFromBytes(data);
-                    if (img != null)
+                    try
                     {
-                        _mem[domain] = img;
-                        FaviconLoaded?.Invoke(domain, img);
+                        var img = LoadImageFromBytes(data);
+                        if (img != null)
+                        {
+                            _mem[domain] = img;
+                            FaviconLoaded?.Invoke(domain, img);
+                        }
                     }
+                    catch { }
                 });
             }
         }

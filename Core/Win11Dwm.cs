@@ -199,17 +199,25 @@ public static class Win11Dwm
         var source = HwndSource.FromHwnd(new WindowInteropHelper(window).Handle);
         if (source == null) return;
 
+        bool inHitTest = false;
         source.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
         {
             if (msg == WM_NCHITTEST)
             {
-                int x = unchecked((short)(long)lParam);
-                int y = unchecked((short)((long)lParam >> 16));
-                if (isPointOverMaximizeButton(new Point(x, y)))
+                if (inHitTest) return IntPtr.Zero;
+                inHitTest = true;
+                try
                 {
-                    handled = true;
-                    return new IntPtr(HTMAXBUTTON);
+                    int x = unchecked((short)(long)lParam);
+                    int y = unchecked((short)((long)lParam >> 16));
+                    if (isPointOverMaximizeButton(new Point(x, y)))
+                    {
+                        handled = true;
+                        return new IntPtr(HTMAXBUTTON);
+                    }
                 }
+                catch { }
+                finally { inHitTest = false; }
             }
             else if (msg == WM_NCLBUTTONDOWN && wParam.ToInt32() == HTMAXBUTTON)
             {

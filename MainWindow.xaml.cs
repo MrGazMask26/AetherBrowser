@@ -117,7 +117,7 @@ public partial class MainWindow : Window
         {
             bool synced = await ContentFilterEngine.SyncBraveScriptletsAsync(App.Settings.ProfileDir, force: false);
             if (synced)
-                Dispatcher.Invoke(() => { foreach (var tabItem in _tabs) _ = tabItem.RefreshContentFilterScriptAsync(); });
+                _ = Dispatcher.BeginInvoke(() => { foreach (var tabItem in _tabs.ToList()) _ = tabItem.RefreshContentFilterScriptAsync(); });
         });
 
         // Single combined startup War Thunder background refresh -> at most ONE RefreshOpenNewTabs() (zero flicker!)
@@ -136,7 +136,7 @@ public partial class MainWindow : Window
             if (tasks.Count == 0) return;
             var results = await Task.WhenAll(tasks);
             if (results.Any(r => r))
-                Dispatcher.Invoke(RefreshOpenNewTabs);
+                _ = Dispatcher.BeginInvoke(RefreshOpenNewTabs);
         });
 
         // Auto Game Mode Detector (only on first non-private window to avoid duplicate polling)
@@ -682,8 +682,11 @@ public partial class MainWindow : Window
         catch { return false; }
     }
 
+    private bool _inFullscreenTransition;
+
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
+        if (_inFullscreenTransition) return;
         bool max = WindowState == WindowState.Maximized;
         MaxBtn.Content = max ? "\uE923" : "\uE922";
         UpdateWindowChromeForState();
@@ -730,6 +733,7 @@ public partial class MainWindow : Window
         tab.LinkHovered += OnTabLinkHovered;
         tab.GestureTriggered += OnTabGesture;
         tab.WebViewFocused += OnTabWebViewFocused;
+        tab.VideoRectChanged += OnTabVideoRectChanged;
         tab.AdBlocked += OnTabAdBlocked;
         tab.MediaDetected += OnTabMediaDetected;
         tab.FullscreenRequested += OnTabFullscreenRequested;
@@ -756,6 +760,7 @@ public partial class MainWindow : Window
         tab.LinkHovered -= OnTabLinkHovered;
         tab.GestureTriggered -= OnTabGesture;
         tab.WebViewFocused -= OnTabWebViewFocused;
+        tab.VideoRectChanged -= OnTabVideoRectChanged;
         tab.AdBlocked -= OnTabAdBlocked;
         tab.MediaDetected -= OnTabMediaDetected;
         tab.FullscreenRequested -= OnTabFullscreenRequested;
@@ -874,18 +879,23 @@ public partial class MainWindow : Window
         (tabToExit ?? ActiveTab)?.ExitHtmlFullscreen();
         if (!_isWebFullscreen) return;
         _isWebFullscreen = false;
-        ApplyAestheticPreferences();
-        ApplyVerticalTabsMode(App.Settings.Data.VerticalTabs);
-        if (WindowState == WindowState.Maximized && _preFullscreenState == WindowState.Maximized)
+        _inFullscreenTransition = true;
+        try
         {
-            // Force WM_GETMINMAXINFO recalculation back from full monitor to work area (above taskbar)
-            WindowState = WindowState.Normal;
-            WindowState = WindowState.Maximized;
+            ApplyAestheticPreferences();
+            ApplyVerticalTabsMode(App.Settings.Data.VerticalTabs);
+            if (WindowState == WindowState.Maximized && _preFullscreenState == WindowState.Maximized)
+            {
+                // Force WM_GETMINMAXINFO recalculation back from full monitor to work area (above taskbar)
+                WindowState = WindowState.Normal;
+                WindowState = WindowState.Maximized;
+            }
+            else
+            {
+                WindowState = _preFullscreenState;
+            }
         }
-        else
-        {
-            WindowState = _preFullscreenState;
-        }
+        finally { _inFullscreenTransition = false; }
         UpdateWindowChromeForState();
         HideFullscreenUpdateToast();
         if (_hasPendingUpdate)
@@ -900,21 +910,27 @@ public partial class MainWindow : Window
         if (tab != ActiveTab) return;
         if (enterFullscreen)
         {
+            if (_isWebFullscreen) return;
             _isWebFullscreen = true;
             _preFullscreenState = WindowState;
-            RootGrid.RowDefinitions[0].Height = new GridLength(0);
-            RootGrid.RowDefinitions[1].Height = new GridLength(0);
-            BookmarksBarBorder.Visibility = Visibility.Collapsed;
-            UpdateBanner.Visibility = Visibility.Collapsed;
-            VerticalTabsPane.Visibility = Visibility.Collapsed;
-            MediaCenterPane.Visibility = Visibility.Collapsed;
-            SidebarRail.Visibility = Visibility.Collapsed;
-            if (WindowState == WindowState.Maximized)
+            _inFullscreenTransition = true;
+            try
             {
-                // Force WM_GETMINMAXINFO recalculation so fullscreen covers full monitor (including taskbar)
-                WindowState = WindowState.Normal;
+                RootGrid.RowDefinitions[0].Height = new GridLength(0);
+                RootGrid.RowDefinitions[1].Height = new GridLength(0);
+                BookmarksBarBorder.Visibility = Visibility.Collapsed;
+                UpdateBanner.Visibility = Visibility.Collapsed;
+                VerticalTabsPane.Visibility = Visibility.Collapsed;
+                MediaCenterPane.Visibility = Visibility.Collapsed;
+                SidebarRail.Visibility = Visibility.Collapsed;
+                if (WindowState == WindowState.Maximized)
+                {
+                    // Force WM_GETMINMAXINFO recalculation so fullscreen covers full monitor (including taskbar)
+                    WindowState = WindowState.Normal;
+                }
+                WindowState = WindowState.Maximized;
             }
-            WindowState = WindowState.Maximized;
+            finally { _inFullscreenTransition = false; }
             UpdateWindowChromeForState();
         }
         else
@@ -1372,9 +1388,10 @@ public partial class MainWindow : Window
         _tabs.Remove(nt);
         _tabs.Insert(Math.Clamp(oldIdx, 0, _tabs.Count), nt);
 
-        tab.CloseEngine();
+        UnwireTabEvents(tab);
         TabContentHost.Children.Remove(tab);
         _tabs.Remove(tab);
+        tab.CloseEngine();
 
         if (wasActive)
         {
@@ -1422,9 +1439,10 @@ public partial class MainWindow : Window
 
         UiSoundService.Play("tab_close");
         App.ActivityLog.Log("TAB", "INFO", $"Sekme kapatıldı: {tab.CurrentTitle}");
-        tab.CloseEngine();
+        UnwireTabEvents(tab);
         TabContentHost.Children.Remove(tab);
         _tabs.RemoveAt(index);
+        tab.CloseEngine();
 
         // If a background tab was closed (e.g. middle-click), stay on the currently active tab!
         if (!closedWasActive && prevActive != null)
@@ -2888,12 +2906,33 @@ public partial class MainWindow : Window
         if (WebPanelPane.Visibility == Visibility.Visible) RebuildWebPanelSwitcher();
     }
 
+    private BrowserTab? _lastOmniboxTab;
+
+    private string FormatDisplayUrlForTab(BrowserTab tab)
+    {
+        var url = tab.CurrentUrl ?? "";
+        if (string.IsNullOrEmpty(url) || url.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase)) return "";
+        if (url.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase)) return "aether://settings";
+        if (url.EndsWith("whatsnew.html", StringComparison.OrdinalIgnoreCase)) return "aether://whatsnew";
+        return url;
+    }
+
     private void UpdateOmniboxForTab(BrowserTab tab)
     {
+        bool switchedTab = !ReferenceEquals(_lastOmniboxTab, tab);
+        _lastOmniboxTab = tab;
+
         bool isNewTab = string.IsNullOrEmpty(tab.CurrentUrl) || tab.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase);
         bool isSettings = tab.CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase);
         bool isWhatsNew = tab.CurrentUrl.EndsWith("whatsnew.html", StringComparison.OrdinalIgnoreCase);
-        UrlBox.Text = isNewTab ? "" : (isSettings ? "aether://settings" : (isWhatsNew ? "aether://whatsnew" : tab.CurrentUrl));
+
+        // Brave/Chrome standard: never overwrite what the user is actively typing on the SAME tab!
+        if (switchedTab || !UrlBox.IsKeyboardFocusWithin)
+        {
+            _suppressUrlTextChanged = true;
+            UrlBox.Text = FormatDisplayUrlForTab(tab);
+            _suppressUrlTextChanged = false;
+        }
 
         if (App.Settings.Data.IconStyle == "fluent")
         {
@@ -2923,13 +2962,12 @@ public partial class MainWindow : Window
             ContainerPillBtn.Visibility = Visibility.Collapsed;
         }
 
-        if (isNewTab)
+        if (switchedTab)
         {
-            Dispatcher.BeginInvoke(() => { UrlBox.Focus(); UrlBox.SelectAll(); });
-        }
-        else
-        {
-            UnfocusUrlBar();
+            if (isNewTab)
+                Dispatcher.BeginInvoke(() => { UrlBox.Focus(); UrlBox.SelectAll(); });
+            else
+                UnfocusUrlBar();
         }
     }
 
@@ -2994,9 +3032,11 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    private void UnfocusUrlBar()
+    private void UnfocusUrlBar(bool restorePageFocus = false)
     {
+        _suggestCts?.Cancel();
         OmniboxPopup.IsOpen = false;
+        _inlineAutocompletedUrl = null;
         UrlBox.Select(0, 0);
         if (UrlBox.IsKeyboardFocusWithin || UrlBox.IsFocused)
         {
@@ -3007,6 +3047,17 @@ public partial class MainWindow : Window
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
         OmniboxBorder.BorderThickness = new Thickness(1);
         UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+        if (restorePageFocus && ActiveTab != null && !ActiveTab.IsSleeping)
+            Dispatcher.BeginInvoke(() => { try { ActiveTab?.WebView?.Focus(); } catch { } }, DispatcherPriority.Input);
+    }
+
+    private void RevertUrlBoxToActiveTab()
+    {
+        if (ActiveTab == null) return;
+        _suppressUrlTextChanged = true;
+        UrlBox.Text = FormatDisplayUrlForTab(ActiveTab);
+        _suppressUrlTextChanged = false;
+        _inlineAutocompletedUrl = null;
     }
 
     private void UrlBox_GotFocus(object sender, RoutedEventArgs e)
@@ -3015,6 +3066,9 @@ public partial class MainWindow : Window
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
         OmniboxBorder.BorderThickness = new Thickness(1.5);
         UrlBox.Foreground = Brushes.White;
+        // Show top recent sites / bookmarks when focusing an empty address bar (New Tab)
+        if (string.IsNullOrWhiteSpace(UrlBox.Text))
+            PopulateEmptyOmniboxSuggestions();
     }
 
     private void UrlBox_LostFocus(object sender, RoutedEventArgs e)
@@ -3022,11 +3076,15 @@ public partial class MainWindow : Window
         // Keep popup open if the user is clicking an item inside OmniboxSuggestList!
         if (OmniboxPopup.IsMouseOver || OmniboxSuggestList.IsMouseOver || OmniboxSuggestList.IsKeyboardFocusWithin)
             return;
+        _suggestCts?.Cancel();
         OmniboxBorder.Opacity = 0.84;
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
         OmniboxBorder.BorderThickness = new Thickness(1);
         UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
         OmniboxPopup.IsOpen = false;
+        _inlineAutocompletedUrl = null;
+        // Brave/Chrome standard: if user clicked away without navigating, revert text back to the current tab's URL
+        RevertUrlBoxToActiveTab();
     }
 
     private void UrlBox_PreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -3046,19 +3104,170 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _suggestCts;
     private bool _suppressUrlTextChanged;
+    private bool _suppressNextInlineAutocomplete;
     private string _lastTypedOmniboxQuery = "";
+    private string? _inlineAutocompletedUrl;
+
+    private static bool IsLikelyUrl(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Contains(' ')) return false;
+        if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("file://", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("aether://", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+            return true;
+        var hostPart = raw.Split(['/', '?', '#'], 2)[0];
+        if (hostPart.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            hostPart.StartsWith("localhost:", StringComparison.OrdinalIgnoreCase))
+            return true;
+        // IPv4 (with optional :port)
+        var ipOnly = hostPart.Split(':')[0];
+        if (System.Net.IPAddress.TryParse(ipOnly, out _)) return true;
+        int lastDot = ipOnly.LastIndexOf('.');
+        if (lastDot <= 0 || lastDot >= ipOnly.Length - 2) return false;
+        var tld = ipOnly[(lastDot + 1)..];
+        // Reject purely numeric decimals or version numbers like "1.5" or "v2.18.4"
+        if (!tld.All(char.IsLetter) || tld.Length < 2 || tld.Length > 14) return false;
+        return true;
+    }
+
+    private string? TryFindInlineAutocomplete(string typed)
+    {
+        if (typed.Length < 2 || typed.Contains(' ') || typed.Contains("://")) return null;
+        string? CleanHost(string u)
+        {
+            if (!Uri.TryCreate(u, UriKind.Absolute, out var uri)) return null;
+            var h = uri.Host;
+            if (h.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) h = h[4..];
+            return h + (uri.AbsolutePath is "/" or "" ? "" : uri.AbsolutePath);
+        }
+
+        // 1. Check Bookmarks first (highest trust)
+        foreach (var bm in App.Settings.Data.Bookmarks)
+        {
+            var h = CleanHost(bm.Url);
+            if (h != null && h.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && h.Length > typed.Length)
+                return h;
+        }
+        // 2. Check History (most frequent/recent)
+        foreach (var hist in App.History.Search(typed, "all", 8))
+        {
+            var h = CleanHost(hist.Url);
+            if (h != null && h.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && h.Length > typed.Length)
+                return h;
+            var d = (hist.Domain ?? "").TrimStart('.');
+            if (d.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) d = d[4..];
+            if (d.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && d.Length > typed.Length)
+                return d;
+        }
+        return null;
+    }
+
+    private static ListBoxItem BuildOmniboxRow(string icon, string primary, string secondary, string tag, string accentHex = "#E2E8F0", string? badge = null)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var ic = new TextBlock
+        {
+            Text = icon, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(accentHex))
+        };
+        Grid.SetColumn(ic, 0);
+        grid.Children.Add(ic);
+
+        var mid = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) };
+        mid.Children.Add(new TextBlock
+        {
+            Text = primary, FontSize = 12.5, FontWeight = FontWeights.Medium,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(accentHex)),
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340
+        });
+        if (!string.IsNullOrWhiteSpace(secondary))
+        {
+            mid.Children.Add(new TextBlock
+            {
+                Text = "  —  " + secondary, FontSize = 11.5,
+                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7A869A")),
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260
+            });
+        }
+        Grid.SetColumn(mid, 1);
+        grid.Children.Add(mid);
+
+        if (!string.IsNullOrWhiteSpace(badge))
+        {
+            var pill = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(42, 56, 189, 248)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, 56, 189, 248)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 2, 7, 2), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = badge, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7DD3FC")) }
+            };
+            Grid.SetColumn(pill, 2);
+            grid.Children.Add(pill);
+        }
+
+        return new ListBoxItem { Content = grid, Tag = tag };
+    }
+
+    private void PopulateEmptyOmniboxSuggestions()
+    {
+        OmniboxSuggestList.Items.Clear();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var bm in App.Settings.Data.Bookmarks.Take(4))
+        {
+            if (seen.Add(bm.Url))
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("★", bm.Title, bm.Url, bm.Url, "#FDE68A"));
+        }
+        foreach (var h in App.History.Search("", "all", 5))
+        {
+            if (seen.Add(h.Url))
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("🕘", h.Title, h.Domain, h.Url, "#CBD5E1"));
+        }
+        OmniboxSuggestList.SelectedIndex = -1;
+        OmniboxPopup.IsOpen = OmniboxSuggestList.Items.Count > 0;
+    }
 
     private void UrlBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppressUrlTextChanged || !UrlBox.IsKeyboardFocusWithin) return;
-        var q = UrlBox.Text.Trim();
+        var raw = UrlBox.Text;
+        var q = raw.Trim();
         _lastTypedOmniboxQuery = q;
+        _inlineAutocompletedUrl = null;
         _suggestCts?.Cancel();
-        if (string.IsNullOrEmpty(q)) { OmniboxPopup.IsOpen = false; return; }
+
+        if (string.IsNullOrEmpty(q))
+        {
+            _suppressNextInlineAutocomplete = false;
+            PopulateEmptyOmniboxSuggestions();
+            return;
+        }
+
+        // Brave/Chrome-style inline URL autocomplete when typing forward at the end of the text
+        if (!_suppressNextInlineAutocomplete && UrlBox.CaretIndex == raw.Length && UrlBox.SelectionLength == 0)
+        {
+            var auto = TryFindInlineAutocomplete(q);
+            if (!string.IsNullOrEmpty(auto))
+            {
+                _inlineAutocompletedUrl = auto;
+                _suppressUrlTextChanged = true;
+                UrlBox.Text = auto;
+                UrlBox.Select(q.Length, auto.Length - q.Length);
+                _suppressUrlTextChanged = false;
+            }
+        }
+        _suppressNextInlineAutocomplete = false;
 
         PopulateOmniboxSuggestions(q, liveSuggestions: null);
 
-        // Fetch Chrome/Brave/Edge-style live search suggestions (debounced 120ms)
+        // Fetch Chrome/Brave/Edge-style live search suggestions (debounced 110ms)
         var cts = new CancellationTokenSource();
         _suggestCts = cts;
         var engine = App.Settings.Data.SearchEngine;
@@ -3066,10 +3275,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                await Task.Delay(120, cts.Token);
+                await Task.Delay(110, cts.Token);
                 var live = await SearchSuggestService.GetSuggestionsAsync(q, engine, cts.Token);
                 if (cts.IsCancellationRequested || live.Count == 0) return;
-                Dispatcher.Invoke(() =>
+                _ = Dispatcher.BeginInvoke(() =>
                 {
                     if (!cts.IsCancellationRequested && UrlBox.IsKeyboardFocusWithin && _lastTypedOmniboxQuery == q)
                         PopulateOmniboxSuggestions(q, live);
@@ -3085,26 +3294,39 @@ public partial class MainWindow : Window
         OmniboxSuggestList.Items.Clear();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Exact typed query / URL at index 0
-        bool looksLikeUrl = q.Contains("://") || (q.Contains('.') && !q.Contains(' '));
-        OmniboxSuggestList.Items.Add(new ListBoxItem
+        // 0. If inline URL autocomplete matched (e.g. typed "you" -> "youtube.com"), put it at index 0 as default Enter target!
+        if (!string.IsNullOrEmpty(_inlineAutocompletedUrl))
         {
-            Content = looksLikeUrl ? $"🌐  {q} adresine git" : $"🔍  \"{q}\" için {App.Settings.Data.SearchEngine} araması yap",
-            Tag = q,
-            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#C084FC"))
-        });
+            var fullAuto = "https://" + _inlineAutocompletedUrl;
+            seen.Add(fullAuto);
+            seen.Add(_inlineAutocompletedUrl);
+            OmniboxSuggestList.Items.Add(BuildOmniboxRow("🌐", _inlineAutocompletedUrl, "Siteye git", fullAuto, "#93C5FD", "Enter"));
+        }
+
+        // 1. Exact typed query / URL (or keyword search engine like "@yt cats")
+        bool looksLikeUrl = IsLikelyUrl(q);
+        var kwMatch = q.Contains(' ')
+            ? App.Settings.Data.KeywordSearchEngines.FirstOrDefault(k => q.StartsWith(k.Keyword + " ", StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (kwMatch != null)
+        {
+            var kwRest = q[(kwMatch.Keyword.Length + 1)..].Trim();
+            OmniboxSuggestList.Items.Add(BuildOmniboxRow("🔎", $"{kwMatch.Name} araması: {kwRest}", kwMatch.Keyword, q, "#C084FC", kwMatch.Name));
+        }
+        else if (string.IsNullOrEmpty(_inlineAutocompletedUrl) || !looksLikeUrl)
+        {
+            OmniboxSuggestList.Items.Add(BuildOmniboxRow(
+                looksLikeUrl ? "🌐" : "🔍",
+                q,
+                looksLikeUrl ? "Adrese git" : $"{App.Settings.Data.SearchEngine} ile ara",
+                q,
+                looksLikeUrl ? "#93C5FD" : "#E2E8F0"));
+        }
 
         // 1b. Instant Offline Math & Unit Calculator (Chrome/Brave Omnibox style)
         var calcResult = AssistantPowerTools.TryEvaluateMathOrUnit(q);
         if (!string.IsNullOrWhiteSpace(calcResult))
-        {
-            OmniboxSuggestList.Items.Add(new ListBoxItem
-            {
-                Content = $"=  {calcResult}  —  Kopyalamak için Enter / tıkla",
-                Tag = "calc:" + calcResult,
-                Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"))
-            });
-        }
+            OmniboxSuggestList.Items.Add(BuildOmniboxRow("=", calcResult, "Kopyalamak için Enter / tıkla", "calc:" + calcResult, "#34D399", "Hesapla"));
 
         // 1c. Switch-to-Open-Tab suggestion (prevents duplicate tabs!)
         int matchedTabs = 0;
@@ -3115,12 +3337,7 @@ public partial class MainWindow : Window
             if (t.CurrentTitle.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 t.CurrentUrl.Contains(q, StringComparison.OrdinalIgnoreCase))
             {
-                OmniboxSuggestList.Items.Add(new ListBoxItem
-                {
-                    Content = $"⇄  Sekmeye geç: {t.CurrentTitle}",
-                    Tag = "tab:" + ti,
-                    Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"))
-                });
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("⇄", t.CurrentTitle, t.CurrentUrl, "tab:" + ti, "#38BDF8", "Sekmeye geç"));
                 seen.Add(t.CurrentUrl);
                 matchedTabs++;
             }
@@ -3131,15 +3348,8 @@ public partial class MainWindow : Window
         {
             foreach (var sug in liveSuggestions.Take(5))
             {
-                if (seen.Add("q:" + sug))
-                {
-                    OmniboxSuggestList.Items.Add(new ListBoxItem
-                    {
-                        Content = $"🔍  {sug}",
-                        Tag = sug,
-                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E2E8F0"))
-                    });
-                }
+                if (!sug.Equals(q, StringComparison.OrdinalIgnoreCase) && seen.Add("q:" + sug))
+                    OmniboxSuggestList.Items.Add(BuildOmniboxRow("🔍", sug, "", sug, "#E2E8F0"));
             }
         }
 
@@ -3149,30 +3359,34 @@ public partial class MainWindow : Window
                      b.Url.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(3))
         {
             if (seen.Add(bm.Url))
-                OmniboxSuggestList.Items.Add(new ListBoxItem { Content = $"★  {bm.Title}  —  {bm.Url}", Tag = bm.Url, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FDE68A")) });
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("★", bm.Title, bm.Url, bm.Url, "#FDE68A"));
         }
 
         // 4. Matching History (top 5)
         foreach (var h in App.History.Search(q, "all", 5))
         {
             if (seen.Add(h.Url))
-                OmniboxSuggestList.Items.Add(new ListBoxItem { Content = $"🕘  {h.Title}  —  {h.Domain}", Tag = h.Url, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")) });
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("🕘", h.Title, h.Domain, h.Url, "#94A3B8"));
         }
 
-        OmniboxSuggestList.SelectedIndex = prevSel >= 0 && prevSel < OmniboxSuggestList.Items.Count ? prevSel : -1;
-        OmniboxPopup.IsOpen = true;
+        // Brave/Chrome standard: highlight item 0 by default so Enter always matches the highlighted row!
+        OmniboxSuggestList.SelectedIndex = prevSel > 0 && prevSel < OmniboxSuggestList.Items.Count ? prevSel : (OmniboxSuggestList.Items.Count > 0 ? 0 : -1);
+        OmniboxPopup.IsOpen = OmniboxSuggestList.Items.Count > 0;
     }
 
-    private void NavigateOmniboxTarget(string target)
+    private void NavigateOmniboxTarget(string target, bool openInNewTab = false, bool openInBackground = false)
     {
         _suggestCts?.Cancel();
         OmniboxPopup.IsOpen = false;
+        _inlineAutocompletedUrl = null;
+        if (string.IsNullOrWhiteSpace(target)) { UnfocusUrlBar(restorePageFocus: true); return; }
+
         if (target.StartsWith("calc:", StringComparison.Ordinal))
         {
             var val = target[5..].Trim();
             try { Clipboard.SetText(val); } catch { }
             ShowQuickToast($"Kopyalandı: {val}");
-            UnfocusUrlBar();
+            UnfocusUrlBar(restorePageFocus: true);
             return;
         }
         if (target.StartsWith("tab:", StringComparison.Ordinal) && int.TryParse(target[4..], out int tabIdx) && tabIdx >= 0 && tabIdx < _tabs.Count)
@@ -3180,7 +3394,7 @@ public partial class MainWindow : Window
             var t = _tabs[tabIdx];
             if (t.WorkspaceId != _activeWorkspaceId) SwitchWorkspace(t.WorkspaceId);
             SwitchToTab(tabIdx);
-            UnfocusUrlBar();
+            UnfocusUrlBar(restorePageFocus: true);
             return;
         }
         if (target.Equals("aether://settings", StringComparison.OrdinalIgnoreCase))
@@ -3204,9 +3418,18 @@ public partial class MainWindow : Window
             MediaCenterPane.Visibility = Visibility.Visible;
             MediaTabs.SelectedIndex = 4;
         }
+        else if (openInNewTab)
+        {
+            var navUrl = IsLikelyUrl(target)
+                ? (target.Contains("://") || target.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ? target : "https://" + target)
+                : App.Settings.BuildSearchUrl(target);
+            AddNewTab(navUrl, switchTo: !openInBackground);
+        }
         else
+        {
             ActiveTab?.Navigate(target);
-        UnfocusUrlBar();
+        }
+        UnfocusUrlBar(restorePageFocus: true);
     }
 
     private void ShowQuickToast(string message, int durationMs = 2000)
@@ -3245,38 +3468,75 @@ public partial class MainWindow : Window
 
     private void UrlBox_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Down && OmniboxPopup.IsOpen)
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (key is Key.Back or Key.Delete)
         {
-            int c = Math.Max(1, OmniboxSuggestList.Items.Count);
+            _suppressNextInlineAutocomplete = true;
+            _inlineAutocompletedUrl = null;
+            return;
+        }
+
+        if (key == Key.Down && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 0)
+        {
+            int c = OmniboxSuggestList.Items.Count;
             OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex < 0 ? 0 : (OmniboxSuggestList.SelectedIndex + 1) % c;
+            OmniboxSuggestList.ScrollIntoView(OmniboxSuggestList.SelectedItem);
             PreviewSelectedOmniboxItem();
             e.Handled = true;
         }
-        else if (e.Key == Key.Up && OmniboxPopup.IsOpen)
+        else if (key == Key.Up && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 0)
         {
-            int c = Math.Max(1, OmniboxSuggestList.Items.Count);
-            OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex < 0 ? c - 1 : (OmniboxSuggestList.SelectedIndex - 1 + c) % c;
+            int c = OmniboxSuggestList.Items.Count;
+            OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex <= 0 ? c - 1 : OmniboxSuggestList.SelectedIndex - 1;
+            OmniboxSuggestList.ScrollIntoView(OmniboxSuggestList.SelectedItem);
             PreviewSelectedOmniboxItem();
             e.Handled = true;
         }
-        else if (e.Key == Key.Tab && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 1)
+        else if (key == Key.Tab && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 1)
         {
             int nextIdx = OmniboxSuggestList.SelectedIndex < 0 ? 1 : (OmniboxSuggestList.SelectedIndex + 1) % OmniboxSuggestList.Items.Count;
             OmniboxSuggestList.SelectedIndex = nextIdx;
+            OmniboxSuggestList.ScrollIntoView(OmniboxSuggestList.SelectedItem);
             PreviewSelectedOmniboxItem();
             e.Handled = true;
         }
-        else if (e.Key == Key.Escape)
+        else if (key == Key.Escape)
         {
             _suggestCts?.Cancel();
-            UnfocusUrlBar();
+            if (OmniboxPopup.IsOpen)
+            {
+                // 1st Escape (Brave/Chrome standard): close dropdown and revert text to active tab URL (keep selected)
+                OmniboxPopup.IsOpen = false;
+                RevertUrlBoxToActiveTab();
+                UrlBox.SelectAll();
+            }
+            else
+            {
+                // 2nd Escape: revert & return focus to the web page
+                RevertUrlBoxToActiveTab();
+                UnfocusUrlBar(restorePageFocus: true);
+            }
+            e.Handled = true;
         }
-        else if (e.Key == Key.Enter)
+        else if (key == Key.Enter)
         {
+            var mods = Keyboard.Modifiers;
+            bool altEnter = mods.HasFlag(ModifierKeys.Alt);
+            bool ctrlEnter = mods.HasFlag(ModifierKeys.Control);
+            bool shiftEnter = mods.HasFlag(ModifierKeys.Shift);
+
             string target = UrlBox.Text.Trim();
-            if (OmniboxPopup.IsOpen && OmniboxSuggestList.SelectedIndex >= 0 && OmniboxSuggestList.SelectedItem is ListBoxItem li && li.Tag is string s)
+            if (ctrlEnter && !string.IsNullOrEmpty(target) && !target.Contains(' ') && !target.Contains('.') && !target.Contains("://"))
+            {
+                // Ctrl+Enter standard: "github" -> "https://www.github.com"
+                target = $"https://www.{target}.com";
+            }
+            else if (OmniboxPopup.IsOpen && OmniboxSuggestList.SelectedIndex >= 0 && OmniboxSuggestList.SelectedItem is ListBoxItem li && li.Tag is string s)
+            {
                 target = s;
-            NavigateOmniboxTarget(target);
+            }
+            NavigateOmniboxTarget(target, openInNewTab: altEnter || shiftEnter, openInBackground: shiftEnter && !altEnter);
             e.Handled = true;
         }
     }
@@ -3290,16 +3550,12 @@ public partial class MainWindow : Window
         if (e.ChangedButton == MouseButton.Left)
         {
             e.Handled = true;
-            NavigateOmniboxTarget(target);
+            NavigateOmniboxTarget(target, openInNewTab: Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
         }
         else if (e.ChangedButton == MouseButton.Middle)
         {
             e.Handled = true;
-            var navUrl = target.Contains("://") ? target : (target.Contains('.') && !target.Contains(' ') ? "https://" + target : App.Settings.BuildSearchUrl(target));
-            AddNewTab(navUrl, switchTo: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
-            _suggestCts?.Cancel();
-            OmniboxPopup.IsOpen = false;
-            UnfocusUrlBar();
+            NavigateOmniboxTarget(target, openInNewTab: true, openInBackground: !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
         }
     }
 
@@ -5986,6 +6242,10 @@ public partial class MainWindow : Window
                         break;
                     case "defaultVideoQuality": d.DefaultVideoQuality = val.GetString() ?? "best"; break;
                     case "autoDownloadSubtitles": d.AutoDownloadSubtitles = val.GetBoolean(); break;
+                    case "showIdmVideoBadge":
+                        d.ShowIdmVideoBadge = val.GetBoolean();
+                        foreach (var w in App.OpenWindows) w.UpdateIdmVideoBadge();
+                        break;
                     case "subtitleLangs": d.SubtitleLangs = val.GetString() ?? "tr,en"; break;
                     case "parallelFragments": d.ParallelFragments = val.GetInt32(); break;
                     case "manhwaPackCbz": d.ManhwaPackCbz = val.GetBoolean(); break;
@@ -7091,6 +7351,7 @@ public partial class MainWindow : Window
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
         _focusWasInUrlBox = UrlBox != null && UrlBox.IsKeyboardFocusWithin;
+        OmniboxPopup.IsOpen = false;
         HoverUrlPopup.IsOpen = false;
         TabPreviewPopup.IsOpen = false;
         FocusBlockPopup.IsOpen = false;
@@ -7638,18 +7899,26 @@ public partial class MainWindow : Window
     // Unified Keyboard Shortcut Engine (Win32 ThreadPreprocess + WebView2 Accelerator + WPF)
     // Guarantees Ctrl+W, Ctrl+T, Ctrl+Tab, Ctrl+L, Shift+Esc, etc. work even when WebView2 owns HWND focus!
     // ------------------------------------------------------------------
+    private bool _inPreprocessKey;
+
     private void OnThreadPreprocessMessage(ref System.Windows.Interop.MSG msg, ref bool handled)
     {
-        if (handled) return;
+        if (handled || _inPreprocessKey) return;
         const int WM_KEYDOWN = 0x0100;
         const int WM_SYSKEYDOWN = 0x0104;
         if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return;
         if (!IsVisible || !Win11Dwm.IsWindowForeground(this)) return;
 
-        var key = KeyInterop.KeyFromVirtualKey((int)msg.wParam);
-        var mod = Keyboard.Modifiers;
-        if (TryHandleBrowserShortcut(mod, key))
-            handled = true;
+        _inPreprocessKey = true;
+        try
+        {
+            var key = KeyInterop.KeyFromVirtualKey((int)msg.wParam);
+            var mod = Keyboard.Modifiers;
+            if (TryHandleBrowserShortcut(mod, key))
+                handled = true;
+        }
+        catch (Exception ex) { App.LogError("OnThreadPreprocessMessage", ex); }
+        finally { _inPreprocessKey = false; }
     }
 
     private bool OnTabShortcutIntercepted(ModifierKeys mod, Key key) => TryHandleBrowserShortcut(mod, key);

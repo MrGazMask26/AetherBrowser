@@ -248,6 +248,8 @@ public class BrowserTab : Grid
     public event Action<BrowserTab, string>? LinkHovered;
     public event Action<BrowserTab, string>? GestureTriggered;
     public event Action<BrowserTab>? WebViewFocused;
+    public event Action<BrowserTab>? VideoRectChanged;
+    public (double Left, double Top, double Right, double Bottom, bool Visible) LastVideoRect { get; private set; }
     public event Action<BrowserTab, string>? AdBlocked;
     public event Action<BrowserTab, CapturedMediaItem>? MediaDetected;
     public event Action<BrowserTab, bool>? FullscreenRequested;
@@ -552,6 +554,19 @@ public class BrowserTab : Grid
                 Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, true));
             };
 
+            core.DOMContentLoaded += (_, _) =>
+            {
+                if (Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var du) && App.Settings.IsShieldsEnabledForHost(du.Host))
+                {
+                    var css = ShieldsService.GetCosmeticCssForHost(du.Host);
+                    if (!string.IsNullOrEmpty(css))
+                    {
+                        var js = $"(function(){{let s=document.getElementById('__aether_ublock_css');if(!s){{s=document.createElement('style');s.id='__aether_ublock_css';(document.head||document.documentElement)?.appendChild(s);}}if(s)s.textContent={JsonSerializer.Serialize(css)};}})();";
+                        _ = core.ExecuteScriptAsync(js);
+                    }
+                }
+            };
+
             core.NavigationCompleted += (_, _) =>
             {
                 Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, false));
@@ -563,7 +578,7 @@ public class BrowserTab : Grid
                         var css = ShieldsService.GetCosmeticCssForHost(host);
                         if (!string.IsNullOrEmpty(css))
                         {
-                            var js = $"(function(){{let s=document.getElementById('__aether_ublock_css');if(!s){{s=document.createElement('style');s.id='__aether_ublock_css';document.head&&document.head.appendChild(s);}}if(s)s.textContent={JsonSerializer.Serialize(css)};}})();";
+                            var js = $"(function(){{let s=document.getElementById('__aether_ublock_css');if(!s){{s=document.createElement('style');s.id='__aether_ublock_css';(document.head||document.documentElement)?.appendChild(s);}}if(s)s.textContent={JsonSerializer.Serialize(css)};}})();";
                             _ = core.ExecuteScriptAsync(js);
                         }
                     }
@@ -1226,6 +1241,16 @@ public class BrowserTab : Grid
                     if (string.IsNullOrWhiteSpace(hintUrl) && !string.IsNullOrWhiteSpace(_lastCapturedHlsUrl) && !_cachedHlsPlaylists.ContainsKey(_lastCapturedHlsUrl))
                         _cachedHlsPlaylists[_lastCapturedHlsUrl] = body;
                 }
+            }
+            else if (type == "video_rect")
+            {
+                bool vis = root.TryGetProperty("v", out var vp) && vp.GetBoolean();
+                double l = root.TryGetProperty("l", out var lp) ? lp.GetDouble() : 0;
+                double t = root.TryGetProperty("t", out var tp) ? tp.GetDouble() : 0;
+                double r = root.TryGetProperty("r", out var rp) ? rp.GetDouble() : 0;
+                double b = root.TryGetProperty("b", out var bp) ? bp.GetDouble() : 0;
+                LastVideoRect = (l, t, r, b, vis);
+                Dispatcher.BeginInvoke(() => VideoRectChanged?.Invoke(this), System.Windows.Threading.DispatcherPriority.Background);
             }
             else if (type == "open_tab")
             {
@@ -2632,14 +2657,16 @@ public class BrowserTab : Grid
         _autoReloadTimer?.Stop();
         IsSleeping = true;
         _initStarted = false;
-        _engineInvalidated = false;
+        _engineInvalidated = true;
         _contentFilterScriptId = null;
         _pendingUrl = CurrentUrl;
         var oldWv = WebView;
         if (oldWv != null)
         {
+            oldWv.Visibility = Visibility.Collapsed;
             Children.Remove(oldWv);
-            try { oldWv.Dispose(); } catch { }
+            // Defer Dispose off the active WPF/COM event stack to prevent WebView2 re-entrant StackOverflow/deadlock!
+            Dispatcher.BeginInvoke(() => { try { oldWv.Dispose(); } catch { } }, System.Windows.Threading.DispatcherPriority.Background);
         }
     }
 
@@ -2659,8 +2686,25 @@ public class BrowserTab : Grid
     /// Safely tears down a crashed/invalidated WebView2 control and replaces it with a fresh one,
     /// optionally clearing the cached CoreWebView2Environment when BrowserProcessExited occurred.
     /// </summary>
+    private DateTime _crashWindowStartUtc = DateTime.MinValue;
+    private int _crashCountInWindow;
+
     public void RecreateWebViewAfterCrash(bool clearEnvCache = false)
     {
+        var now = DateTime.UtcNow;
+        if ((now - _crashWindowStartUtc).TotalSeconds > 15)
+        {
+            _crashWindowStartUtc = now;
+            _crashCountInWindow = 0;
+        }
+        if (++_crashCountInWindow > 3)
+        {
+            // Circuit-breaker: prevent infinite crash-recreate loop from freezing or crashing Aether
+            SleepTab();
+            App.ActivityLog.Log("ERR", "WARN", $"Sekme art arda 3 kez çöktüğü için güvenli uykuya alındı: {CurrentUrl}");
+            return;
+        }
+
         if (clearEnvCache) InvalidateEnvironmentCache(_profileDir);
         _engineInvalidated = false;
         IsSleeping = false;
@@ -2673,8 +2717,9 @@ public class BrowserTab : Grid
         var oldWv = WebView;
         if (oldWv != null)
         {
+            oldWv.Visibility = Visibility.Collapsed;
             Children.Remove(oldWv);
-            try { oldWv.Dispose(); } catch { }
+            Dispatcher.BeginInvoke(() => { try { oldWv.Dispose(); } catch { } }, System.Windows.Threading.DispatcherPriority.Background);
         }
 
         WebView = CreateWebViewControl();
@@ -2726,7 +2771,14 @@ public class BrowserTab : Grid
     {
         _autoReloadTimer?.Stop();
         _engineInvalidated = true;
-        try { WebView?.Dispose(); } catch { }
+        var wv = WebView;
+        if (wv != null)
+        {
+            wv.Visibility = Visibility.Collapsed;
+            if (Children.Contains(wv)) Children.Remove(wv);
+            // Always defer WebView2.Dispose() off the synchronous key/click/COM stack to prevent 0xc00000fd StackOverflow!
+            Dispatcher.BeginInvoke(() => { try { wv.Dispose(); } catch { } }, System.Windows.Threading.DispatcherPriority.Background);
+        }
     }
 
     private void BuildWebContextMenu(CoreWebView2Environment env, CoreWebView2ContextMenuRequestedEventArgs args)
@@ -3320,6 +3372,67 @@ public class BrowserTab : Grid
                 });
                 mo.observe(document.documentElement || document, { childList: true, subtree: true });
             } catch(e) {}
+
+            // 5b. Lightweight Video/Player Frame Bounds Tracker (top-level only, event-driven, zero polling!)
+            if (window === window.top) (function() {
+                let lastKey = '';
+                let timer = 0;
+                let raf = 0;
+                function measure() {
+                    raf = 0;
+                    try {
+                        if (document.hidden || document.fullscreenElement) {
+                            emit(false, 0, 0, 0, 0);
+                            return;
+                        }
+                        const vw = window.innerWidth || 0;
+                        const vh = window.innerHeight || 0;
+                        let best = null;
+                        let bestArea = 0;
+                        const els = document.querySelectorAll('video, iframe');
+                        for (let i = 0; i < els.length; i++) {
+                            const el = els[i];
+                            const isIframe = el.tagName === 'IFRAME';
+                            if (isIframe) {
+                                const src = (el.getAttribute('src') || '').toLowerCase();
+                                if (!src || src.startsWith('about:') || src.includes('doubleclick') || src.includes('googlesyndication') || src.includes('recaptcha') || src.includes('captcha') || src.includes('chat')) continue;
+                            }
+                            const r = el.getBoundingClientRect();
+                            if (r.width < (isIframe ? 320 : 220) || r.height < (isIframe ? 180 : 120)) continue;
+                            if (r.bottom <= 40 || r.top >= vh - 40 || r.right <= 40 || r.left >= vw - 40) continue;
+                            const visW = Math.min(r.right, vw) - Math.max(r.left, 0);
+                            const visH = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+                            const area = visW * visH * (isIframe ? 0.6 : 1.0);
+                            if (area > bestArea) { bestArea = area; best = r; }
+                        }
+                        if (best && bestArea > 20000) emit(true, best.left, best.top, best.right, best.bottom);
+                        else emit(false, 0, 0, 0, 0);
+                    } catch(e) {}
+                }
+                function emit(v, l, t, r, b) {
+                    const rl = Math.round(l / 4) * 4, rt = Math.round(t / 4) * 4, rr = Math.round(r / 4) * 4, rb = Math.round(b / 4) * 4;
+                    const key = v ? `1|${rl}|${rt}|${rr}|${rb}` : '0';
+                    if (key === lastKey) return;
+                    lastKey = key;
+                    post({ type: 'video_rect', v, l: rl, t: rt, r: rr, b: rb });
+                }
+                function schedule(delay) {
+                    if (timer) return;
+                    timer = setTimeout(() => { timer = 0; if (!raf) raf = requestAnimationFrame(measure); }, delay);
+                }
+                window.addEventListener('scroll', () => schedule(60), { passive: true, capture: true });
+                window.addEventListener('resize', () => schedule(80), { passive: true });
+                document.addEventListener('fullscreenchange', () => schedule(30), { passive: true });
+                document.addEventListener('visibilitychange', () => schedule(50), { passive: true });
+                document.addEventListener('yt-navigate-finish', () => schedule(250), { passive: true });
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => schedule(300), { once: true });
+                else schedule(300);
+                setTimeout(() => schedule(100), 1500);
+                try {
+                    const vmo = new MutationObserver(() => schedule(220));
+                    vmo.observe(document.documentElement || document, { childList: true, subtree: true });
+                } catch(e) {}
+            })();
 
             // 6. Optional Password-Save Detector (NO autofill — only offers saving to Password Vault after manual login)
             (function() {

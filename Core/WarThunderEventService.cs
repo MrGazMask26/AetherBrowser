@@ -164,6 +164,7 @@ public static partial class WarThunderEventService
         if (string.IsNullOrWhiteSpace(plainText)) return (null, null, "");
 
         var m = DateRangeMonthFirstRegex().Match(plainText);
+        if (!m.Success) m = DateRangeBetweenRegex().Match(plainText);
         if (m.Success)
         {
             string m1 = m.Groups["m1"].Value;
@@ -223,6 +224,9 @@ public static partial class WarThunderEventService
 
     [GeneratedRegex("""From\s+(?<m1>January|February|March|April|May|June|July|August|September|October|November|December)\s+(?<d1>\d{1,2})(?:st|nd|rd|th)?(?:\s*\((?<t1>\d{1,2}:\d{2})\s*(?:GMT|UTC)\))?\s+(?:until|to)\s+(?<m2>January|February|March|April|May|June|July|August|September|October|November|December)\s+(?<d2>\d{1,2})(?:st|nd|rd|th)?(?:\s*\((?<t2>\d{1,2}:\d{2})\s*(?:GMT|UTC)\))?""", RegexOptions.IgnoreCase)]
     private static partial Regex DateRangeMonthFirstRegex();
+
+    [GeneratedRegex("""(?:between|from)\s+(?<m1>January|February|March|April|May|June|July|August|September|October|November|December)\s+(?<d1>\d{1,2})(?:st|nd|rd|th)?(?:\s*\((?<t1>\d{1,2}:\d{2})\s*(?:GMT|UTC)\))?\s*(?:and|–|-|—)\s*(?<m2>January|February|March|April|May|June|July|August|September|October|November|December)\s+(?<d2>\d{1,2})(?:st|nd|rd|th)?(?:\s*\((?<t2>\d{1,2}:\d{2})\s*(?:GMT|UTC)\))?""", RegexOptions.IgnoreCase)]
+    private static partial Regex DateRangeBetweenRegex();
 
     [GeneratedRegex("""<[^>]+>""")]
     private static partial Regex HtmlTagRegex();

@@ -313,18 +313,25 @@ public partial class MainWindow
     // ------------------------------------------------------------------
     private readonly HashSet<string> _idmDismissedUrls = new(StringComparer.OrdinalIgnoreCase);
 
-    private void UpdateIdmVideoBadge()
+    private void OnTabVideoRectChanged(BrowserTab tab)
+    {
+        if (tab == ActiveTab) UpdateIdmVideoBadge();
+    }
+
+    public void UpdateIdmVideoBadge()
     {
         var tab = ActiveTab;
-        if (tab == null || !IsActive || WindowState == WindowState.Minimized || _isWebFullscreen || _isBrowserLocked)
+        if (!App.Settings.Data.ShowIdmVideoBadge ||
+            tab == null || !IsActive || WindowState == WindowState.Minimized ||
+            _isWebFullscreen || tab.IsHtmlFullscreen || _isBrowserLocked)
         {
-            IdmVideoBadgePopup.IsOpen = false;
+            if (IdmVideoBadgePopup.IsOpen) IdmVideoBadgePopup.IsOpen = false;
             return;
         }
         var url = tab.CurrentUrl ?? "";
         if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase) || _idmDismissedUrls.Contains(url))
         {
-            IdmVideoBadgePopup.IsOpen = false;
+            if (IdmVideoBadgePopup.IsOpen) IdmVideoBadgePopup.IsOpen = false;
             return;
         }
 
@@ -335,16 +342,40 @@ public partial class MainWindow
 
         if (!isYtWatch && videoStreams.Count == 0)
         {
-            IdmVideoBadgePopup.IsOpen = false;
+            if (IdmVideoBadgePopup.IsOpen) IdmVideoBadgePopup.IsOpen = false;
             return;
         }
 
-        IdmVideoBadgeBtn.Content = isYtWatch
+        var rect = tab.LastVideoRect;
+        double rw = rect.Right - rect.Left;
+        double rh = rect.Bottom - rect.Top;
+        if (!rect.Visible || rw < 180 || rh < 100)
+        {
+            // Hide when the video/player scrolls out of view (never float over page header or comments!)
+            if (IdmVideoBadgePopup.IsOpen) IdmVideoBadgePopup.IsOpen = false;
+            return;
+        }
+
+        string label = isYtWatch
             ? "◈ Bu Videoyu İndir ▾"
             : (videoStreams.Count > 1 ? $"◈ Bu Videoyu İndir ({videoStreams.Count}) ▾" : "◈ Bu Videoyu İndir ▾");
-        IdmVideoBadgePopup.HorizontalOffset = Math.Max(12, ViewportHost.ActualWidth - 215);
-        IdmVideoBadgePopup.VerticalOffset = 6;
-        IdmVideoBadgePopup.IsOpen = true;
+        if (!Equals(IdmVideoBadgeBtn.Content, label))
+            IdmVideoBadgeBtn.Content = label;
+
+        double z = (tab.WebView != null && tab.WebView.ZoomFactor > 0.1) ? tab.WebView.ZoomFactor : 1.0;
+        double badgeW = IdmVideoBadgePopup.Child is FrameworkElement fe && fe.ActualWidth > 40
+            ? fe.ActualWidth
+            : (videoStreams.Count > 1 && !isYtWatch ? 196 : 176);
+
+        double targetX = Math.Clamp(rect.Right * z - badgeW - 8, 6, Math.Max(6, ViewportHost.ActualWidth - badgeW - 6));
+        double targetY = Math.Clamp(rect.Top * z + 8, 4, Math.Max(4, ViewportHost.ActualHeight - 36));
+
+        if (Math.Abs(IdmVideoBadgePopup.HorizontalOffset - targetX) >= 2.0)
+            IdmVideoBadgePopup.HorizontalOffset = targetX;
+        if (Math.Abs(IdmVideoBadgePopup.VerticalOffset - targetY) >= 2.0)
+            IdmVideoBadgePopup.VerticalOffset = targetY;
+        if (!IdmVideoBadgePopup.IsOpen)
+            IdmVideoBadgePopup.IsOpen = true;
     }
 
     private void IdmVideoBadgeClose_Click(object sender, RoutedEventArgs e)
@@ -526,6 +557,16 @@ public partial class MainWindow
         var mOpenPanel = new MenuItem { Header = "Medya Merkezini Aç" };
         mOpenPanel.Click += (_, _) => MediaCenterPane.Visibility = Visibility.Visible;
         menu.Items.Add(mOpenPanel);
+
+        var mDisableBadge = new MenuItem { Header = "✕ Bu Rozeti Tamamen Kapat (Ayarlardan Açılabilir)" };
+        mDisableBadge.Click += (_, _) =>
+        {
+            App.Settings.Data.ShowIdmVideoBadge = false;
+            App.Settings.Save();
+            foreach (var w in App.OpenWindows) w.UpdateIdmVideoBadge();
+            ShowQuickToast("Yüzen video indirme rozeti kapatıldı (Ayarlar → Video & Altyazı'dan açabilirsin).");
+        };
+        menu.Items.Add(mDisableBadge);
 
         menu.PlacementTarget = IdmVideoBadgeBtn;
         menu.IsOpen = true;

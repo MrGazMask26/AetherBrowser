@@ -136,7 +136,7 @@
                                 Click="ContainerPillBtn_Click"/>
                         <TextBox x:Name="UrlBox" Grid.Column="2" Background="Transparent" BorderThickness="0"
                                  Foreground="#94A3B8" CaretBrush="#FFFFFF" FontSize="13" VerticalContentAlignment="Center"
-                                 KeyDown="UrlBox_KeyDown" TextChanged="UrlBox_TextChanged"
+                                 PreviewKeyDown="UrlBox_KeyDown" TextChanged="UrlBox_TextChanged"
                                  GotFocus="UrlBox_GotFocus" LostFocus="UrlBox_LostFocus"
                                  PreviewMouseLeftButtonDown="UrlBox_PreviewMouseDown"/>
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
@@ -309,17 +309,17 @@
                     </DockPanel>
                 </Grid>
 
-                <!-- IDM-Style Floating "Bu Videoyu İndir" Bar (zero WebView2 airspace clipping!) -->
+                <!-- IDM-Style Floating "Bu Videoyu İndir" Bar (anchored to active video frame, toggleable!) -->
                 <Popup x:Name="IdmVideoBadgePopup" PlacementTarget="{Binding ElementName=ViewportHost}" Placement="Relative"
                        AllowsTransparency="True" StaysOpen="True" Focusable="False">
-                    <Border Background="#F2121520" BorderBrush="{DynamicResource AccentBrightBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="2" Margin="0,6,12,0">
+                    <Border Background="#E811141E" BorderBrush="{DynamicResource AccentBrightBrush}" BorderThickness="1"
+                            CornerRadius="7" Padding="1" Margin="0">
                         <StackPanel Orientation="Horizontal">
-                            <Button x:Name="IdmVideoBadgeBtn" Content="◈ Bu Videoyu İndir ▾" Style="{StaticResource PillButton}"
+                            <Button x:Name="IdmVideoBadgeBtn" Content="◈ İndir ▾" Style="{StaticResource PillButton}"
                                     Background="Transparent" BorderThickness="0" Foreground="#F8FAFC"
-                                    FontSize="11.5" FontWeight="SemiBold" Padding="9,4" Height="26"
+                                    FontSize="11" FontWeight="SemiBold" Padding="8,2" Height="24"
                                     Click="IdmVideoBadgeBtn_Click"/>
-                            <Button Content="✕" Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10"
+                            <Button Content="✕" Style="{StaticResource NavIconButton}" Width="20" Height="20" FontSize="9.5"
                                     Foreground="#94A3B8" ToolTip="Bu sayfa için gizle" Click="IdmVideoBadgeClose_Click"/>
                         </StackPanel>
                     </Border>
@@ -1052,17 +1052,19 @@
 
         <!-- Omnibox Autocomplete Popup (Chrome/Brave-style Live Suggestions + Reliable Click/Hover Selection) -->
         <Popup x:Name="OmniboxPopup" PlacementTarget="{Binding ElementName=OmniboxBorder}" Placement="Bottom"
-               StaysOpen="False" AllowsTransparency="True" VerticalOffset="4" Focusable="False">
-            <Border Width="{Binding ActualWidth, ElementName=OmniboxBorder}" Background="{DynamicResource SurfaceBrush}"
+               StaysOpen="True" AllowsTransparency="True" VerticalOffset="4" Focusable="False">
+            <Border Width="{Binding ActualWidth, ElementName=OmniboxBorder}" MinWidth="420" Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource AccentBrightBrush}" BorderThickness="1" CornerRadius="12" Padding="6">
                 <ListBox x:Name="OmniboxSuggestList" Background="Transparent" BorderThickness="0" Foreground="#E2E8F0"
-                         MaxHeight="360" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         MaxHeight="380" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         HorizontalContentAlignment="Stretch"
                          PreviewMouseDown="OmniboxSuggestList_PreviewMouseDown">
                     <ListBox.ItemContainerStyle>
                         <Style TargetType="ListBoxItem">
                             <Setter Property="Padding" Value="10,7"/>
                             <Setter Property="Margin" Value="0,1"/>
                             <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                             <Setter Property="Background" Value="Transparent"/>
                             <Setter Property="Template">
                                 <Setter.Value>

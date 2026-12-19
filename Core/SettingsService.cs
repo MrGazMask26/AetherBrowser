@@ -410,6 +410,7 @@ public class SettingsData
     public string GitHubUpdateRepo { get; set; } = "MrGazMask26/AetherBrowser";
     public string UiLanguage { get; set; } = "auto"; // auto | tr | en | de | es | fr | ru
     public bool AutoDownloadSubtitles { get; set; } = true;
+    public bool ShowIdmVideoBadge { get; set; } = true;
     public string SubtitleLangs { get; set; } = "tr,en";
     public int ParallelFragments { get; set; } = 12;
     public bool ManhwaPackCbz { get; set; } = true;
@@ -743,14 +744,29 @@ public class SettingsService
         return new ContainerDef { Name = name, Icon = "📦", Color = "#38BDF8" };
     }
 
+    private static readonly object SettingsSaveLock = new();
+
     public void Save()
     {
-        try
+        lock (SettingsSaveLock)
         {
-            var json = JsonSerializer.Serialize(Data, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(SettingsPath, json);
+            try
+            {
+                var json = JsonSerializer.Serialize(Data, new JsonSerializerOptions { WriteIndented = true });
+                var tmp = SettingsPath + ".tmp";
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, SettingsPath, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    var json = JsonSerializer.Serialize(Data, new JsonSerializerOptions { WriteIndented = true });
+                    File.WriteAllText(SettingsPath, json);
+                }
+                catch { }
+            }
         }
-        catch { }
     }
 
     public SessionData LoadSession()
@@ -1177,6 +1193,11 @@ public class SettingsService
                     string subDates = "";
                     int pct = 0;
                     bool isActive = false;
+                    long startMs = ev.StartUtc.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(ev.StartUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() : 0;
+                    long endMs = ev.EndUtc.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(ev.EndUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() : 0;
+                    string evKindTag = ev.Title.Contains("Pages of History", StringComparison.OrdinalIgnoreCase)
+                        ? "📜 Tarih Sayfaları"
+                        : (ev.Title.Contains("Test", StringComparison.OrdinalIgnoreCase) ? "🧪 Test" : "🏆 Araç Etkinliği");
 
                     if (ev.StartUtc.HasValue && ev.EndUtc.HasValue)
                     {
@@ -1195,8 +1216,11 @@ public class SettingsService
                             isActive = true;
                             int curDay = Math.Clamp((int)Math.Floor((nowUtc - ev.StartUtc.Value).TotalDays) + 1, 1, totalDaysInt);
                             var rem = ev.EndUtc.Value - nowUtc;
-                            string remTxt = rem.TotalDays >= 1 ? $"{(int)rem.TotalDays}g {rem.Hours}s kaldı" : $"{Math.Max(1, (int)rem.TotalHours)} saat kaldı";
-                            dayPill = $"🔥 {curDay}. Gün / {totalDaysInt} Gün • {remTxt}";
+                            string remTxt = rem.TotalDays >= 1 ? $"{(int)rem.TotalDays}g {rem.Hours}s kaldı" : $"{Math.Max(1, (int)rem.TotalHours)}s {rem.Minutes}dk kaldı";
+                            string stageTxt = (totalDaysInt >= 12 && totalDaysInt <= 24 && !ev.Title.Contains("Pages of History", StringComparison.OrdinalIgnoreCase))
+                                ? $" • Aşama {Math.Clamp((curDay + 1) / 2, 1, Math.Max(1, totalDaysInt / 2))}/{Math.Max(1, totalDaysInt / 2)}"
+                                : "";
+                            dayPill = $"🔥 {curDay}. Gün / {totalDaysInt}{stageTxt} • {remTxt}";
                             pct = Math.Clamp((int)Math.Round(((nowUtc - ev.StartUtc.Value).TotalSeconds / Math.Max(1.0, (ev.EndUtc.Value - ev.StartUtc.Value).TotalSeconds)) * 100.0), 4, 100);
                         }
                         else
@@ -1204,23 +1228,46 @@ public class SettingsService
                             dayPill = "⚪ Sona Erdi";
                             pct = 100;
                         }
-                        subDates = $"Başlangıç: {stLoc:dd.MM.yyyy HH:mm} • Bitiş: {enLoc:dd.MM.yyyy HH:mm}";
+                        subDates = $"{stLoc:dd.MM HH:mm} → {enLoc:dd.MM HH:mm}";
                     }
                     else if (!string.IsNullOrEmpty(ev.RawDateRange))
                     {
                         subDates = ev.RawDateRange;
                     }
 
-                    evSb.Append($"<a class='wt-ev-card{(isActive ? " active" : "")}' href='{System.Net.WebUtility.HtmlEncode(ev.Url)}'>");
+                    evSb.Append($"<a class='wt-ev-card{(isActive ? " active" : "")}' data-start='{startMs}' data-end='{endMs}' href='{System.Net.WebUtility.HtmlEncode(ev.Url)}'>");
+                    evSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;'><span style='font-size:9.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em;'>{evKindTag}</span><span class='wt-ev-dates'>{System.Net.WebUtility.HtmlEncode(subDates)}</span></div>");
                     evSb.Append($"<div class='wt-ev-title'>{System.Net.WebUtility.HtmlEncode(ev.Title)}</div>");
                     evSb.Append($"<div class='wt-ev-pill'>{System.Net.WebUtility.HtmlEncode(dayPill)}</div>");
-                    if (pct > 0)
+                    if (pct > 0 || (startMs > 0 && endMs > startMs))
                         evSb.Append($"<div class='wt-ev-bar'><div class='wt-ev-fill' style='width:{pct}%'></div></div>");
-                    if (!string.IsNullOrEmpty(subDates))
-                        evSb.Append($"<div class='wt-ev-dates'>{System.Net.WebUtility.HtmlEncode(subDates)}</div>");
                     evSb.Append("</a>");
                 }
                 evSb.Append("</div>");
+                evSb.Append("""
+                    <script>(function(){
+                      function tickEvents(){
+                        const now = Date.now();
+                        document.querySelectorAll('.wt-ev-card[data-start][data-end]').forEach(card => {
+                          const s = Number(card.dataset.start||0), e = Number(card.dataset.end||0);
+                          if(!s || !e || e <= s) return;
+                          const pill = card.querySelector('.wt-ev-pill');
+                          const fill = card.querySelector('.wt-ev-fill');
+                          if(now >= s && now <= e){
+                            const totDays = Math.max(1, Math.round((e - s) / 86400000));
+                            const curDay = Math.min(totDays, Math.max(1, Math.floor((now - s) / 86400000) + 1));
+                            const remMs = e - now;
+                            const d = Math.floor(remMs / 86400000), h = Math.floor((remMs % 86400000) / 3600000), m = Math.floor((remMs % 3600000) / 60000);
+                            const remTxt = d >= 1 ? `${d}g ${h}s kaldı` : `${h}s ${m}dk kaldı`;
+                            const pct = Math.min(100, Math.max(4, Math.round(((now - s) / (e - s)) * 100)));
+                            if(pill) pill.textContent = `🔥 ${curDay}. Gün / ${totDays} • ${remTxt}`;
+                            if(fill) fill.style.width = pct + '%';
+                          }
+                        });
+                      }
+                      setInterval(tickEvents, 60000);
+                    })();</script>
+                    """);
             }
             else
             {
@@ -1276,7 +1323,8 @@ public class SettingsService
                     if (profSnap.Arcade != null) prSb.Append("<button type='button' class='wt-mode-btn' data-mode='a' onclick=\"setWtMode('a')\">AB · Basit</button>");
                     if (profSnap.Simulator != null) prSb.Append("<button type='button' class='wt-mode-btn' data-mode='s' onclick=\"setWtMode('s')\">SB · Sim</button>");
                     prSb.Append("</div>");
-                    prSb.Append("<div id='wtStatsGrid' style='display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:6px;'></div>");
+                    prSb.Append("<div id='wtStatsGrid' style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:7px;'></div>");
+                    prSb.Append("<div id='wtEffBarWrap' style='margin-bottom:7px;'></div>");
                     prSb.Append("<div id='wtStatsSub' class='wt-sub'></div>");
                 }
                 else if (!string.IsNullOrEmpty(profSnap.Battles) || !string.IsNullOrEmpty(profSnap.WinRate) || !string.IsNullOrEmpty(profSnap.Kills))
@@ -1293,9 +1341,9 @@ public class SettingsService
                 }
 
                 var footNote = !string.IsNullOrEmpty(profSnap.LastStatDate) && profSnap.LastStatDate.Length >= 10
-                    ? $"<span style='opacity:.75'>Güncelleme: {System.Net.WebUtility.HtmlEncode(profSnap.LastStatDate[..10])}</span>"
-                    : "";
-                prSb.Append($"<div class='wt-foot'>{footNote}<a href='https://warthunder.com/en/community/userinfo/?nick={encNick}'>Resmi</a><a href='https://statshark.net/player/{encNick}'>StatShark</a><a href='https://thunderskill.com/en/stat/{encNick}'>ThunderSkill →</a></div>");
+                    ? $"<span style='opacity:.75'>{System.Net.WebUtility.HtmlEncode(profSnap.LastStatDate[..10])}</span>"
+                    : "<span>Profil</span>";
+                prSb.Append($"<div class='wt-foot'>{footNote}<div style='display:flex;gap:8px;flex-wrap:wrap;'><a href='https://warthunder.com/en/community/userinfo/?nick={encNick}'>Resmi</a><a href='https://statshark.net/player/{encNick}'>StatShark</a><a href='https://thunderskill.com/en/stat/{encNick}'>ThunderSkill ↗</a></div></div>");
             }
             prSb.Append("</div>");
 
@@ -1340,9 +1388,18 @@ public class SettingsService
                       `<div class="wt-stat"><span>Savaş</span><b>${fmtNum(m.Missions)}</b></div>` +
                       `<div class="wt-stat"><span>Kazanma</span><b>%${fmtDec(m.WinRate,1)}${deltaHtml}</b></div>` +
                       `<div class="wt-stat"><span>K/D</span><b>${fmtDec(m.Kd,2)}</b></div>` +
-                      `<div class="wt-stat"><span>Verimlilik</span><b style="color:${effColor}">${m.Efficiency > 0 ? '%' + fmtDec(m.Efficiency,1) : '—'}</b></div>`;
+                      `<div class="wt-stat"><span>Verim</span><b style="color:${effColor}">${m.Efficiency > 0 ? '%' + fmtDec(m.Efficiency,1) : '—'}</b></div>`;
+                    const effWrap = document.getElementById('wtEffBarWrap');
+                    if(effWrap && m.Efficiency > 0){
+                      const effPct = Math.min(100, Math.max(5, Math.round(m.Efficiency)));
+                      effWrap.innerHTML = `<div class="wt-ev-bar" title="Verimlilik: %${fmtDec(m.Efficiency,1)}"><div class="wt-ev-fill" style="width:${effPct}%;background:${effColor};"></div></div>`;
+                    }
                     if(sub){
-                      sub.textContent = `Maç/İmha: ${fmtDec(m.KillsPerBattle,1)}  •  Hava K/D: ${fmtDec(m.KdAir,1)}  •  Kara K/D: ${fmtDec(m.KdGround,1)}  •  Ömür: ${fmtDec(m.LifetimeMin,0)} dk`;
+                      sub.innerHTML =
+                        `<span>Maç/İmha: <b>${fmtDec(m.KillsPerBattle,1)}</b></span>` +
+                        `<span>Hava K/D: <b>${fmtDec(m.KdAir,1)}</b></span>` +
+                        `<span>Kara K/D: <b>${fmtDec(m.KdGround,1)}</b></span>` +
+                        `<span>Zafer: <b>${fmtNum(m.Wins)}</b></span>`;
                     }
                   };
                   if (WT_DATA.r || WT_DATA.a || WT_DATA.s) setWtMode(WT_DATA.pref || 'r');
@@ -1396,7 +1453,7 @@ public class SettingsService
                   }
 
                   async function pollWtLocal(){
-                    if(document.hidden) return;
+                    if(document.hidden || !document.hasFocus()) return;
                     const badge = document.getElementById('wtLiveBadge');
                     const box = document.getElementById('wtLiveBox');
                     if(!badge || !box) return;
@@ -1533,50 +1590,69 @@ public class SettingsService
         if (Data.NewTabShowWarThunderSaleCalendar)
         {
             widgets.Add("""
-                <div class="widget wt-widget" id="wtCalWidget" style="min-width:300px;max-width:370px;">
-                  <div class="wt-hdr" style="margin-bottom:8px;">
+                <div class="widget wt-widget" id="wtCalWidget">
+                  <div class="wt-hdr">
                     <div class="w-title" style="margin:0">📅 War Thunder İndirim Takvimi</div>
-                    <a href="https://store.gaijin.net/storefront.php?category=WarThunder" style="font-size:10.5px;color:#7e9ad0;text-decoration:none;font-weight:600;">Mağaza ↗</a>
+                    <a href="https://store.gaijin.net/catalog.php?category=WarThunderPacks" style="font-size:10.5px;color:#7e9ad0;text-decoration:none;font-weight:600;flex-shrink:0;">Mağaza ↗</a>
                   </div>
-                  <div id="wtCalNext" style="background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.38);border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:#fde68a;font-weight:600;">Hesaplanıyor...</div>
-                  <div id="wtCalList" style="display:flex;flex-direction:column;gap:5px;font-size:11.5px;"></div>
+                  <div id="wtCalNext" style="background:rgba(245,158,11,.13);border:1px solid rgba(245,158,11,.38);border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:#fde68a;font-weight:600;line-height:1.35;">Hesaplanıyor...</div>
+                  <div id="wtCalList" class="wt-list"></div>
+                  <div class="wt-foot"><span>Yıllık Gaijin Takvimi</span><a href="https://warthunder.com/en/news/?tags=Sale">İndirim Haberleri ↗</a></div>
                   <script>(function(){
                     const now = new Date();
                     const y = now.getFullYear();
                     const events = [
-                      { icon:'🧧', name:'Ay Yeni Yılı İndirimi', sm:1, sd:29, em:2, ed:5, disc:'%30–50 Paket', label:'Ocak sonu – Şubat' },
-                      { icon:'🎖', name:'Mayıs / Zafer Günü', sm:4, sd:29, em:5, ed:12, disc:'%30 SL/GE • %50 Paket', label:'29 Nis – 12 May' },
-                      { icon:'☀', name:'Yaz İndirimi (Summer)', sm:6, sd:24, em:7, ed:8, disc:'%50 Paket', label:'24 Haz – 8 Tem' },
+                      { icon:'🧧', name:'Ay Yeni Yılı İndirimi', sm:1, sd:29, em:2, ed:5, disc:'%30–50 Paket', label:'29 Oca – 5 Şub' },
+                      { icon:'🎖', name:'Mayıs / Zafer Günü', sm:4, sd:29, em:5, ed:13, disc:'%30 SL/GE • %50 Paket', label:'29 Nis – 13 May' },
+                      { icon:'☀', name:'Yaz İndirimi (Summer)', sm:6, sd:24, em:7, ed:8, disc:'%50 Mağaza Paketi', label:'24 Haz – 8 Tem' },
                       { icon:'🎂', name:'WT Yıldönümü', sm:10, sd:29, em:11, ed:12, disc:'%50 SL/GE/Prem/Paket', label:'29 Eki – 12 Kas' },
-                      { icon:'🖤', name:'Black Friday', sm:11, sd:24, em:11, ed:30, disc:'Özel Siyah Paket', label:'24 – 30 Kas' },
-                      { icon:'❄', name:'Kış / Yılbaşı İndirimi', sm:12, sd:19, em:1, ed:2, disc:'%50 SL/GE/Prem/Paket', label:'19 Ara – 2 Oca' }
+                      { icon:'🖤', name:'Black Friday', sm:11, sd:24, em:11, ed:30, disc:'Özel Siyah Araçlar', label:'24 – 30 Kas' },
+                      { icon:'❄', name:'Kış / Yılbaşı (Oyun İçi)', sm:12, sd:18, em:12, ed:26, disc:'%50 SL/GE/Premium', label:'18 – 26 Ara' },
+                      { icon:'🎁', name:'Kış / Yılbaşı (Mağaza)', sm:12, sd:26, em:1, ed:2, disc:'%50 Mağaza Paketi', label:'26 Ara – 2 Oca' }
                     ];
                     function resolve(ev){
-                      let s = new Date(y, ev.sm - 1, ev.sd, 0, 0, 0);
-                      let e = new Date(ev.em < ev.sm ? y + 1 : y, ev.em - 1, ev.ed, 23, 59, 59);
-                      if (now > e) {
-                        s = new Date(y + 1, ev.sm - 1, ev.sd, 0, 0, 0);
-                        e = new Date(ev.em < ev.sm ? y + 2 : y + 1, ev.em - 1, ev.ed, 23, 59, 59);
+                      const wraps = ev.em < ev.sm;
+                      let s, e;
+                      // Handle Jan 1-2 for Dec->Jan cross-year sales first!
+                      if (wraps) {
+                        const prevS = new Date(y - 1, ev.sm - 1, ev.sd, 0, 0, 0);
+                        const prevE = new Date(y, ev.em - 1, ev.ed, 23, 59, 59);
+                        if (now >= prevS && now <= prevE) { s = prevS; e = prevE; }
+                      }
+                      if (!s) {
+                        s = new Date(y, ev.sm - 1, ev.sd, 0, 0, 0);
+                        e = new Date(wraps ? y + 1 : y, ev.em - 1, ev.ed, 23, 59, 59);
+                        if (now > e) {
+                          s = new Date(y + 1, ev.sm - 1, ev.sd, 0, 0, 0);
+                          e = new Date(wraps ? y + 2 : y + 1, ev.em - 1, ev.ed, 23, 59, 59);
+                        }
                       }
                       const active = now >= s && now <= e;
-                      const days = Math.max(0, Math.ceil((s - now) / 86400000));
-                      return { ...ev, s, e, active, days };
+                      const daysToStart = Math.max(0, Math.ceil((s - now) / 86400000));
+                      const daysLeft = active ? Math.max(1, Math.ceil((e - now) / 86400000)) : 0;
+                      const pct = active ? Math.min(100, Math.max(5, Math.round(((now - s) / Math.max(1, e - s)) * 100))) : 0;
+                      return { ...ev, s, e, active, daysToStart, daysLeft, pct };
                     }
-                    const items = events.map(resolve).sort((a,b) => (a.active ? -1 : b.active ? 1 : a.days - b.days));
+                    const items = events.map(resolve).sort((a,b) => (a.active !== b.active ? (a.active ? -1 : 1) : a.daysToStart - b.daysToStart));
                     const next = items[0];
                     const nextEl = document.getElementById('wtCalNext');
                     if (nextEl && next) {
-                      nextEl.innerHTML = next.active
-                        ? `🔥 <b>${next.name}</b> şu an AKTİF! (${next.disc})`
-                        : `⏳ Sıradaki: <b>${next.name}</b> — <b>${next.days} gün</b> kaldı`;
+                      if (next.active) {
+                        nextEl.style.background = 'rgba(220,38,38,.16)';
+                        nextEl.style.borderColor = 'rgba(248,113,113,.45)';
+                        nextEl.style.color = '#fecaca';
+                        nextEl.innerHTML = `🔥 <b>${next.name}</b> şu an AKTİF — <b>${next.daysLeft} gün kaldı</b> (${next.disc})<div class="wt-ev-bar" style="margin-top:5px;"><div class="wt-ev-fill" style="width:${next.pct}%;background:#f87171;"></div></div>`;
+                      } else {
+                        nextEl.innerHTML = `⏳ Sıradaki: <b>${next.name}</b> — <b>${next.daysToStart} gün</b> kaldı (${next.disc})`;
+                      }
                     }
                     const listEl = document.getElementById('wtCalList');
                     if (listEl) {
                       listEl.innerHTML = items.map(it => {
                         const badge = it.active
-                          ? '<span style="background:#dc2626;color:#fff;padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:800;">AKTİF</span>'
-                          : `<span style="background:rgba(148,163,184,.16);color:#cbd5e1;padding:1px 6px;border-radius:5px;font-size:9.5px;font-weight:600;">${it.days}g</span>`;
-                        return `<a class="wt-item" href="https://warthunder.com/en/news/?tags=Sale" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 8px;">` +
+                          ? `<span style="background:#dc2626;color:#fff;padding:2px 6px;border-radius:5px;font-size:9.5px;font-weight:800;flex-shrink:0;">AKTİF • ${it.daysLeft}g</span>`
+                          : `<span style="background:rgba(148,163,184,.16);color:#cbd5e1;padding:2px 6px;border-radius:5px;font-size:9.5px;font-weight:600;flex-shrink:0;">${it.daysToStart}g</span>`;
+                        return `<a class="wt-item${it.active ? ' wish' : ''}" href="https://warthunder.com/en/news/?tags=Sale" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;">` +
                                `<div style="min-width:0;flex:1;"><div style="font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.icon} ${it.name}</div>` +
                                `<div style="font-size:10px;color:#94a3b8;">${it.label} • ${it.disc}</div></div>${badge}</a>`;
                       }).join('');
@@ -1907,12 +1983,14 @@ public class SettingsService
     display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; color: #f1f5f9;
   }
   .tile-label { font-size: 11.5px; color: #cbd5e1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
-  .widgets { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; width: min(740px, 92vw); }
+  .widgets { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 14px; width: min(1160px, 94vw); }
   .widget {
-    flex: 1 1 240px; max-width: 340px; background: {{t.Surface}}{{cardAlphaHex}}; border: 1px solid rgba(255, 255, 255, .08);
-    border-radius: 12px; padding: 14px 16px; backdrop-filter: blur(8px); box-shadow: 0 6px 24px rgba(0, 0, 0, .20);
+    flex: 1 1 280px; max-width: 380px; min-width: 260px; box-sizing: border-box;
+    display: flex; flex-direction: column;
+    background: {{t.Surface}}{{cardAlphaHex}}; border: 1px solid rgba(255, 255, 255, .10);
+    border-radius: 14px; padding: 15px 16px; backdrop-filter: blur(8px); box-shadow: 0 8px 26px rgba(0, 0, 0, .24);
   }
-  .w-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #94a3b8; margin-bottom: 8px; }
+  .w-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #cbd5e1; margin-bottom: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pomo-time { font-size: 30px; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; margin-bottom: 8px; color: #f8fafc; }
   .w-row { display: flex; gap: 6px; }
   .w-btn { background: rgba(255, 255, 255, .06); color: #e2e8f0; border: 1px solid rgba(255, 255, 255, .09); border-radius: 7px; padding: 5px 10px; cursor: pointer; font-size: 11.5px; transition: background .14s, border-color .14s; }
@@ -1921,9 +1999,9 @@ public class SettingsService
   .todo-list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; max-height: 110px; overflow-y: auto; }
   .todo-item { display: flex; justify-content: space-between; align-items: center; font-size: 12px; background: {{t.Card}}aa; padding: 4px 8px; border-radius: 6px; }
   .todo-item button { background: none; border: none; color: #f87171; cursor: pointer; }
-  .wt-widget { width: min(390px, 90vw); }
-  .wt-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-  .wt-badge { font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: {{t.Card}}; color: #94a3b8; border: 1px solid {{t.Border}}; }
+  .wt-widget { flex: 1 1 340px; min-width: 310px; max-width: 390px; width: auto; }
+  .wt-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; min-width: 0; }
+  .wt-badge { font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: {{t.Card}}; color: #94a3b8; border: 1px solid {{t.Border}}; white-space: nowrap; flex-shrink: 0; }
   .wt-badge.hot { background: rgba(234, 88, 12, .22); color: #fb923c; border-color: #f97316; }
   .wt-badge.live { background: rgba(16, 185, 129, .2); color: #34d399; border-color: rgba(52, 211, 153, .55); }
   .wt-badge.hangar { background: rgba(245, 158, 11, .16); color: #fbbf24; border-color: rgba(251, 191, 36, .45); }
@@ -1933,11 +2011,12 @@ public class SettingsService
   .wt-mode-btn { flex: 1; background: {{t.Card}}aa; color: #94a3b8; border: 1px solid {{t.Border}}; border-radius: 7px; padding: 4px 6px; font-size: 10.5px; font-weight: 600; cursor: pointer; transition: .12s; }
   .wt-mode-btn:hover { color: #f8fafc; border-color: {{accBright}}; }
   .wt-mode-btn.active { background: {{accBright}}28; color: #f8fafc; border-color: {{accBright}}; }
-  .wt-sub { font-size: 10.5px; color: #94a3b8; text-align: center; margin-bottom: 8px; }
+  .wt-sub { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; font-size: 10.5px; color: #94a3b8; margin-bottom: 8px; background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06); border-radius: 8px; padding: 6px 8px; }
+  .wt-sub b { color: #e2e8f0; font-weight: 600; }
   .wt-news { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
   .wt-news-item { display: block; font-size: 11.5px; color: #fde68a; background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .35); padding: 5px 8px; border-radius: 8px; text-decoration: none; }
   .wt-news-item:hover { background: rgba(245, 158, 11, .22); }
-  .wt-list { display: flex; flex-direction: column; gap: 5px; max-height: 175px; overflow-y: auto; padding-right: 2px; }
+  .wt-list { display: flex; flex-direction: column; gap: 6px; max-height: 225px; overflow-y: auto; padding-right: 3px; }
   .wt-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; background: {{t.Card}}bb; border: 1px solid {{t.Border}}; border-radius: 8px; text-decoration: none; color: #e2e8f0; transition: border-color .15s; }
   .wt-item:hover { border-color: {{accBright}}; }
   .wt-item.wish { border-color: #facc15; background: rgba(250, 204, 21, .10); }
@@ -1948,19 +2027,19 @@ public class SettingsService
   .wt-price { font-size: 11px; color: #e2e8f0; }
   .wt-old { color: #94a3b8; font-size: 10px; margin-right: 3px; }
   .wt-empty { font-size: 11.5px; color: #94a3b8; padding: 6px 2px; }
-  .wt-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding-top: 6px; border-top: 1px solid {{t.Border}}; font-size: 10.5px; color: #94a3b8; }
+  .wt-foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; border-top: 1px solid {{t.Border}}; font-size: 10.5px; color: #94a3b8; }
   .wt-foot a { color: {{accBright}}; text-decoration: none; font-weight: 600; }
-  .wt-ev-card { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; background: {{t.Card}}bb; border: 1px solid {{t.Border}}; border-radius: 9px; text-decoration: none; color: #e2e8f0; transition: border-color .15s; }
+  .wt-ev-card { display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; background: {{t.Card}}cc; border: 1px solid {{t.Border}}; border-radius: 10px; text-decoration: none; color: #e2e8f0; transition: border-color .15s, background .15s; }
   .wt-ev-card:hover { border-color: {{accBright}}; }
-  .wt-ev-card.active { border-color: rgba(52, 211, 153, .55); background: rgba(16, 185, 129, .08); }
-  .wt-ev-title { font-size: 12px; font-weight: 700; color: #f8fafc; line-height: 1.3; }
+  .wt-ev-card.active { border-color: rgba(52, 211, 153, .55); background: rgba(16, 185, 129, .09); }
+  .wt-ev-title { font-size: 12px; font-weight: 700; color: #f8fafc; line-height: 1.35; }
   .wt-ev-pill { font-size: 11px; font-weight: 700; color: #34d399; }
   .wt-ev-bar { width: 100%; height: 5px; background: rgba(148, 163, 184, .18); border-radius: 99px; overflow: hidden; }
   .wt-ev-fill { height: 100%; background: linear-gradient(90deg, {{acc1}}, #34d399); border-radius: 99px; }
-  .wt-ev-dates { font-size: 10.5px; color: #94a3b8; }
-  .wt-stat { background: {{t.Card}}bb; border: 1px solid {{t.Border}}; border-radius: 8px; padding: 6px; text-align: center; }
-  .wt-stat span { display: block; font-size: 10px; color: #94a3b8; }
-  .wt-stat b { font-size: 13px; color: #f8fafc; }
+  .wt-ev-dates { font-size: 10px; color: #94a3b8; white-space: nowrap; }
+  .wt-stat { background: {{t.Card}}cc; border: 1px solid {{t.Border}}; border-radius: 9px; padding: 7px 4px; text-align: center; min-width: 0; overflow: hidden; }
+  .wt-stat span { display: block; font-size: 10px; color: #94a3b8; margin-bottom: 2px; }
+  .wt-stat b { font-size: 12.5px; color: #f8fafc; white-space: nowrap; }
   {{Data.CustomNewTabCss}}
 </style>
 </head>

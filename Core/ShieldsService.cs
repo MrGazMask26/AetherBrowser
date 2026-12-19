@@ -34,6 +34,9 @@ public static class ShieldsService
     private static HashSet<string> _allowedDomains = new(StringComparer.OrdinalIgnoreCase);
     private static List<string> _globalCosmeticSelectors = [];
     private static Dictionary<string, List<string>> _domainCosmeticSelectors = new(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, List<string>> _domainStyleRules = new(StringComparer.OrdinalIgnoreCase);
+    private static Dictionary<string, List<string>> _domainPathBlocks = new(StringComparer.OrdinalIgnoreCase); // key = host or host.* -> list of lowercase path fragments
+    private static Dictionary<string, List<string>> _hostUrlPathBlocks = new(StringComparer.OrdinalIgnoreCase); // key = target host or host.* -> list of lowercase path fragments
 
     public static int TotalRulesCount { get; private set; }
     public static string FilterCacheDir { get; private set; } = "";
@@ -137,6 +140,9 @@ public static class ShieldsService
         var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var globalCosmetic = new List<string>(256);
         var domainCosmetic = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var domainStyles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var domainPathBlocks = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var hostUrlPathBlocks = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
         var disabledIds = App.Settings?.Data.DisabledFilterLists ?? [];
 
@@ -164,7 +170,7 @@ public static class ShieldsService
             {
                 foreach (var rawLine in File.ReadLines(file))
                 {
-                    if (ParseFilterLine(rawLine, blocked, tpBlocked, allowed, globalCosmetic, domainCosmetic))
+                    if (ParseFilterLine(rawLine, blocked, tpBlocked, allowed, globalCosmetic, domainCosmetic, domainStyles, domainPathBlocks, hostUrlPathBlocks))
                         listRules++;
                 }
                 fl.RuleCount = listRules;
@@ -194,7 +200,7 @@ public static class ShieldsService
                 if (!trimmed.Contains("##") && !trimmed.StartsWith("||") && !trimmed.StartsWith("@@") && trimmed.Contains('.'))
                     blocked.Add(trimmed.ToLowerInvariant());
                 else
-                    ParseFilterLine(trimmed, blocked, tpBlocked, allowed, globalCosmetic, domainCosmetic);
+                    ParseFilterLine(trimmed, blocked, tpBlocked, allowed, globalCosmetic, domainCosmetic, domainStyles, domainPathBlocks, hostUrlPathBlocks);
             }
         }
 
@@ -205,7 +211,14 @@ public static class ShieldsService
             _allowedDomains = allowed;
             _globalCosmeticSelectors = globalCosmetic;
             _domainCosmeticSelectors = domainCosmetic;
-            TotalRulesCount = blocked.Count + tpBlocked.Count + globalCosmetic.Count + domainCosmetic.Values.Sum(l => l.Count);
+            _domainStyleRules = domainStyles;
+            _domainPathBlocks = domainPathBlocks;
+            _hostUrlPathBlocks = hostUrlPathBlocks;
+            TotalRulesCount = blocked.Count + tpBlocked.Count + globalCosmetic.Count +
+                              domainCosmetic.Values.Sum(l => l.Count) +
+                              domainStyles.Values.Sum(l => l.Count) +
+                              domainPathBlocks.Values.Sum(l => l.Count) +
+                              hostUrlPathBlocks.Values.Sum(l => l.Count);
         }
 
         FiltersUpdated?.Invoke(TotalRulesCount);
@@ -217,20 +230,60 @@ public static class ShieldsService
         HashSet<string> tpBlocked,
         HashSet<string> allowed,
         List<string> globalCosmetic,
-        Dictionary<string, List<string>> domainCosmetic)
+        Dictionary<string, List<string>> domainCosmetic,
+        Dictionary<string, List<string>> domainStyles,
+        Dictionary<string, List<string>> domainPathBlocks,
+        Dictionary<string, List<string>> hostUrlPathBlocks)
     {
         var line = rawLine.Trim();
         if (line.Length < 4 || line[0] == '!' || line[0] == '[' || line[0] == '#') return false;
 
-        // Cosmetic hiding rules: ##selector or domain1,domain2##selector
+        // AdGuard CSS injection rules: domain1,domain2#$#body { background-image: none !important; }
+        int styleIdx = line.IndexOf("#$#", StringComparison.Ordinal);
+        if (styleIdx > 0 && !line.Contains("#@$#") && !line.Contains("#%#"))
+        {
+            var cssRule = line[(styleIdx + 3)..].Trim();
+            if (cssRule.Length >= 5 && cssRule.Contains('{') && cssRule.Contains('}'))
+            {
+                var domPart = line[..styleIdx];
+                bool added = false;
+                foreach (var d in domPart.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var dom = NormalizeFilterDomainKey(d);
+                    if (dom == null) continue;
+                    if (!domainStyles.TryGetValue(dom, out var list))
+                    {
+                        list = [];
+                        domainStyles[dom] = list;
+                    }
+                    if (list.Count < 60) { list.Add(cssRule); added = true; }
+                }
+                return added;
+            }
+            return false;
+        }
+
+        // Cosmetic hiding rules: ##selector or domain1,domain2##selector (including wildcard TLDs like filmmakinesi.*)
         int hashIdx = line.IndexOf("##", StringComparison.Ordinal);
-        if (hashIdx >= 0 && !line.Contains("#@#") && !line.Contains("#?#"))
+        if (hashIdx >= 0 && !line.Contains("#@#") && !line.Contains("#?#") && !line.Contains("#%#"))
         {
             var sel = line[(hashIdx + 2)..].Trim();
-            if (string.IsNullOrEmpty(sel) || sel.Contains(":has(") || sel.Contains(":xpath(")) return false;
+            if (string.IsNullOrEmpty(sel) ||
+                sel.Contains(":xpath(", StringComparison.OrdinalIgnoreCase) ||
+                sel.Contains(":has-text(", StringComparison.OrdinalIgnoreCase) ||
+                sel.Contains(":-abp-", StringComparison.OrdinalIgnoreCase) ||
+                sel.Contains(":matches-css(", StringComparison.OrdinalIgnoreCase) ||
+                sel.Contains(":upward(", StringComparison.OrdinalIgnoreCase) ||
+                sel.StartsWith("+js(", StringComparison.OrdinalIgnoreCase))
+                return false;
+
             if (hashIdx == 0)
             {
-                if (globalCosmetic.Count < 450) { globalCosmetic.Add(sel); return true; }
+                if (globalCosmetic.Count < 450 && !sel.Contains(":has(", StringComparison.OrdinalIgnoreCase))
+                {
+                    globalCosmetic.Add(sel);
+                    return true;
+                }
             }
             else
             {
@@ -238,14 +291,14 @@ public static class ShieldsService
                 bool added = false;
                 foreach (var d in domPart.Split(',', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    var dom = d.Trim().ToLowerInvariant();
-                    if (dom.Length < 3 || dom.StartsWith('~')) continue;
+                    var dom = NormalizeFilterDomainKey(d);
+                    if (dom == null) continue;
                     if (!domainCosmetic.TryGetValue(dom, out var list))
                     {
                         list = [];
                         domainCosmetic[dom] = list;
                     }
-                    if (list.Count < 90) { list.Add(sel); added = true; }
+                    if (list.Count < 120) { list.Add(sel); added = true; }
                 }
                 return added;
             }
@@ -260,24 +313,118 @@ public static class ShieldsService
             return false;
         }
 
-        // Standard uBlock / ABP domain block rules: ||domain.com^ or ||domain.com^$third-party
+        // Path-scoped domain rules: /wp-content/tanitim/*$domain=filmmakinesi.* or /binanceps.jpg$domain=filmmakinesi.*|site.org
+        if (line[0] == '/' && line.Contains("$domain=", StringComparison.OrdinalIgnoreCase))
+        {
+            int dol = line.IndexOf('$');
+            if (dol > 2)
+            {
+                var pathPart = line[..dol].Trim().TrimEnd('*').ToLowerInvariant();
+                if (pathPart.Length >= 4 && !pathPart.Contains('*'))
+                {
+                    var optsPart = line[(dol + 1)..];
+                    foreach (var opt in optsPart.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (!opt.StartsWith("domain=", StringComparison.OrdinalIgnoreCase)) continue;
+                        bool added = false;
+                        foreach (var d in opt[7..].Split('|', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var dom = NormalizeFilterDomainKey(d);
+                            if (dom == null) continue;
+                            if (!domainPathBlocks.TryGetValue(dom, out var list))
+                            {
+                                list = [];
+                                domainPathBlocks[dom] = list;
+                            }
+                            if (list.Count < 60) { list.Add(pathPart); added = true; }
+                        }
+                        return added;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Standard uBlock / ABP domain block rules: ||domain.com^, ||domain.com^$third-party, AND ||domain.com/path/to/ad
         if (line.StartsWith("||", StringComparison.Ordinal))
         {
-            var dom = ExtractRuleDomain(line[2..], out string opts);
-            if (dom == null) return false;
-            if (opts.Contains("third-party") || opts.Contains("3p"))
+            var tail = line[2..];
+            var dom = ExtractRuleDomain(tail, out string opts);
+            if (dom != null)
             {
-                tpBlocked.Add(dom);
-                return true;
+                if (opts.Contains("third-party") || opts.Contains("3p"))
+                {
+                    tpBlocked.Add(dom);
+                    return true;
+                }
+                if (string.IsNullOrEmpty(opts) || opts.Contains("script") || opts.Contains("image") ||
+                    opts.Contains("subdocument") || opts.Contains("xmlhttprequest") || opts.Contains("popup"))
+                {
+                    blocked.Add(dom);
+                    return true;
+                }
+                return false;
             }
-            if (string.IsNullOrEmpty(opts) || opts.Contains("script") || opts.Contains("image") ||
-                opts.Contains("subdocument") || opts.Contains("xmlhttprequest") || opts.Contains("popup"))
+
+            // Host + URL path block rule: ||filmmakinesi.*/ucurbeni/lazyload-ucurbeni.js or ||filmmakinesi.de/uploads/malker/*.mp4
+            int dol = tail.IndexOf('$');
+            var cleanTail = dol >= 0 ? tail[..dol] : tail;
+            int slash = cleanTail.IndexOf('/');
+            if (slash > 3 && slash < cleanTail.Length - 2)
             {
-                blocked.Add(dom);
-                return true;
+                var hostKey = NormalizeFilterDomainKey(cleanTail[..slash]);
+                var pathFrag = cleanTail[slash..].ToLowerInvariant();
+                int star = pathFrag.IndexOf('*');
+                if (star >= 0) pathFrag = pathFrag[..star];
+                if (hostKey != null && pathFrag.Length >= 4)
+                {
+                    if (!hostUrlPathBlocks.TryGetValue(hostKey, out var list))
+                    {
+                        list = [];
+                        hostUrlPathBlocks[hostKey] = list;
+                    }
+                    if (list.Count < 60) { list.Add(pathFrag); return true; }
+                }
             }
         }
         return false;
+    }
+
+    private static string? NormalizeFilterDomainKey(string raw)
+    {
+        var dom = raw.Trim().ToLowerInvariant();
+        if (dom.Length < 3 || dom.StartsWith('~')) return null;
+        if (dom.StartsWith("www.")) dom = dom[4..];
+        // Allow exact domain (site.com) or wildcard TLD (filmmakinesi.*)
+        if (dom.EndsWith(".*", StringComparison.Ordinal))
+        {
+            var stem = dom[..^2];
+            return (stem.Length >= 3 && !stem.Contains('*') && !stem.Contains('/')) ? dom : null;
+        }
+        if (dom.Contains('*') || dom.Contains('/') || !dom.Contains('.')) return null;
+        return dom;
+    }
+
+    private static IEnumerable<string> EnumerateHostLookupKeys(string host)
+    {
+        var h = (host ?? "").Trim().ToLowerInvariant();
+        if (h.StartsWith("www.")) h = h[4..];
+        if (h.Length < 3) yield break;
+
+        yield return h;
+        int lastDot = h.LastIndexOf('.');
+        if (lastDot > 2)
+            yield return h[..lastDot] + ".*";
+
+        int firstDot = h.IndexOf('.');
+        if (firstDot > 0 && firstDot < lastDot)
+        {
+            var parent = h[(firstDot + 1)..];
+            yield return parent;
+            int pLastDot = parent.LastIndexOf('.');
+            if (pLastDot > 2)
+                yield return parent[..pLastDot] + ".*";
+        }
     }
 
     private static string? ExtractRuleDomain(string tail, out string opts)
@@ -399,8 +546,9 @@ public static class ShieldsService
 
         var pHost = string.IsNullOrEmpty(pageHost) ? "" : pageHost.ToLowerInvariant();
         bool isThirdParty = pHost.Length > 0 && host != pHost && !host.EndsWith("." + pHost, StringComparison.Ordinal);
+        string urlPath = hostEnd >= 0 ? url[hostEnd..].ToLowerInvariant() : "/";
 
-        // Zero-Split / Zero-Join subdomain walking
+        // Zero-Split / Zero-Join subdomain walking + host/page path rules
         lock (SyncLock)
         {
             int pos = 0;
@@ -413,6 +561,32 @@ public static class ShieldsService
                 if (isThirdParty && _thirdPartyBlocked.Contains(cand)) return true;
                 int dot = host.IndexOf('.', pos);
                 pos = dot >= 0 ? dot + 1 : -1;
+            }
+
+            // Target-host path rules (e.g. ||filmmakinesi.*/ucurbeni/lazyload-ucurbeni.js)
+            if (_hostUrlPathBlocks.Count > 0 && urlPath.Length > 1)
+            {
+                foreach (var hk in EnumerateHostLookupKeys(host))
+                {
+                    if (_hostUrlPathBlocks.TryGetValue(hk, out var paths))
+                    {
+                        foreach (var pf in paths)
+                            if (urlPath.Contains(pf, StringComparison.Ordinal)) return true;
+                    }
+                }
+            }
+
+            // Page-domain path rules (e.g. /wp-content/tanitim/*$domain=filmmakinesi.*)
+            if (_domainPathBlocks.Count > 0 && pHost.Length > 3 && urlPath.Length > 1)
+            {
+                foreach (var pk in EnumerateHostLookupKeys(pHost))
+                {
+                    if (_domainPathBlocks.TryGetValue(pk, out var paths))
+                    {
+                        foreach (var pf in paths)
+                            if (urlPath.Contains(pf, StringComparison.Ordinal)) return true;
+                    }
+                }
             }
         }
 
@@ -443,25 +617,32 @@ public static class ShieldsService
 
     public static string GetCosmeticCssForHost(string host)
     {
-        var h = (host ?? "").ToLowerInvariant();
-        if (h.StartsWith("www.")) h = h[4..];
         var selectors = new List<string>();
+        var rawStyles = new List<string>();
 
         lock (SyncLock)
         {
-            if (_domainCosmeticSelectors.TryGetValue(h, out var exact))
-                selectors.AddRange(exact);
-            int dot = h.IndexOf('.');
-            if (dot > 0)
+            foreach (var key in EnumerateHostLookupKeys(host))
             {
-                var parent = h[(dot + 1)..];
-                if (_domainCosmeticSelectors.TryGetValue(parent, out var parentSel))
-                    selectors.AddRange(parentSel);
+                if (_domainCosmeticSelectors.TryGetValue(key, out var list))
+                    selectors.AddRange(list);
+                if (_domainStyleRules.TryGetValue(key, out var stList))
+                    rawStyles.AddRange(stList);
             }
         }
 
-        if (selectors.Count == 0) return "";
-        return string.Join(", ", selectors.Distinct().Take(90)) + " { display: none !important; visibility: hidden !important; }";
+        var sb = new StringBuilder();
+        if (selectors.Count > 0)
+        {
+            sb.Append(string.Join(", ", selectors.Distinct().Take(140)));
+            sb.Append(" { display: none !important; visibility: hidden !important; }");
+        }
+        if (rawStyles.Count > 0)
+        {
+            foreach (var r in rawStyles.Distinct().Take(60))
+                sb.Append('\n').Append(r);
+        }
+        return sb.ToString();
     }
 
     public const string YoutubeAdHelperJs = """

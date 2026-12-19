@@ -24,11 +24,41 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.18.1";
+    public const string CurrentReleaseId = "2.18.6";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.18.1", "2026-12-17", "Aether v2.18.1 — Widget Stüdyosu, Alt+Tab Odak Düzeltmesi & WT İndirim Takvimi", "Güncel",
+        new("2.18.6", "2026-12-19", "Aether v2.18.6 — 0xc00000fd Çökme (StackOverflow) & Donma/Kilitlenme Kalıcı Düzeltmesi", "Güncel",
+        [
+            "WebView2 Ertelenmiş Kapatma & Event Temizliği: Sekme kapatma (CloseTab), konteyner taşıma, uyku ve çökme kurtarma sırasında WebView2.Dispose() artık görsel ağaçtan ve senkron WPF/COM yığınından ayrılıp arka planda güvenle çağrılır; kapatılan sekmelerin tüm olayları (UnwireTabEvents) anında çözülerek 0xc00000fd StackOverflow çökmesi giderildi.",
+            "Yeniden Giriş (Re-entrancy) Korumaları & Çökme Döngüsü Devre Kesicisi: Tam ekran geçişi (OnWindowStateChanged), Win11 WM_NCHITTEST ve klavye kısayol kancasına (OnThreadPreprocessMessage) re-entrancy koruması, art arda çöken sekmelere ise 15 sn'de 3 deneme sonrası güvenli uyku devre kesicisi eklendi.",
+            "UI Donması / Deadlock Giderildi: Arka plan iş parçacıklarındaki senkron Dispatcher.Invoke çağrıları non-blocking Dispatcher.BeginInvoke'a çevrildi ve settings.json kaydı atomik dosya kilidiyle korundu."
+        ]),
+        new("2.18.5", "2026-12-19", "Aether v2.18.5 — Brave / Chrome Standartlarında Yenilenen Arama Çubuğu (Omnibox)", "Önceki",
+        [
+            "Satır İçi URL Otomatik Tamamlama (Inline Autocomplete): Yer imleri ve geçmişten 'you' yazdığında 'youtube.com' satır içinde seçili tamamlanır; Enter ile doğrudan siteye gider, Backspace ile takılmadan silinir.",
+            "Standart Kısayollar & 2 Aşamalı Escape: Alt+Enter yeni sekmede açar, Ctrl+Enter 'github' gibi kelimeleri 'https://www.github.com' yapar; 1. Escape açılır listeyi kapatıp mevcut sekme adresini geri yükler, 2. Escape odağı sayfaya döndürür.",
+            "Akıllı URL/Arama Ayrımı & Odak Koruması: '1.5' veya 'v2.18.5' gibi ifadeler artık URL sanılmaz, 'localhost:3000' ve IP adresleri doğrudan açılır; sen yazarken sayfa yönlendirmeleri yazdığın metni ezmez ve yeni Brave tarzı 2 sütunlu öneri kartları gösterilir."
+        ]),
+        new("2.18.4", "2026-12-19", "Aether v2.18.4 — War Thunder Widget Çerçeveleri, Etkinlik, Hesap & İndirim Takvimi Düzeltmesi", "Önceki",
+        [
+            "Çerçeve & Grid Düzeltmesi: .widgets kapsayıcısı 1160px'e genişletildi, .wt-widget çakışan width/max-width hatası giderildi; tüm kartlar eşit yükseklikte, taşmayan başlık ve tabana hizalı alt bilgi çubuğuyla hizalanır.",
+            "War Thunder Etkinlik Widget'ı Geliştirildi: Canlı dakika/saat/gün sayacı, 2 günlük Aşama (Stage) takibi, etkinlik türü etiketi (Araç Etkinliği / Tarih Sayfaları / Test) ve 'between ... and ...' tarih formatı desteği eklendi.",
+            "War Thunder Hesap Takip & İndirim Takvimi Düzeltildi: Hesap kartına 2×2 düzenli alt istatistik kutusu + renkli Verimlilik çubuğu + odak dışı localhost:8111 polling koruması eklendi. İndirim Takvimindeki Aralık→Ocak yıl geçiş hatası düzeltildi, Kış İndirimi Oyun İçi (18–26 Ara) ve Mağaza (26 Ara–2 Oca) olarak iki faza ayrıldı, aktif indirim için kalan gün + ilerleme çubuğu eklendi."
+        ]),
+        new("2.18.3", "2026-12-19", "Aether v2.18.3 — Gelişmiş uBlock/AdGuard TR Motoru (Wildcard TLD, #$# & URL Yol Kuralları)", "Önceki",
+        [
+            "Wildcard TLD Desteği (filmmakinesi.*, hdfilmcehennemi.* vb.): AdGuard Türkçe ve uBlock Origin listelerindeki tüm 'site.*##...' kuralları artık .to/.de/.tv/.net uzantılarında eksiksiz eşleşir.",
+            "AdGuard #$# CSS Enjeksiyonu & URL Yol Engelleme: Sayfa arka plan reklam giydirmelerini kaldıran '#$#' kuralları ile '||site.*/yol/reklam.js' ve '/wp-content/tanitim/*$domain=site.*' ağ engelleme kuralları eklendi.",
+            "Anında DOMContentLoaded Enjeksiyonu + Native :has() Desteği: Kozmetik filtreler artık sayfa yüklenmesi bitmeden DOMContentLoaded anında uygulanır ve Chromium'un yerel :has() seçicileri desteklenir."
+        ]),
+        new("2.18.2", "2026-12-18", "Aether v2.18.2 — Video Çerçevesine Sabitlenen & Açılır/Kapanır İndirme Rozeti", "Önceki",
+        [
+            "Gerçek IDM Tarzı Video Çerçevesi Hizalaması: '◈ Bu Videoyu İndir' rozeti artık sayfanın sağ üstünü (YouTube profil/bildirim ikonlarını) kapatmaz; aktif <video> veya oynatıcı <iframe> çerçevesinin tam sağ üst köşesine hizalanır, kaydırınca takip eder ve video ekrandan çıkınca ya da tam ekranda otomatik gizlenir.",
+            "Sıfır Polling (Optimize): Sürekli zamanlayıcı yerine yalnızca scroll/resize/DOM değişiminde çalışan 4px eşikli hafif izleyici + ≥2px fark olmadan Win32 konum güncellemesi yapmayan koruma eklendi.",
+            "Açılır / Kapanır Ayar: Rozetin kendi menüsünden ('✕ Bu Rozeti Tamamen Kapat') veya Ayarlar → Video & Altyazı → 'Yüzen Bu Videoyu İndir Rozeti' anahtarından istediğin zaman açıp kapatabilirsin."
+        ]),
+        new("2.18.1", "2026-12-17", "Aether v2.18.1 — Widget Stüdyosu, Alt+Tab Odak Düzeltmesi & WT İndirim Takvimi", "Önceki",
         [
             "Gelişmiş Widget Stüdyosu (7 Tür + Hazır Şablonlar): Tek tıkla hazır şablondan Mini Not, İnteraktif Kontrol Listesi, Çoklu Hızlı Bağlantılar, Canlı Geri Sayım Sayacı, İlerleme/Hedef Çubuğu, Gömülü Web (iframe) ve Özel HTML/CSS widget'ları ekle; genişlik, yükseklik, vurgu rengi, sıraya alma (↑/↓) ve kopyalama destekli.",
             "Alt+Tab Medya & Sayfa Odak Düzeltmesi: Alt+Tab ile Aether'e döndüğünde veya küçültmeden açıldığında klavye odağı otomatik olarak aktif sekmeye (WebView2) geri verilir; YouTube/medya tuşları (Boşluk, F, oklar) tıklamadan çalışmaya devam eder.",
