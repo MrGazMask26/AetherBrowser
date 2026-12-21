@@ -10,6 +10,10 @@
         WindowStyle="None"
         ResizeMode="CanResize">
 
+    <Window.TaskbarItemInfo>
+        <shell:TaskbarItemInfo x:Name="TaskbarInfo" Description="Aether Browser"/>
+    </Window.TaskbarItemInfo>
+
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome x:Name="MainWindowChrome"
                             CaptionHeight="38"

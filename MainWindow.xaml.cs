@@ -187,7 +187,9 @@ public partial class MainWindow : Window
 
         // Wire v1-exact Media Center live log & full-browser ActivityLog
         _downloads.LogEmitted += (lvl, msg) => App.ActivityLog.Log("DL", lvl, msg);
-        _downloads.Items.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(UpdateDownloadsTabBadge);
+        _downloads.Items.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(() => { UpdateDownloadsTabBadge(); UpdateTaskbarDownloadProgress(); });
+        _taskbarDlTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _taskbarDlTimer.Tick += (_, _) => UpdateTaskbarDownloadProgress();
         App.ActivityLog.EntryAdded += OnActivityLogAdded;
         foreach (var existing in App.ActivityLog.Snapshot())
             RenderLogEntry(existing);
@@ -350,6 +352,46 @@ public partial class MainWindow : Window
 
     private BrowserTab? ActiveTab => (_activeIndex >= 0 && _activeIndex < _tabs.Count) ? _tabs[_activeIndex] : null;
 
+    private DispatcherTimer? _taskbarDlTimer;
+
+    public void OpenAiStudioFromExternal() => OpenAi_Click(this, new RoutedEventArgs());
+
+    private void UpdateTaskbarDownloadProgress()
+    {
+        try
+        {
+            var active = _downloads.Items.Where(d => !d.IsDone).ToList();
+            if (active.Count == 0)
+            {
+                if (TaskbarInfo != null)
+                {
+                    TaskbarInfo.ProgressState = System.Windows.Shell.TaskbarItemProgressState.None;
+                    TaskbarInfo.ProgressValue = 0;
+                }
+                _taskbarDlTimer?.Stop();
+                return;
+            }
+
+            if (_taskbarDlTimer != null && !_taskbarDlTimer.IsEnabled)
+                _taskbarDlTimer.Start();
+
+            if (TaskbarInfo != null)
+            {
+                double avg = active.Average(d => Math.Clamp(d.Percent, 0, 100)) / 100.0;
+                if (avg <= 0.005)
+                {
+                    TaskbarInfo.ProgressState = System.Windows.Shell.TaskbarItemProgressState.Indeterminate;
+                }
+                else
+                {
+                    TaskbarInfo.ProgressState = System.Windows.Shell.TaskbarItemProgressState.Normal;
+                    TaskbarInfo.ProgressValue = avg;
+                }
+            }
+        }
+        catch { }
+    }
+
     private void LoadBrandLogo()
     {
         try
@@ -357,6 +399,12 @@ public partial class MainWindow : Window
             var png = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.png");
             if (File.Exists(png))
                 BrandLogo.Source = new BitmapImage(new Uri(png));
+
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            if (File.Exists(ico))
+                Icon = BitmapFrame.Create(new Uri(ico));
+            else if (File.Exists(png))
+                Icon = new BitmapImage(new Uri(png));
         }
         catch { }
     }
@@ -621,6 +669,7 @@ public partial class MainWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
+        Win11Dwm.ApplyTaskbarPinProperties(this, Win11Dwm.AppId, Environment.ProcessPath, IsPrivate ? "Aether (Gizli)" : "Aether Browser");
         UpdateWindowChromeForState();
         Win11Dwm.AttachNativeWindowHooks(this, IsScreenPointOverMaxButton, () => MaxBtn_Click(this, new RoutedEventArgs()), () => _isWebFullscreen || _isBrowserLocked);
     }

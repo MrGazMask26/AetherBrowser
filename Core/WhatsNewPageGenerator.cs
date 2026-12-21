@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.23.0";
+    public const string CurrentReleaseId = "2.23.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.23.0", "2026-12-21", "Aether v2.23.0 — Tam Gelişmiş Aether AI Stüdyosu (Şifreli Sohbet Geçmişi, 5 Sağlayıcı, Kod Kartları & Persona)", "Güncel",
+        new("2.23.1", "2026-12-21", "Aether v2.23.1 — Tam Windows Görev Çubuğu (Taskbar) Entegrasyonu & Jump List", "Güncel",
+        [
+            "Görev Çubuğuna Sabitleme & Sıfır Çift İkon: Pencereye System.AppUserModel.ID, RelaunchCommand, RelaunchDisplayName ve RelaunchIcon özellikleri ile Windows Uygulama kaydı (HKCU\\Software\\Classes\\Applications\\Aether.exe) eklendi — görev çubuğuna sabitlendiğinde çift ikon oluşmaz.",
+            "Sağ Tık Jump List Menüsü: Görev çubuğundaki Aether simgesine sağ tıkladığınızda Yeni Sekme, Yeni Pencere, Yeni Gizli Pencere, Aether AI Stüdyosu ve Ayarlar tek tıkla açılır.",
+            "Canlı İndirme İlerleme Çubuğu & Tek Örnek Odaklama: Aktif indirmeler görev çubuğu simgesi üzerinde canlı yeşil ilerleme çubuğu olarak görünür; sabitli simgeden tekrar başlatıldığında yeni süreç açmak yerine mevcut pencere öne getirilir."
+        ]),
+        new("2.23.0", "2026-12-21", "Aether v2.23.0 — Tam Gelişmiş Aether AI Stüdyosu (Şifreli Sohbet Geçmişi, 5 Sağlayıcı, Kod Kartları & Persona)", "Önceki",
         [
             "Şifreli Çoklu Sohbet Geçmişi & Markdown Dışa Aktarım: Sol kenar çubuğundan '+ Yeni Sohbet' oluşturun, eski sohbetlere anında geçiş yapın veya sohbeti .md olarak kaydedin — tüm geçmiş AES-256-GCM + Windows DPAPI ile şifreli (ai_chats.json) saklanır.",
             "5 Sağlayıcı + OpenAI Uyumlu API (OpenRouter / OpenAI / DeepSeek / LM Studio): Gömülü GGUF, Gemini, Groq ve Ollama'ya ek olarak özel Base URL + API anahtarıyla OpenAI uyumlu tüm bulut veya yerel sunuculara bağlanın; seçili model artık kalıcı olarak hatırlanır.",

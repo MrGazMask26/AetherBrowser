@@ -65,7 +65,9 @@ public partial class App : Application
             args.SetObserved();
         };
 
-        Win11Dwm.SetAppUserModelId("Aether.Browser.2");
+        Win11Dwm.SetAppUserModelId(Win11Dwm.AppId);
+        Win11Dwm.EnsureTaskbarAppRegistration();
+        ConfigureTaskbarJumpList();
 
         // Automatically apply native Windows 11 dark titlebar, rounded corners & safe owner focus restoration on close
         // (Fixes WPF + WebView2 Z-order bug where closing any child window sends MainWindow behind other apps!)
@@ -90,7 +92,9 @@ public partial class App : Application
 
         string? cliUrl = null;
         string? cliBookPath = null;
+        string? cliAction = null;
         bool launchStandaloneReader = false;
+        bool startPrivate = false;
         foreach (var arg in e.Args)
         {
             if (arg.Equals("--reader", StringComparison.OrdinalIgnoreCase) ||
@@ -99,8 +103,37 @@ public partial class App : Application
                 launchStandaloneReader = true;
                 continue;
             }
+            if (arg.Equals("--new-tab", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAction = "__NEW_TAB__";
+                continue;
+            }
+            if (arg.Equals("--new-window", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAction = "__NEW_WINDOW__";
+                continue;
+            }
+            if (arg.Equals("--incognito", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--private", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAction = "__INCOGNITO__";
+                startPrivate = true;
+                continue;
+            }
+            if (arg.Equals("--ai", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAction = "__AI__";
+                continue;
+            }
+            if (arg.Equals("--settings", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAction = "__SETTINGS__";
+                cliUrl = "aether://settings";
+                continue;
+            }
             if (arg.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                arg.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("aether://", StringComparison.OrdinalIgnoreCase))
             {
                 cliUrl = arg;
                 break;
@@ -131,10 +164,17 @@ public partial class App : Application
             }
         }
 
-        if (!string.IsNullOrEmpty(cliUrl) && TryForwardUrlToRunningInstance(cliUrl))
+        if (!launchStandaloneReader && string.IsNullOrEmpty(cliBookPath))
         {
-            Shutdown(0);
-            return;
+            string forwardPayload = !string.IsNullOrEmpty(cliAction)
+                ? cliAction
+                : (!string.IsNullOrEmpty(cliUrl) ? cliUrl : "__ACTIVATE__");
+
+            if (TryForwardUrlToRunningInstance(forwardPayload))
+            {
+                Shutdown(0);
+                return;
+            }
         }
 
         Settings = new SettingsService();
@@ -175,8 +215,10 @@ public partial class App : Application
 
         StartIpcListener();
 
-        var win = new MainWindow(initialUrl: cliUrl, isPrivate: false);
+        var win = new MainWindow(initialUrl: cliUrl, isPrivate: startPrivate);
         win.Show();
+        if (cliAction == "__AI__")
+            _ = Dispatcher.BeginInvoke(() => win.OpenAiStudioFromExternal());
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -233,6 +275,45 @@ public partial class App : Application
         catch { return false; }
     }
 
+    private static void ConfigureTaskbarJumpList()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+
+            var jl = new System.Windows.Shell.JumpList
+            {
+                ShowFrequentCategory = false,
+                ShowRecentCategory = false
+            };
+
+            void AddTask(string title, string desc, string args, string category = "Görevler")
+            {
+                jl.JumpItems.Add(new System.Windows.Shell.JumpTask
+                {
+                    Title = title,
+                    Description = desc,
+                    ApplicationPath = exe,
+                    Arguments = args,
+                    IconResourcePath = exe,
+                    IconResourceIndex = 0,
+                    CustomCategory = category
+                });
+            }
+
+            AddTask("Yeni Sekme", "Aether'de yeni sekme aç", "--new-tab", "Hızlı İşlemler");
+            AddTask("Yeni Pencere", "Yeni Aether penceresi aç", "--new-window", "Hızlı İşlemler");
+            AddTask("Yeni Gizli Pencere", "İz bırakmadan gizli pencere aç", "--incognito", "Hızlı İşlemler");
+            AddTask("Aether AI Stüdyosu", "Yerel / Bulut AI Stüdyosunu aç", "--ai", "Araçlar");
+            AddTask("Ayarlar", "Aether ayarlarını aç", "--settings", "Araçlar");
+
+            System.Windows.Shell.JumpList.SetJumpList(Current, jl);
+            jl.Apply();
+        }
+        catch { }
+    }
+
     private void StartIpcListener()
     {
         _pipeCts = new CancellationTokenSource();
@@ -246,19 +327,51 @@ public partial class App : Application
                     using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                     await server.WaitForConnectionAsync(ct);
                     using var reader = new StreamReader(server, Encoding.UTF8);
-                    var url = (await reader.ReadToEndAsync(ct)).Trim();
-                    if (!string.IsNullOrEmpty(url))
+                    var payload = (await reader.ReadToEndAsync(ct)).Trim();
+                    if (!string.IsNullOrEmpty(payload))
                     {
                         _ = Dispatcher.BeginInvoke(() =>
                         {
-                            var target = OpenWindows.FirstOrDefault(w => !w.IsPrivate) ?? OpenWindows.FirstOrDefault();
-                            if (target != null)
+                            if (payload == "__NEW_WINDOW__")
                             {
-                                target.AddNewTab(url, switchTo: true);
-                                if (target.WindowState == WindowState.Minimized)
-                                    target.WindowState = WindowState.Normal;
-                                target.Activate();
+                                var nw = new MainWindow(initialUrl: null, isPrivate: false);
+                                nw.Show();
+                                nw.Activate();
+                                return;
                             }
+                            if (payload == "__INCOGNITO__")
+                            {
+                                var pw = new MainWindow(initialUrl: null, isPrivate: true);
+                                pw.Show();
+                                pw.Activate();
+                                return;
+                            }
+
+                            var target = OpenWindows.FirstOrDefault(w => !w.IsPrivate) ?? OpenWindows.FirstOrDefault();
+                            if (target == null) return;
+
+                            if (target.WindowState == WindowState.Minimized)
+                                target.WindowState = WindowState.Normal;
+                            target.Activate();
+
+                            if (payload == "__ACTIVATE__") return;
+                            if (payload == "__NEW_TAB__")
+                            {
+                                target.AddNewTab("", switchTo: true);
+                                return;
+                            }
+                            if (payload == "__AI__")
+                            {
+                                target.OpenAiStudioFromExternal();
+                                return;
+                            }
+                            if (payload == "__SETTINGS__")
+                            {
+                                target.AddNewTab("aether://settings", switchTo: true);
+                                return;
+                            }
+
+                            target.AddNewTab(payload, switchTo: true);
                         });
                     }
                 }

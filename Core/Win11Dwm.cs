@@ -147,9 +147,107 @@ public static class Win11Dwm
         public POINT ptMaxTrackSize;
     }
 
+    public const string AppId = "Aether.Browser.2";
+
     public static void SetAppUserModelId(string appId)
     {
         try { SetCurrentProcessExplicitAppUserModelID(appId); } catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PROPERTYKEY
+    {
+        public Guid fmtid;
+        public uint pid;
+        public PROPERTYKEY(Guid g, uint p) { fmtid = g; pid = p; }
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct PROPVARIANT
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr ptr;
+        [FieldOffset(16)] public ulong padding;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PROPERTYKEY pkey);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        int Commit();
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore ppv);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    private static void SetPropString(IPropertyStore store, PROPERTYKEY key, string value)
+    {
+        var pv = new PROPVARIANT { vt = 31 /* VT_LPWSTR */, ptr = Marshal.StringToCoTaskMemUni(value) };
+        try { store.SetValue(ref key, ref pv); }
+        finally { _ = PropVariantClear(ref pv); }
+    }
+
+    /// <summary>
+    /// Stamps System.AppUserModel.ID + RelaunchCommand/DisplayName/Icon on the HWND so Windows Taskbar
+    /// "Pin to taskbar" pins cleanly with crisp icon, "Aether Browser" name, and zero duplicate icons.
+    /// </summary>
+    public static void ApplyTaskbarPinProperties(Window window, string appId = AppId, string? exePath = null, string displayName = "Aether Browser")
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var exe = string.IsNullOrWhiteSpace(exePath) ? Environment.ProcessPath : exePath;
+            if (string.IsNullOrWhiteSpace(exe)) return;
+
+            Guid iid = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out var store) != 0 || store == null) return;
+            try
+            {
+                Guid gAppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 5), appId);               // System.AppUserModel.ID
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 2), $"\"{exe}\"");       // System.AppUserModel.RelaunchCommand
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 4), displayName);        // System.AppUserModel.RelaunchDisplayNameResource
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 3), $"{exe},0");         // System.AppUserModel.RelaunchIconResource
+                store.Commit();
+            }
+            finally
+            {
+                try { Marshal.ReleaseComObject(store); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Registers Aether.exe under HKCU\Software\Classes\Applications\Aether.exe so Windows Shell
+    /// recognizes its AppUserModelID, friendly name, and icon when pinned to the Taskbar.
+    /// </summary>
+    public static void EnsureTaskbarAppRegistration(string? exePath = null)
+    {
+        try
+        {
+            var exe = string.IsNullOrWhiteSpace(exePath) ? Environment.ProcessPath : exePath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+
+            const string appKey = @"Software\Classes\Applications\Aether.exe";
+            using (var k = Registry.CurrentUser.CreateSubKey(appKey, true))
+            {
+                k?.SetValue("FriendlyAppName", "Aether Browser", RegistryValueKind.String);
+                k?.SetValue("AppUserModelID", AppId, RegistryValueKind.String);
+            }
+            using (var k = Registry.CurrentUser.CreateSubKey($@"{appKey}\DefaultIcon", true))
+                k?.SetValue("", $"{exe},0", RegistryValueKind.String);
+            using (var k = Registry.CurrentUser.CreateSubKey($@"{appKey}\shell\open\command", true))
+                k?.SetValue("", $"\"{exe}\" \"%1\"", RegistryValueKind.String);
+        }
+        catch { }
     }
 
     public static void ApplyWin11Frame(Window window, bool maximized, string? backdropMode = null, string? accentBorderHex = null)
