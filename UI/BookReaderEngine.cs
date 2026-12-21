@@ -643,13 +643,16 @@ public static class BookReaderEngine
         {
             if (File.Exists(StoreFilePath))
             {
-                var data = JsonSerializer.Deserialize<BookReaderStoreData>(File.ReadAllText(StoreFilePath));
+                var rawJson = AetherV2.Core.LocalDataCrypto.ReadDecryptedText(StoreFilePath, out bool wasPlain);
+                var data = JsonSerializer.Deserialize<BookReaderStoreData>(rawJson);
                 if (data != null)
                 {
                     data.Books = new Dictionary<string, BookProgressRecord>(data.Books, StringComparer.OrdinalIgnoreCase);
                     data.Bookmarks = data.Bookmarks != null
                         ? new Dictionary<string, List<BookBookmarkRecord>>(data.Bookmarks, StringComparer.OrdinalIgnoreCase)
                         : new Dictionary<string, List<BookBookmarkRecord>>(StringComparer.OrdinalIgnoreCase);
+                    if (wasPlain) SaveStore(data); // Auto-upgrade legacy plaintext progress file
+                    try { if (File.Exists(LegacyProgressPath)) File.Delete(LegacyProgressPath); } catch { }
                     return data;
                 }
             }
@@ -682,7 +685,7 @@ public static class BookReaderEngine
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(StoreFilePath)!);
-            File.WriteAllText(StoreFilePath, JsonSerializer.Serialize(store, new JsonSerializerOptions { WriteIndented = true }));
+            AetherV2.Core.LocalDataCrypto.WriteEncryptedTextAtomic(StoreFilePath, JsonSerializer.Serialize(store, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }

@@ -121,8 +121,10 @@ public class ClipboardHistoryService
         try
         {
             if (!File.Exists(_filePath)) return;
-            var loaded = JsonSerializer.Deserialize<List<ClipboardHistoryItem>>(File.ReadAllText(_filePath));
+            var json = LocalDataCrypto.ReadDecryptedText(_filePath, out bool wasPlain);
+            var loaded = JsonSerializer.Deserialize<List<ClipboardHistoryItem>>(json);
             if (loaded != null) _items.AddRange(loaded);
+            if (wasPlain) Save(); // Auto-upgrade legacy plaintext file to AES-256-GCM
         }
         catch { }
     }
@@ -131,7 +133,7 @@ public class ClipboardHistoryService
     {
         try
         {
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_items));
+            LocalDataCrypto.WriteEncryptedTextAtomic(_filePath, JsonSerializer.Serialize(_items));
         }
         catch { }
     }

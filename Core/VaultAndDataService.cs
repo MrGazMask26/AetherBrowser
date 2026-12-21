@@ -155,9 +155,9 @@ public class VaultAndDataService
         c.Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = "INSERT INTO notes (title, body, source_url, updated_at) VALUES ($t,$b,$u,$d)";
-        cmd.Parameters.AddWithValue("$t", string.IsNullOrWhiteSpace(title) ? "Başlıksız Not" : title.Trim());
-        cmd.Parameters.AddWithValue("$b", body ?? "");
-        cmd.Parameters.AddWithValue("$u", sourceUrl ?? "");
+        cmd.Parameters.AddWithValue("$t", LocalDataCrypto.EncryptField(string.IsNullOrWhiteSpace(title) ? "Başlıksız Not" : title.Trim()));
+        cmd.Parameters.AddWithValue("$b", LocalDataCrypto.EncryptField(body ?? ""));
+        cmd.Parameters.AddWithValue("$u", LocalDataCrypto.EncryptField(sourceUrl ?? ""));
         cmd.Parameters.AddWithValue("$d", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
         cmd.ExecuteNonQuery();
     }
@@ -165,13 +165,52 @@ public class VaultAndDataService
     public List<NoteEntry> GetNotes()
     {
         var list = new List<NoteEntry>();
+        var toEncrypt = new List<(long Id, string T, string B, string U)>();
         using var c = new SqliteConnection($"Data Source={_notesDbPath}");
         c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT id, title, body, source_url, updated_at FROM notes ORDER BY id DESC";
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            list.Add(new NoteEntry(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)));
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, title, body, source_url, updated_at FROM notes ORDER BY id DESC";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                long id = r.GetInt64(0);
+                var rt = r.GetString(1);
+                var rb = r.GetString(2);
+                var ru = r.GetString(3);
+                var dt = r.GetString(4);
+                var t = LocalDataCrypto.DecryptField(rt);
+                var b = LocalDataCrypto.DecryptField(rb);
+                var u = LocalDataCrypto.DecryptField(ru);
+                if ((!string.IsNullOrEmpty(rt) && !LocalDataCrypto.IsEncryptedField(rt)) ||
+                    (!string.IsNullOrEmpty(rb) && !LocalDataCrypto.IsEncryptedField(rb)) ||
+                    (!string.IsNullOrEmpty(ru) && !LocalDataCrypto.IsEncryptedField(ru)))
+                {
+                    toEncrypt.Add((id, t, b, u));
+                }
+                list.Add(new NoteEntry(id, t, b, u, dt));
+            }
+        }
+        if (toEncrypt.Count > 0)
+        {
+            try
+            {
+                using var tx = c.BeginTransaction();
+                foreach (var row in toEncrypt)
+                {
+                    using var upd = c.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = "UPDATE notes SET title=$t, body=$b, source_url=$u WHERE id=$id";
+                    upd.Parameters.AddWithValue("$t", LocalDataCrypto.EncryptField(row.T));
+                    upd.Parameters.AddWithValue("$b", LocalDataCrypto.EncryptField(row.B));
+                    upd.Parameters.AddWithValue("$u", LocalDataCrypto.EncryptField(row.U));
+                    upd.Parameters.AddWithValue("$id", row.Id);
+                    upd.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+            catch { }
+        }
         return list;
     }
 

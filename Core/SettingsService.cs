@@ -561,6 +561,7 @@ public class SettingsService
         Directory.CreateDirectory(ProfileDir);
         Directory.CreateDirectory(WebView2ProfileDir);
         Directory.CreateDirectory(FaviconCacheDir);
+        LocalDataCrypto.Initialize(ProfileDir);
 
         Load();
         EnsureDownloadDirs();
@@ -651,18 +652,18 @@ public class SettingsService
 
     public void Load()
     {
+        bool dirty = false;
         try
         {
             if (File.Exists(SettingsPath))
             {
-                var json = File.ReadAllText(SettingsPath);
+                var json = LocalDataCrypto.ReadDecryptedText(SettingsPath, out bool wasPlain);
                 var parsed = JsonSerializer.Deserialize<SettingsData>(json);
                 if (parsed != null) Data = parsed;
+                if (wasPlain) dirty = true; // Auto-upgrade legacy plaintext settings.json to AES-256-GCM
             }
         }
         catch { }
-
-        bool dirty = false;
         if (Data.Containers == null || Data.Containers.Count == 0)
         {
             Data.Containers =
@@ -756,19 +757,9 @@ public class SettingsService
             try
             {
                 var json = JsonSerializer.Serialize(Data, new JsonSerializerOptions { WriteIndented = true });
-                var tmp = SettingsPath + ".tmp";
-                File.WriteAllText(tmp, json);
-                File.Move(tmp, SettingsPath, overwrite: true);
+                LocalDataCrypto.WriteEncryptedTextAtomic(SettingsPath, json);
             }
-            catch
-            {
-                try
-                {
-                    var json = JsonSerializer.Serialize(Data, new JsonSerializerOptions { WriteIndented = true });
-                    File.WriteAllText(SettingsPath, json);
-                }
-                catch { }
-            }
+            catch { }
         }
     }
 
@@ -778,8 +769,14 @@ public class SettingsService
         {
             if (File.Exists(SessionPath))
             {
-                var parsed = JsonSerializer.Deserialize<SessionData>(File.ReadAllText(SessionPath));
-                if (parsed != null) return parsed;
+                var json = LocalDataCrypto.ReadDecryptedText(SessionPath, out bool wasPlain);
+                var parsed = JsonSerializer.Deserialize<SessionData>(json);
+                if (parsed != null)
+                {
+                    if (wasPlain)
+                        try { LocalDataCrypto.WriteEncryptedTextAtomic(SessionPath, json); } catch { }
+                    return parsed;
+                }
             }
         }
         catch { }
@@ -824,7 +821,7 @@ public class SettingsService
                 ActiveIndex = activeIndex,
                 ClosedTabs = closedTabs?.ToList() ?? []
             };
-            File.WriteAllText(SessionPath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
+            LocalDataCrypto.WriteEncryptedTextAtomic(SessionPath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }

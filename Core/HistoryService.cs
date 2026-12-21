@@ -40,6 +40,45 @@ public class HistoryService
                 """;
             cmd.ExecuteNonQuery();
         }
+        _ = Task.Run(MigrateLegacyPlaintextRows);
+    }
+
+    private void MigrateLegacyPlaintextRows()
+    {
+        try
+        {
+            lock (_lock)
+            {
+                using var conn = new SqliteConnection(_connString);
+                conn.Open();
+                var batch = new List<(long Id, string U, string T, string D)>();
+                using (var sel = conn.CreateCommand())
+                {
+                    sel.CommandText = "SELECT id, url, title, domain FROM visits WHERE url NOT LIKE 'aenc1:%' OR title NOT LIKE 'aenc1:%' OR domain NOT LIKE 'aenc1:%' LIMIT 5000";
+                    using var r = sel.ExecuteReader();
+                    while (r.Read())
+                        batch.Add((r.GetInt64(0), LocalDataCrypto.DecryptField(r.GetString(1)), LocalDataCrypto.DecryptField(r.GetString(2)), LocalDataCrypto.DecryptField(r.GetString(3))));
+                }
+                if (batch.Count == 0) return;
+                using var tx = conn.BeginTransaction();
+                foreach (var row in batch)
+                {
+                    using var upd = conn.CreateCommand();
+                    upd.Transaction = tx;
+                    upd.CommandText = "UPDATE visits SET url=$u, title=$t, domain=$d WHERE id=$id";
+                    upd.Parameters.AddWithValue("$u", LocalDataCrypto.EncryptField(row.U));
+                    upd.Parameters.AddWithValue("$t", LocalDataCrypto.EncryptField(row.T));
+                    upd.Parameters.AddWithValue("$d", LocalDataCrypto.EncryptField(row.D));
+                    upd.Parameters.AddWithValue("$id", row.Id);
+                    upd.ExecuteNonQuery();
+                }
+                tx.Commit();
+                using var ck = conn.CreateCommand();
+                ck.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                ck.ExecuteNonQuery();
+            }
+        }
+        catch { }
     }
 
     private static bool IsTrackable(string url) =>
@@ -71,13 +110,13 @@ public class HistoryService
             using var check = conn.CreateCommand();
             check.CommandText = "SELECT id, url, visited_at FROM visits ORDER BY visited_at DESC LIMIT 1";
             using var rdr = check.ExecuteReader();
-            if (rdr.Read() && rdr.GetString(1) == url && (now - rdr.GetDouble(2)) < 15)
+            if (rdr.Read() && LocalDataCrypto.DecryptField(rdr.GetString(1)) == url && (now - rdr.GetDouble(2)) < 15)
             {
                 var id = rdr.GetInt64(0);
                 rdr.Close();
                 using var upd = conn.CreateCommand();
                 upd.CommandText = "UPDATE visits SET title = $t, visited_at = $ts WHERE id = $id";
-                upd.Parameters.AddWithValue("$t", cleanTitle);
+                upd.Parameters.AddWithValue("$t", LocalDataCrypto.EncryptField(cleanTitle));
                 upd.Parameters.AddWithValue("$ts", (double)now);
                 upd.Parameters.AddWithValue("$id", id);
                 upd.ExecuteNonQuery();
@@ -86,9 +125,9 @@ public class HistoryService
             rdr.Close();
             using var ins = conn.CreateCommand();
             ins.CommandText = "INSERT INTO visits (url, title, domain, visited_at) VALUES ($u, $t, $d, $ts)";
-            ins.Parameters.AddWithValue("$u", url);
-            ins.Parameters.AddWithValue("$t", cleanTitle);
-            ins.Parameters.AddWithValue("$d", domain);
+            ins.Parameters.AddWithValue("$u", LocalDataCrypto.EncryptField(url));
+            ins.Parameters.AddWithValue("$t", LocalDataCrypto.EncryptField(cleanTitle));
+            ins.Parameters.AddWithValue("$d", LocalDataCrypto.EncryptField(domain));
             ins.Parameters.AddWithValue("$ts", (double)now);
             ins.ExecuteNonQuery();
         }
@@ -101,13 +140,25 @@ public class HistoryService
         {
             using var conn = new SqliteConnection(_connString);
             conn.Open();
+            long targetId = -1;
+            using (var sel = conn.CreateCommand())
+            {
+                sel.CommandText = "SELECT id, url FROM visits ORDER BY visited_at DESC LIMIT 12";
+                using var r = sel.ExecuteReader();
+                while (r.Read())
+                {
+                    if (string.Equals(LocalDataCrypto.DecryptField(r.GetString(1)), url, StringComparison.Ordinal))
+                    {
+                        targetId = r.GetInt64(0);
+                        break;
+                    }
+                }
+            }
+            if (targetId < 0) return;
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                UPDATE visits SET title = $t
-                WHERE id = (SELECT id FROM visits WHERE url = $u ORDER BY visited_at DESC LIMIT 1)
-                """;
-            cmd.Parameters.AddWithValue("$t", title.Trim());
-            cmd.Parameters.AddWithValue("$u", url);
+            cmd.CommandText = "UPDATE visits SET title = $t WHERE id = $id";
+            cmd.Parameters.AddWithValue("$t", LocalDataCrypto.EncryptField(title.Trim()));
+            cmd.Parameters.AddWithValue("$id", targetId);
             cmd.ExecuteNonQuery();
         }
     }
@@ -117,6 +168,7 @@ public class HistoryService
         var clauses = new List<string>();
         var list = new List<HistoryEntry>();
         var todayStart = new DateTimeOffset(DateTime.Today).ToUnixTimeSeconds();
+        var tokens = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         lock (_lock)
         {
@@ -146,23 +198,35 @@ public class HistoryService
                 cmd.Parameters.AddWithValue("$d1", (double)(todayStart - 30 * 86400));
             }
 
-            var tokens = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < tokens.Length; i++)
-            {
-                var p = $"$q{i}";
-                clauses.Add($"(LOWER(title) LIKE {p} OR LOWER(url) LIKE {p} OR LOWER(domain) LIKE {p})");
-                cmd.Parameters.AddWithValue(p, $"%{tokens[i].ToLowerInvariant()}%");
-            }
-
             var where = clauses.Count > 0 ? "WHERE " + string.Join(" AND ", clauses) : "";
+            int scanLimit = tokens.Length == 0 ? limit : Math.Max(limit * 8, 2500);
             cmd.CommandText = $"SELECT id, url, title, domain, visited_at FROM visits {where} ORDER BY visited_at DESC LIMIT $lim";
-            cmd.Parameters.AddWithValue("$lim", limit);
+            cmd.Parameters.AddWithValue("$lim", scanLimit);
 
             using var rdr = cmd.ExecuteReader();
             while (rdr.Read())
             {
+                var u = LocalDataCrypto.DecryptField(rdr.GetString(1));
+                var t = LocalDataCrypto.DecryptField(rdr.GetString(2));
+                var d = LocalDataCrypto.DecryptField(rdr.GetString(3));
+                if (tokens.Length > 0)
+                {
+                    bool ok = true;
+                    foreach (var tok in tokens)
+                    {
+                        if (!t.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                            !u.Contains(tok, StringComparison.OrdinalIgnoreCase) &&
+                            !d.Contains(tok, StringComparison.OrdinalIgnoreCase))
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) continue;
+                }
                 var dt = DateTimeOffset.FromUnixTimeSeconds((long)rdr.GetDouble(4)).LocalDateTime;
-                list.Add(new HistoryEntry(rdr.GetInt64(0), rdr.GetString(1), rdr.GetString(2), rdr.GetString(3), dt));
+                list.Add(new HistoryEntry(rdr.GetInt64(0), u, t, d, dt));
+                if (list.Count >= limit) break;
             }
         }
         return list;
@@ -183,14 +247,34 @@ public class HistoryService
 
     public void DeleteDomain(string domain)
     {
+        var target = (domain ?? "").Trim();
+        if (string.IsNullOrEmpty(target)) return;
         lock (_lock)
         {
             using var conn = new SqliteConnection(_connString);
             conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM visits WHERE LOWER(domain) = $d";
-            cmd.Parameters.AddWithValue("$d", domain.ToLowerInvariant());
-            cmd.ExecuteNonQuery();
+            var ids = new List<long>();
+            using (var sel = conn.CreateCommand())
+            {
+                sel.CommandText = "SELECT id, domain FROM visits";
+                using var r = sel.ExecuteReader();
+                while (r.Read())
+                {
+                    if (string.Equals(LocalDataCrypto.DecryptField(r.GetString(1)), target, StringComparison.OrdinalIgnoreCase))
+                        ids.Add(r.GetInt64(0));
+                }
+            }
+            if (ids.Count == 0) return;
+            using var tx = conn.BeginTransaction();
+            foreach (var id in ids)
+            {
+                using var del = conn.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM visits WHERE id = $id";
+                del.Parameters.AddWithValue("$id", id);
+                del.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
     }
 

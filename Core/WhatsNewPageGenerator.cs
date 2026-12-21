@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.21.3";
+    public const string CurrentReleaseId = "2.22.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.21.3", "2026-12-21", "Aether v2.21.3 — Tam Tarayıcı Debug: 13 Deadlock Noktası & 180+ Eksik Ayarlar Çevirisi Giderildi", "Güncel",
+        new("2.22.0", "2026-12-21", "Aether v2.22.0 — Tam Disk Şifreleme (AES-256-GCM + Windows DPAPI Encryption-at-Rest)", "Güncel",
+        [
+            "Tüm Kullanıcı Verileri AES-256-GCM + Windows DPAPI ile Şifrelendi: settings.json (yer imleri, widget'lar, uyarılar), session.json (açık sekmeler), clipboard_history.json (pano geçmişi), history.db (tarama geçmişi), notes.db (sayfa notları) ve okuma ilerlemesi artık kullanıcıya özel 256-bit DPAPI ana anahtarıyla şifreli saklanır.",
+            "Sıfır Veri Kaybıyla Otomatik Geçiş: Mevcut eski düz metin dosyalar ve veritabanı satırları ilk açılışta şifre istemeden otomatik olarak şifreli formata dönüştürülür; başka bir kullanıcı veya bilgisayardan dosyalar okunamaz.",
+            "Düz Metin URL Günlüğü Kaldırıldı: activity.log artık ziyaret edilen URL'leri diske düz metin olarak yazmaz (yalnızca canlı bellek içi debug panelinde tutulur)."
+        ]),
+        new("2.21.3", "2026-12-21", "Aether v2.21.3 — Tam Tarayıcı Debug: 13 Deadlock Noktası & 180+ Eksik Ayarlar Çevirisi Giderildi", "Önceki",
         [
             "Kilitlenme / Kapanış Çökmesi Koruması: DownloadService (9 nokta), MainWindow (4 nokta) ve LanShareWindow'daki arka plan senkron Dispatcher.Invoke çağrıları non-blocking, kapanışa dayanıklı UiPost / Dispatcher.BeginInvoke yapısına geçirildi.",
             "%100 6 Dilli Ayarlar Çevirisi: Ayarlar sekmesinde eksik kalan 180+ Türkçe metin (EN/DE/ES/FR/RU) SettingsTranslations.Extra.cs ile tamamlandı.",

@@ -14,8 +14,6 @@ public class ActivityLogService
     private readonly string _logFilePath;
     private readonly object _lock = new();
     private readonly List<ActivityLogEntry> _entries = [];
-    private int _writesSinceRotationCheck;
-    private const long MaxLogBytes = 2 * 1024 * 1024;
 
     public event Action<ActivityLogEntry>? EntryAdded;
 
@@ -23,17 +21,8 @@ public class ActivityLogService
     {
         Directory.CreateDirectory(profileDir);
         _logFilePath = Path.Combine(profileDir, "activity.log");
-        RotateIfOversized();
-    }
-
-    private void RotateIfOversized()
-    {
-        try
-        {
-            if (File.Exists(_logFilePath) && new FileInfo(_logFilePath).Length > MaxLogBytes)
-                File.WriteAllText(_logFilePath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [SYS] Log rotated.\n");
-        }
-        catch { }
+        // Privacy hardening: remove legacy plaintext browsing-URL log from disk (keep in-memory only)
+        try { if (File.Exists(_logFilePath)) File.Delete(_logFilePath); } catch { }
     }
 
     public void Log(string category, string level, string message)
@@ -48,16 +37,6 @@ public class ActivityLogService
         {
             _entries.Add(entry);
             if (_entries.Count > 1000) _entries.RemoveAt(0);
-            if (++_writesSinceRotationCheck >= 200)
-            {
-                _writesSinceRotationCheck = 0;
-                RotateIfOversized();
-            }
-            try
-            {
-                File.AppendAllText(_logFilePath, $"[{entry.Time}] [{entry.Category}] [{entry.Level}] {entry.Message}\n");
-            }
-            catch { }
         }
         EntryAdded?.Invoke(entry);
     }
