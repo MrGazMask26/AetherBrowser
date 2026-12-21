@@ -24,11 +24,45 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.18.6";
+    public const string CurrentReleaseId = "2.20.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.18.6", "2026-12-19", "Aether v2.18.6 — 0xc00000fd Çökme (StackOverflow) & Donma/Kilitlenme Kalıcı Düzeltmesi", "Güncel",
+        new("2.20.0", "2026-12-21", "Aether v2.20.0 — E2EE Bulut Senkronizasyonu (GitHub Gist), Alt+Tık Peek & Yumuşak Dikey Sekmeler", "Güncel",
+        [
+            "Şifreli Bulut Senkronizasyonu (E2EE GitHub Gist): Yer imleri, okuma listesi, özel temalar, widget'lar, çalışma alanları, konteynırlar ve web panelleri AES-256-GCM + PBKDF2 ile şifrelenip kendi gizli GitHub Gist'inizde güvenle eşitlenir (Ayarlar → Bulut Sync veya Ctrl+K).",
+            "Zen / Arc Link Peek (Alt+Tık & Shift+Tık): Bağlantılara Alt+Tık veya Shift+Tık yaparak ana sekmeleri kirletmeden yüzen mini önizleme penceresinde açabilirsiniz.",
+            "Yumuşak Otomatik Daralan Dikey Sekmeler: Auto-Collapse dikey sekme çubuğu artık 160ms akıcı animasyon ve 220ms ayrılma toleransı ile titremeden genişleyip daralır."
+        ]),
+        new("2.19.1", "2026-12-21", "Aether v2.19.1 — Tek Tık Otomatik Güncelleme & Güncel Chrome Web Store Eklenti Motoru", "Önceki",
+        [
+            "Sorunsuz Tek Tık GitHub Güncelleyici: Yeni sürüm Setup.exe indirildikten sonra mevcut oturum otomatik kaydedilir ve Aether kendini temizce kapatarak kurulumun dosya kilidine takılmadan tamamlanmasını sağlar.",
+            "Dinamik Chrome Web Store / Edge CRX Sürümü: Mağazadan tek tık eklenti indirirken sabit eski sürüm yerine sistemdeki gerçek WebView2 Chromium sürümü gönderilerek 204 ret hataları önlendi."
+        ]),
+        new("2.19.0", "2026-12-21", "Aether v2.19.0 — Standart Tarayıcı Eksikleri, SSL/BasicAuth, Gizli Mod & Site Çerez Kontrolü", "Önceki",
+        [
+            "Sayfa Kaydetme (Ctrl+S), SSL Sertifika & HTTP Basic Auth Diyalogları: Ctrl+S ile sayfaları tek dosya (.mhtml) veya HTML olarak kaydedebilir, yerel sunucu/modem SSL sertifika hatalarında oturum bazlı 'Devam Et' seçebilir ve HTTP Basic Auth sitelerinde özel giriş penceresiyle oturum açabilirsiniz.",
+            "Gelişmiş Tarama Verisi Temizleyici (Ctrl+Shift+Delete) & Site Çerez Kontrolü: Zaman aralığı (Son 1 saat / 24 saat / 7 gün / 30 gün / Tümü) ve kategori seçimiyle (Geçmiş, Çerezler, Önbellek, Site Depolama) temizlik yapabilir; adres çubuğu kilit simgesinden (Site Profili) yalnızca aktif sitenin çerez sayısını görüp tek tıkla sıfırlayabilirsiniz.",
+            "Gerçek Bellek İçi Gizli Mod, Autofill Düzeltmesi & Optimizasyonlar: Normal gizli pencerede gerçek Chromium InPrivate profili aktif edildi, Şifre Kasasıyla çakışan WebView2 autofill/şifre kaydı kapatıldı, Ctrl+F aramasına 120ms debounce + kapatınca vurgu temizliği, tema uyumlu PreferredColorScheme ve eski filtre dosyalarının otomatik temizliği eklendi."
+        ]),
+        new("2.18.9", "2026-12-20", "Aether v2.18.9 — Twitch Açılmama Sorunu & Alan Adı Kapsamlı Filtre Düzeltmesi", "Önceki",
+        [
+            "Twitch (assets.twitch.tv) Engelleme Hatası Giderildi: uBlock listesindeki sadece belirli sitelere özel kurallar (ör. ||twitch.tv^$xhr,3p,domain=controlc.com) artık global engel olarak yorumlanmaz; böylece assets.twitch.tv ve benzeri site kaynakları yanlışlıkla engellenmez.",
+            "Doğru 1. Parti (Same-Site) Algılama: www.twitch.tv ile assets.twitch.tv gibi aynı kök alan adına sahip alt alan adları artık 3. parti sayılmaz (GetRegistrableDomain)."
+        ]),
+        new("2.18.8", "2026-12-19", "Aether v2.18.8 — Saf uBlock Origin Modu & YouTube Oynatma Kurtarma Motoru", "Önceki",
+        [
+            "Sadece Resmi uBlock Origin (uAssets): Çakışmaya ve anti-adblock tespitine yol açan ekstra listeler (EasyList, EasyPrivacy, Peter Lowe, AdGuard TR) kaldırıldı; tarayıcı artık yalnızca 5 resmi uBlock Origin (uAssets) listesiyle çalışır ve YouTube üzerinde toplu domain engellemesi yapmadan uBlock quick-fixes motorunu kullanır.",
+            "YouTube UNPLAYABLE / Sonsuz Yükleme Kurtarma (channel → oaeb → eafg): YouTube reklam engelleyici nedeniyle videoyu 'UNPLAYABLE' (answer/3037019) olarak kilitlediğinde veya 0.00 s / 0x0 tamponda dondurduğunda, giden /youtubei/v1/player istekleri uBlock Origin quick-fixes tekniğiyle otomatik clientScreen='CHANNEL' → oaeb → eafg modlarına geçirilerek video oynatılabilir akışla yeniden yüklenir.",
+            "Parçalı Akış (get_watch) & Gizli Iframe Koruması: Chunked get_watch/player yanıtlarında ham metin reklam anahtarı değişimi ('adPlacements' → 'no_ads') ve YouTube'un gizli iframe üzerinden fetch() atlatma girişimini kapatan Node.prototype.appendChild kalkanı eklendi."
+        ]),
+        new("2.18.7", "2026-12-19", "Aether v2.18.7 — YouTube & Filmmakinesi Anti-Adblock / Reklam Kalkanı Yükseltmesi", "Önceki",
+        [
+            "YouTube Anti-Adblock & JSON Reklam Temizleyici: ytInitialPlayerResponse, JSON.parse, fetch ve XHR (/youtubei/v1/player, /next, /reel) yanıtlarındaki adPlacements/playerAds/adSlots verileri oynatıcı okumadan temizlenir; onAbnormalityDetected anti-adblock kancası etkisizleştirilir ve 'Reklam engelleyici tespit edildi' engeli otomatik kaldırılıp video devam ettirilir.",
+            "Gizli 200 OK Ağ Kalkanı (Stealth Stub): YouTube ve film sitelerindeki adsbygoogle/pagead/ucurbeni/adbetnetwork isteklerine 403 yerine zararsız 200 OK boş yanıt döndürülerek anti-adblock ağ tuzakları aşılır.",
+            "Filmmakinesi & Türk Film Siteleri Derin Koruma: DocumentCreated seviyesinde (ana sayfa + gömülü video iframe'leri dahil) checkTarget/popunder tıklama kancaları ve bahis/reklam window.open yönlendirmeleri durdurulur; şeffaf tıklama katmanları, anti-adblock uyarıları ve pre-roll reklam videoları otomatik temizlenir."
+        ]),
+        new("2.18.6", "2026-12-19", "Aether v2.18.6 — 0xc00000fd Çökme (StackOverflow) & Donma/Kilitlenme Kalıcı Düzeltmesi", "Önceki",
         [
             "WebView2 Ertelenmiş Kapatma & Event Temizliği: Sekme kapatma (CloseTab), konteyner taşıma, uyku ve çökme kurtarma sırasında WebView2.Dispose() artık görsel ağaçtan ve senkron WPF/COM yığınından ayrılıp arka planda güvenle çağrılır; kapatılan sekmelerin tüm olayları (UnwireTabEvents) anında çözülerek 0xc00000fd StackOverflow çökmesi giderildi.",
             "Yeniden Giriş (Re-entrancy) Korumaları & Çökme Döngüsü Devre Kesicisi: Tam ekran geçişi (OnWindowStateChanged), Win11 WM_NCHITTEST ve klavye kısayol kancasına (OnThreadPreprocessMessage) re-entrancy koruması, art arda çöken sekmelere ise 15 sn'de 3 deneme sonrası güvenli uyku devre kesicisi eklendi.",

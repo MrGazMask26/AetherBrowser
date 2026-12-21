@@ -204,10 +204,12 @@ public class HistoryService
             conn.Open();
             using var cmd = conn.CreateCommand();
             if (rangeKey == "all") cmd.CommandText = "DELETE FROM visits";
-            else if (rangeKey == "hour") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)(now - 3600)); }
+            else if (rangeKey is "hour" or "1h") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)(now - 3600)); }
             else if (rangeKey == "today") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)todayStart); }
-            else if (rangeKey == "week") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)(now - 7 * 86400)); }
-            cmd.ExecuteNonQuery();
+            else if (rangeKey == "24h") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)(now - 86400)); }
+            else if (rangeKey is "week" or "7d") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)(now - 7 * 86400)); }
+            else if (rangeKey is "month" or "30d") { cmd.CommandText = "DELETE FROM visits WHERE visited_at >= $t"; cmd.Parameters.AddWithValue("$t", (double)(now - 30 * 86400)); }
+            if (!string.IsNullOrEmpty(cmd.CommandText)) cmd.ExecuteNonQuery();
         }
     }
 }

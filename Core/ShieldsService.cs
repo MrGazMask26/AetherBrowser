@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -77,30 +77,18 @@ public static class ShieldsService
         new() { Id = "ublock_filters", Name = "uBlock Origin Ana Filtreler", FileName = "ublock_filters.txt",
             Url = "https://ublockorigin.github.io/uAssets/filters/filters.txt",
             FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt" },
-        new() { Id = "ublock_badware", Name = "uBlock Kötü Amaçlı Yazılım", FileName = "ublock_badware.txt",
-            Url = "https://ublockorigin.github.io/uAssets/filters/badware.txt",
-            FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt" },
-        new() { Id = "ublock_privacy", Name = "uBlock Gizlilik & İzleyici", FileName = "ublock_privacy.txt",
-            Url = "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
-            FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt" },
-        new() { Id = "ublock_quick_fixes", Name = "uBlock Hızlı Düzeltmeler", FileName = "ublock_quick_fixes.txt",
+        new() { Id = "ublock_quick_fixes", Name = "uBlock Origin Hızlı Düzeltmeler (YouTube & Anti-Adblock)", FileName = "ublock_quick_fixes.txt",
             Url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
             FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt" },
-        new() { Id = "ublock_popups", Name = "uBlock Pop-up & Rahatsız Edici Öğeler", FileName = "ublock_annoyances_other.txt",
+        new() { Id = "ublock_privacy", Name = "uBlock Origin Gizlilik & İzleyici", FileName = "ublock_privacy.txt",
+            Url = "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+            FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt" },
+        new() { Id = "ublock_badware", Name = "uBlock Origin Kötü Amaçlı Yazılım", FileName = "ublock_badware.txt",
+            Url = "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+            FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt" },
+        new() { Id = "ublock_popups", Name = "uBlock Origin Pop-up & Rahatsız Edici Öğeler", FileName = "ublock_annoyances_other.txt",
             Url = "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
             FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-others.txt" },
-        new() { Id = "peter_lowe", Name = "Peter Lowe Reklam Sunucuları", FileName = "peter_lowe.txt",
-            Url = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext",
-            FallbackUrl = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext" },
-        new() { Id = "easylist", Name = "EasyList (Küresel Reklamlar)", FileName = "easylist.txt",
-            Url = "https://easylist.to/easylist/easylist.txt",
-            FallbackUrl = "https://raw.githubusercontent.com/easylist/easylist/master/easylist/easylist_adservers.txt" },
-        new() { Id = "easyprivacy", Name = "EasyPrivacy (İzleyiciler)", FileName = "easyprivacy.txt",
-            Url = "https://easylist.to/easylist/easyprivacy.txt",
-            FallbackUrl = "https://raw.githubusercontent.com/easylist/easylist/master/easyprivacy/easyprivacy_trackingservers.txt" },
-        new() { Id = "turkish_filters", Name = "Türkçe Reklam Filtreleri (AdGuard TR)", FileName = "turkish_filters.txt",
-            Url = "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_13_Turkish/filter.txt",
-            FallbackUrl = "https://filters.adtidy.org/extension/ublock/filters/13.txt" },
     ];
 
     private static readonly string[] BuiltinFallbackDomains =
@@ -128,6 +116,19 @@ public static class ShieldsService
     {
         FilterCacheDir = cacheDir;
         Directory.CreateDirectory(cacheDir);
+
+        // Auto-clean stale legacy non-uBlock filter cache files (EasyList, EasyPrivacy, Peter Lowe, AdGuard TR)
+        try
+        {
+            var activeNames = new HashSet<string>(FilterLists.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
+            foreach (var f in Directory.GetFiles(cacheDir, "*.txt"))
+            {
+                var name = Path.GetFileName(f);
+                if (!activeNames.Contains(name))
+                    try { File.Delete(f); } catch { }
+            }
+        }
+        catch { }
 
         LoadCachedLists();
         _ = SyncOfficialListsAsync(forceRefresh: false);
@@ -352,6 +353,17 @@ public static class ShieldsService
             var dom = ExtractRuleDomain(tail, out string opts);
             if (dom != null)
             {
+                // Never promote domain-scoped rules (e.g. ||twitch.tv^$xhr,3p,domain=controlc.com)
+                // or non-blocking modifiers ($csp, $removeparam, $badfilter, $redirect) into global domain blocks!
+                if (!string.IsNullOrEmpty(opts) &&
+                    (opts.Contains("domain=") || opts.Contains("badfilter") ||
+                     opts.Contains("removeparam") || opts.Contains("csp=") ||
+                     opts.Contains("redirect=") || opts.Contains("redirect-rule=") ||
+                     opts.Contains("permissions=") || opts.Contains("header=")))
+                {
+                    return false;
+                }
+
                 if (opts.Contains("third-party") || opts.Contains("3p"))
                 {
                     tpBlocked.Add(dom);
@@ -395,11 +407,18 @@ public static class ShieldsService
         var dom = raw.Trim().ToLowerInvariant();
         if (dom.Length < 3 || dom.StartsWith('~')) return null;
         if (dom.StartsWith("www.")) dom = dom[4..];
-        // Allow exact domain (site.com) or wildcard TLD (filmmakinesi.*)
+        // Allow exact domain (site.com), wildcard TLD (filmmakinesi.*), or mid-wildcard (filmmakinesi*.com -> filmmakinesi.*)
         if (dom.EndsWith(".*", StringComparison.Ordinal))
         {
             var stem = dom[..^2];
             return (stem.Length >= 3 && !stem.Contains('*') && !stem.Contains('/')) ? dom : null;
+        }
+        int starIdx = dom.IndexOf('*');
+        if (starIdx >= 3 && !dom.Contains('/'))
+        {
+            var stem = dom[..starIdx].TrimEnd('.');
+            if (stem.Length >= 3 && !stem.Contains('*'))
+                return stem + ".*";
         }
         if (dom.Contains('*') || dom.Contains('/') || !dom.Contains('.')) return null;
         return dom;
@@ -545,8 +564,20 @@ public static class ShieldsService
         if (host.Length < 4 || !host.Contains('.')) return false;
 
         var pHost = string.IsNullOrEmpty(pageHost) ? "" : pageHost.ToLowerInvariant();
-        bool isThirdParty = pHost.Length > 0 && host != pHost && !host.EndsWith("." + pHost, StringComparison.Ordinal);
+        string pRoot = GetRegistrableDomain(pHost);
+        string hRoot = GetRegistrableDomain(host);
+        bool isThirdParty = pRoot.Length > 0 && !hRoot.Equals(pRoot, StringComparison.Ordinal);
         string urlPath = hostEnd >= 0 ? url[hostEnd..].ToLowerInvariant() : "/";
+
+        // On YouTube, avoid blanket third-party/bait domain blocking that triggers YouTube's anti-adblock;
+        // let uBlock Origin's quick-fixes JSON pruner + playback recovery handle YouTube ads cleanly.
+        if (pHost.Contains("youtube.com"))
+        {
+            return url.Contains("youtube.com/pagead/", StringComparison.OrdinalIgnoreCase) ||
+                   url.Contains("youtube.com/api/stats/ads", StringComparison.OrdinalIgnoreCase) ||
+                   url.Contains("youtube.com/ptracking", StringComparison.OrdinalIgnoreCase) ||
+                   url.Contains("youtube.com/get_midroll_info", StringComparison.OrdinalIgnoreCase);
+        }
 
         // Zero-Split / Zero-Join subdomain walking + host/page path rules
         lock (SyncLock)
@@ -592,8 +623,73 @@ public static class ShieldsService
 
         if (url.Contains("/pagead/", StringComparison.OrdinalIgnoreCase) ||
             url.Contains("/adserver/", StringComparison.OrdinalIgnoreCase) ||
-            url.Contains("youtube.com/api/stats/ads", StringComparison.OrdinalIgnoreCase))
+            url.Contains("youtube.com/api/stats/ads", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("youtube.com/ptracking", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("youtube.com/get_midroll_info", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("/ucurbeni/", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("/uploads/malker/", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("adbetnetwork", StringComparison.OrdinalIgnoreCase))
             return true;
+        return false;
+    }
+
+    private static string GetRegistrableDomain(string host)
+    {
+        if (string.IsNullOrEmpty(host)) return "";
+        var h = host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
+        int lastDot = h.LastIndexOf('.');
+        if (lastDot <= 0) return h;
+        int prevDot = h.LastIndexOf('.', lastDot - 1);
+        if (prevDot < 0) return h;
+        // Handle common 2-level TLDs like .com.tr, .co.uk, .org.tr, .net.tr
+        var tld = h[(lastDot + 1)..];
+        var sld = h[(prevDot + 1)..lastDot];
+        if (tld.Length == 2 && (sld is "com" or "co" or "org" or "net" or "gov" or "edu" or "gen" or "web"))
+        {
+            int prev2 = h.LastIndexOf('.', prevDot - 1);
+            return prev2 < 0 ? h : h[(prev2 + 1)..];
+        }
+        return h[(prevDot + 1)..];
+    }
+
+    /// <summary>
+    /// Returns a stealthy 200 OK neutral stub (instead of 403 Blocked) for anti-adblock sensitive
+    /// requests (YouTube ad/telemetry endpoints, adsbygoogle.js, gpt.js, Turkish movie site bait scripts)
+    /// so script onerror / fetch().catch() anti-adblock checks cannot detect Aether Shields.
+    /// </summary>
+    public static bool TryGetStealthStub(string url, string pageHost, bool isScript, bool isXhrOrFetch, out string contentType, out string body)
+    {
+        var lowUrl = url.ToLowerInvariant();
+        var lowPage = (pageHost ?? "").ToLowerInvariant();
+
+        bool isYoutube = lowPage.Contains("youtube.com") || lowUrl.Contains("youtube.com/") || lowUrl.Contains("googlevideo.com/pagead");
+        bool isBaitScript = lowUrl.Contains("adsbygoogle") || lowUrl.Contains("gpt.js") ||
+                            lowUrl.Contains("doubleclick.net") || lowUrl.Contains("googlesyndication.com") ||
+                            lowUrl.Contains("googleadservices.com") || lowUrl.Contains("ucurbeni") ||
+                            lowUrl.Contains("adbetnetwork") || lowUrl.Contains("fuckadblock") ||
+                            lowUrl.Contains("blockadblock") || lowUrl.Contains("adblock");
+
+        if (isYoutube || isBaitScript || isScript || isXhrOrFetch)
+        {
+            if (isScript || lowUrl.Contains(".js"))
+            {
+                contentType = "application/javascript; charset=utf-8";
+                body = "/* aether-shield */ (function(){try{window.adsbygoogle=window.adsbygoogle||{loaded:true,push:function(){return 0;}};window.canRunAds=true;window.isAdBlockActive=false;}catch(e){}})();";
+                return true;
+            }
+            if (isXhrOrFetch || lowUrl.Contains("/api/") || lowUrl.Contains("json"))
+            {
+                contentType = "application/json; charset=utf-8";
+                body = "{}";
+                return true;
+            }
+            contentType = "text/plain; charset=utf-8";
+            body = "";
+            return true;
+        }
+
+        contentType = "";
+        body = "";
         return false;
     }
 
@@ -647,24 +743,483 @@ public static class ShieldsService
 
     public const string YoutubeAdHelperJs = """
         (function(){
-          if (!location.hostname.includes('youtube.com')) return;
+          const host = (location.hostname || '').toLowerCase();
+          if (!host.includes('youtube.com')) return;
           if (window.__aetherYtAdHelper) return;
           window.__aetherYtAdHelper = true;
-          const style = document.createElement('style');
-          style.textContent = 'ytd-ad-slot-renderer, ytd-banner-promo-renderer, #masthead-ad, ytd-promoted-sparkles-web-renderer, .ytp-ad-overlay-container, .ytp-ad-message-container { display: none !important; }';
-          (document.head || document.documentElement).appendChild(style);
+
+          // ── uBlock Origin Quick-Fixes YouTube Anti-Adblock Playback Recovery State ──
+          // Cycles outbound /youtubei/v1/player requests through ['channel', 'oaeb', 'eafg']
+          // whenever YouTube returns UNPLAYABLE (answer/3037019) or stalls at 0.00 s / 0x0.
+          const isEmbed = location.href.startsWith('https://www.youtube.com/embed/');
+          const ALL_MODES = isEmbed ? ['channel', 'eafg'] : ['channel', 'oaeb', 'eafg'];
+          let activeMode = '';
+          let modeIndex = -1;
+          let lastVideoId = '';
+          let lastReloadTs = 0;
+          let bufferSignal = false;
+
+          // 1. Recursive JSON pruner for ytInitialPlayerResponse & JSON.parse
+          const AD_KEYS = new Set(['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams', 'adBreakParams']);
+          function pruneAds(obj, depth) {
+            if (!obj || typeof obj !== 'object' || depth > 8) return obj;
+            if (Array.isArray(obj)) {
+              for (let i = obj.length - 1; i >= 0; i--) {
+                const it = obj[i];
+                if (it && typeof it === 'object' && (it.adSlotRenderer || it.promotedSparklesWebRenderer || it.inFeedAdLayoutRenderer || it.bannerPromoRenderer || it.statementBannerRenderer)) {
+                  obj.splice(i, 1);
+                } else {
+                  pruneAds(it, depth + 1);
+                }
+              }
+              return obj;
+            }
+            for (const k of AD_KEYS) {
+              if (k in obj) {
+                try { delete obj[k]; } catch(_) { obj[k] = []; }
+              }
+            }
+            if (obj.playerResponse && typeof obj.playerResponse === 'object') pruneAds(obj.playerResponse, depth + 1);
+            if (obj.contents && typeof obj.contents === 'object') pruneAds(obj.contents, depth + 1);
+            if (obj.onResponseReceivedEndpoints && Array.isArray(obj.onResponseReceivedEndpoints)) pruneAds(obj.onResponseReceivedEndpoints, depth + 1);
+            if (obj.entries && Array.isArray(obj.entries)) {
+              for (let i = obj.entries.length - 1; i >= 0; i--) {
+                if (obj.entries[i]?.command?.reelWatchEndpoint?.adClientParams?.isAd) obj.entries.splice(i, 1);
+              }
+            }
+            return obj;
+          }
+
+          // Raw text replacement (works on both JSON and chunked web_streaming_watch / get_watch payloads)
+          function stripAdKeysRaw(txt) {
+            if (!txt || typeof txt !== 'string') return txt;
+            if (!txt.includes('adPlacements') && !txt.includes('adSlots') && !txt.includes('playerAds')) return txt;
+            return txt
+              .replace(/"adPlacements"\s*:/g, '"no_ads":')
+              .replace(/"adSlots"\s*:/g, '"no_ads_s":')
+              .replace(/"playerAds"\s*:/g, '"no_ads_p":');
+          }
+
+          // 2. Patch JSON.stringify to inject uBlock's clientScreen=CHANNEL / oaeb / eafg fallback on /player requests
+          try {
+            const origStringify = JSON.stringify;
+            JSON.stringify = function(value, replacer, space) {
+              if (activeMode && value && typeof value === 'object' && !value.createCommentParams &&
+                  value.context && value.context.client && value.context.client.clientName === 'WEB' &&
+                  (value.playbackContext || value.videoId || value.attestationRequest)) {
+                try {
+                  if (activeMode === 'channel') {
+                    value.context.client.clientScreen = 'CHANNEL';
+                  } else if (activeMode === 'oaeb') {
+                    value.params = 'oAEBogYBLg';
+                  } else if (activeMode === 'eafg') {
+                    value.params = 'eAFgAQ';
+                  }
+                  const cpc = value.playbackContext && value.playbackContext.contentPlaybackContext;
+                  if (cpc && typeof cpc.referer === 'string' && !cpc.referer.endsWith('#reloadxhr')) {
+                    cpc.referer = cpc.referer + '#reloadxhr';
+                  }
+                } catch(_) {}
+              }
+              return origStringify.call(this, value, replacer, space);
+            };
+          } catch(_) {}
+
+          // 3. Trap window.ytInitialPlayerResponse BEFORE YouTube scripts read it
+          try {
+            let _ytInitResp = window.ytInitialPlayerResponse;
+            if (_ytInitResp) pruneAds(_ytInitResp, 0);
+            Object.defineProperty(window, 'ytInitialPlayerResponse', {
+              configurable: true,
+              get: () => _ytInitResp,
+              set: (val) => { _ytInitResp = pruneAds(val, 0); }
+            });
+          } catch(_) {}
+
+          // 4. Patch JSON.parse to strip YouTube player ad payloads
+          try {
+            const origParse = JSON.parse;
+            JSON.parse = function(text, reviver) {
+              const res = origParse.call(this, text, reviver);
+              if (res && typeof res === 'object' && typeof text === 'string' &&
+                  (text.includes('adPlacements') || text.includes('playerAds') || text.includes('adSlots') || text.includes('adSlotRenderer'))) {
+                try { pruneAds(res, 0); } catch(_) {}
+              }
+              return res;
+            };
+          } catch(_) {}
+
+          // 5. Patch fetch() for /youtubei/v1/player, /next, /reel, get_watch, playlist (raw text replace handles chunked responses too!)
+          const origFetch = window.fetch;
+          async function aetherFetch(input, init) {
+            const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+            const resp = await origFetch.apply(this, arguments);
+            if (url && (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/next') ||
+                        url.includes('/youtubei/v1/reel/') || url.includes('get_watch') || url.includes('playlist?'))) {
+              try {
+                const clone = resp.clone();
+                const txt = await clone.text();
+                const cleaned = stripAdKeysRaw(txt);
+                if (cleaned !== txt) {
+                  const headers = new Headers(resp.headers);
+                  headers.delete('content-length');
+                  return new Response(cleaned, { status: resp.status, statusText: resp.statusText, headers });
+                }
+              } catch(_) {}
+            }
+            return resp;
+          }
+          try {
+            if (origFetch) window.fetch = aetherFetch;
+          } catch(_) {}
+
+          // 6. Prevent YouTube's hidden-iframe fetch bypass (trusted-prevent-dom-bypass)
+          try {
+            const origAppend = Node.prototype.appendChild;
+            Node.prototype.appendChild = function(child) {
+              const res = origAppend.call(this, child);
+              if (child && child.tagName === 'IFRAME') {
+                try {
+                  if (child.contentWindow && child.contentWindow.fetch && origFetch) {
+                    child.contentWindow.fetch = aetherFetch;
+                  }
+                } catch(_) {}
+              }
+              return res;
+            };
+          } catch(_) {}
+
+          // 7. Patch XMLHttpRequest for /player, /next, watch?, playlist?
+          try {
+            const origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+              this.__aetherUrl = typeof url === 'string' ? url : '';
+              return origOpen.apply(this, arguments);
+            };
+            const rtDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
+            if (rtDesc && rtDesc.get) {
+              Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
+                configurable: true,
+                get: function() {
+                  const raw = rtDesc.get.call(this);
+                  const u = this.__aetherUrl || '';
+                  if (raw && (u.includes('/youtubei/v1/player') || u.includes('/youtubei/v1/next') || u.includes('watch?') || u.includes('playlist?'))) {
+                    return stripAdKeysRaw(raw);
+                  }
+                  return raw;
+                }
+              });
+            }
+          } catch(_) {}
+
+          // 8. Neutralize YouTube anti-adblock onAbnormalityDetected + stall detection hooks (uBlock quick-fixes)
+          try {
+            window.Promise.prototype.then = new Proxy(window.Promise.prototype.then, {
+              apply(target, thisArg, args) {
+                if (typeof args[0] === 'function' && args[0].toString().includes('onAbnormalityDetected')) {
+                  args[0] = function() {};
+                }
+                return Reflect.apply(target, thisArg, args);
+              }
+            });
+            window.Map.prototype.has = new Proxy(window.Map.prototype.has, {
+              apply(target, thisArg, args) {
+                if (args && args[0] === 'onSnackbarMessage') bufferSignal = true;
+                return Reflect.apply(target, thisArg, args);
+              }
+            });
+          } catch(_) {}
+
+          // 9. Comprehensive CSS hiding (ads + anti-adblock enforcement popup + keep player visible)
+          function injectCss() {
+            if (document.getElementById('__aether_yt_adcss')) return;
+            const style = document.createElement('style');
+            style.id = '__aether_yt_adcss';
+            style.textContent = [
+              'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-banner-promo-renderer, #masthead-ad,',
+              'ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-display-ad-renderer,',
+              'ytd-companion-slot-renderer, ytd-action-companion-ad-renderer, #player-ads,',
+              'ytd-player-legacy-desktop-watch-ads-renderer, ytd-statement-banner-renderer,',
+              'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],',
+              '.ytp-ad-overlay-container, .ytp-ad-message-container, .ytp-ad-action-interstitial,',
+              'ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model),',
+              'tp-yt-iron-overlay-backdrop.opened { display: none !important; }',
+              'ytd-watch-flexy[player-unavailable]:has(a[href*="3037019"]) :is(#player-container-outer, #ytd-player > #container) { visibility: visible !important; }'
+            ].join('\n');
+            (document.head || document.documentElement)?.appendChild(style);
+          }
+          injectCss();
+          document.addEventListener('DOMContentLoaded', injectCss, { once: true });
+
+          // 10. Anti-adblock playback recovery (channel -> oaeb -> eafg) + SSAP fast-skip
+          let savedMute = null;
+          let savedRate = null;
+
+          function triggerFallbackReload(player, vid, startSec) {
+            if (!player || !vid || typeof player.loadVideoById !== 'function') return;
+            if (Date.now() - lastReloadTs < 2200) return;
+            modeIndex++;
+            if (modeIndex >= ALL_MODES.length) {
+              // All fallback modes tried for this video; reset to clean mode once
+              activeMode = '';
+              return;
+            }
+            activeMode = ALL_MODES[modeIndex];
+            lastReloadTs = Date.now();
+            bufferSignal = false;
+            try {
+              const flexy = document.querySelector('ytd-watch-flexy[player-unavailable]');
+              if (flexy) flexy.removeAttribute('player-unavailable');
+              const errEl = document.querySelector('yt-playability-error-supported-renderers#error-screen');
+              if (errEl) errEl.style.display = 'none';
+            } catch(_) {}
+            try {
+              player.loadVideoById(vid, startSec || 0);
+            } catch(_) {}
+          }
+
           setInterval(() => {
             try {
-              const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+              injectCss();
+
+              const isWatch = location.href.includes('/watch?') || location.href.includes('/embed/');
+              const currentVid = new URLSearchParams(location.search).get('v') || '';
+              if (!isWatch) {
+                modeIndex = -1;
+                activeMode = '';
+                lastVideoId = '';
+              } else if (currentVid && currentVid !== lastVideoId) {
+                lastVideoId = currentVid;
+                modeIndex = -1;
+                activeMode = '';
+                bufferSignal = false;
+              }
+
+              // Dismiss anti-adblock enforcement popup & resume video
+              const enf = document.querySelector('ytd-enforcement-message-view-model');
+              if (enf) {
+                const dlg = enf.closest('tp-yt-paper-dialog');
+                if (dlg) dlg.remove(); else enf.remove();
+                document.querySelectorAll('tp-yt-iron-overlay-backdrop').forEach(b => b.remove());
+                const v = document.querySelector('video.html5-main-video');
+                if (v && v.paused) v.play().catch(() => {});
+              }
+
+              const player = document.getElementById('movie_player');
+              if (isWatch && player && typeof player.getPlayerResponse === 'function') {
+                const resp = player.getPlayerResponse();
+                const stats = typeof player.getStatsForNerds === 'function' ? player.getStatsForNerds() : null;
+                const stateObj = typeof player.getPlayerStateObject === 'function' ? player.getPlayerStateObject() : null;
+                const isBuffering = !!(stateObj && stateObj.isBuffering);
+                const status = resp?.playabilityStatus?.status;
+                const errScreen = resp?.playabilityStatus?.errorScreen;
+                const vid = currentVid || resp?.videoDetails?.videoId || '';
+                const startSec = resp?.playerConfig?.playbackStartConfig?.startSeconds || parseInt(new URLSearchParams(location.search).get('t') || '0', 10) || 0;
+
+                // Case A: YouTube returned UNPLAYABLE / ERROR anti-adblock screen (3037019 or enforcement)
+                if ((status === 'UNPLAYABLE' || status === 'ERROR') && !errScreen?.playerErrorMessageRenderer?.playerCaptchaViewModel) {
+                  const errTxt = JSON.stringify(errScreen || '').toLowerCase();
+                  if (errTxt.includes('3037019') || errTxt.includes('ad blocker') || errTxt.includes('reklam engelleyici') || errTxt.includes('enforcement') || errTxt.includes('interstitial')) {
+                    triggerFallbackReload(player, vid, startSec);
+                  }
+                }
+                // Case B: Anti-adblock infinite spinner (0.00 s buffer & 0x0 resolution)
+                else if (isBuffering && bufferSignal && stats && stats.buffer_health_seconds === '0.00 s' && stats.resolution === '0x0') {
+                  triggerFallbackReload(player, vid, startSec);
+                }
+                // Case C: DOM shows enforcement error screen inside player even if getPlayerResponse is stale
+                else {
+                  const errLink = document.querySelector('#player-error-message-container a[href*="3037019"], #error-screen a[href*="3037019"]');
+                  if (errLink) {
+                    triggerFallbackReload(player, vid, startSec);
+                  }
+                }
+              }
+
+              // Skip any residual SSAP server-side ad smoothly and restore audio/speed
+              const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
               if (skip) skip.click();
-              const adShowing = document.querySelector('.ad-showing');
+
+              const adShowing = document.querySelector('.ad-showing, .ad-interrupting');
               const v = document.querySelector('video.html5-main-video');
-              if (adShowing && v && isFinite(v.duration) && v.duration > 0) {
+              if (adShowing && v) {
+                if (savedMute === null) savedMute = v.muted;
+                if (savedRate === null) savedRate = v.playbackRate || 1;
                 v.muted = true;
-                v.currentTime = v.duration;
+                try { v.playbackRate = 16; } catch(_) {}
+                if (isFinite(v.duration) && v.duration > 0.2) {
+                  v.currentTime = Math.max(v.currentTime, v.duration - 0.05);
+                }
+                if (player && typeof player.seekTo === 'function' && isFinite(v.duration) && v.duration > 0) {
+                  try { player.seekTo(v.duration, true); } catch(_) {}
+                }
+              } else if (!adShowing && v && (savedMute !== null || savedRate !== null)) {
+                if (savedMute !== null) { v.muted = savedMute; savedMute = null; }
+                if (savedRate !== null) { try { v.playbackRate = savedRate; } catch(_) {} savedRate = null; }
               }
             } catch(_) {}
-          }, 350);
+          }, 250);
+        })();
+        """;
+
+    /// <summary>
+    /// Universal Anti-Adblock, Popunder &amp; Streaming-Site Shield (filmmakinesi.*, Turkish movie sites &amp; embedded video player iframes).
+    /// Runs at DocumentCreated in both top-level documents and cross-origin player iframes.
+    /// </summary>
+    public const string StreamingAntiAdblockJs = """
+        (function(){
+          const host = (location.hostname || '').toLowerCase();
+          if (!host || host.includes('youtube.com')) return;
+          if (window.__aetherStreamingShield) return;
+          window.__aetherStreamingShield = true;
+
+          const ref = (document.referrer || '').toLowerCase();
+          const isFilmmakinesi = host.includes('filmmakinesi') || ref.includes('filmmakinesi');
+          const isStreamingHost = isFilmmakinesi ||
+            /hdfilm|filmizle|fullhdfilm|dizipal|dizibox|dizigom|yabancidizi|cehennem|closeload|vidmoly|filemoon|streamtape|hdvid|rapidvid|sibnet|ok\.ru|molystream|vidoza|mixdrop|dood/.test(host);
+
+          // 1. Stealth anti-adblock bait variables (defeats adsbygoogle / fuckAdBlock / canRunAds checks)
+          try {
+            window.canRunAds = true;
+            window.isAdBlockActive = false;
+            window.adblock = false;
+            window.adBlockDetected = false;
+            window.adsbygoogle = window.adsbygoogle || { loaded: true, push: function(){ return 0; } };
+            const fakeFab = {
+              onDetected: function(){ return this; },
+              onNotDetected: function(fn){ try { if (typeof fn === 'function') setTimeout(fn, 0); } catch(_){} return this; },
+              on: function(detected, fn){ if (!detected && typeof fn === 'function') try { setTimeout(fn, 0); } catch(_){} return this; },
+              check: function(){ return false; },
+              setOption: function(){ return this; }
+            };
+            window.fuckAdBlock = window.fuckAdBlock || fakeFab;
+            window.blockAdBlock = window.blockAdBlock || fakeFab;
+          } catch(_) {}
+
+          if (!isStreamingHost) return;
+
+          // 2. Defuse click-hijack / popunder event listeners (e.g. AdGuard TR: prevent-addEventListener click checkTarget)
+          try {
+            const origAdd = EventTarget.prototype.addEventListener;
+            EventTarget.prototype.addEventListener = function(type, listener, options) {
+              if ((type === 'click' || type === 'mousedown' || type === 'pointerdown' || type === 'mouseup') && typeof listener === 'function') {
+                try {
+                  const src = Function.prototype.toString.call(listener);
+                  if (/checkTarget|ucurbeni|popunder|adbetnetwork|onclickalgo|clickadu|propellerads|popads|monetag|betlink|bahis/i.test(src)) {
+                    return;
+                  }
+                } catch(_) {}
+              }
+              return origAdd.apply(this, arguments);
+            };
+          } catch(_) {}
+
+          // 3. Block popunder / betting / cross-origin ad window.open() on streaming sites & player iframes
+          try {
+            const origOpen = window.open;
+            const fakeWin = { closed: false, focus(){}, blur(){}, close(){}, postMessage(){}, location: { href: 'about:blank' } };
+            window.open = function(url, name, specs) {
+              const u = (url || '').toString().trim().toLowerCase();
+              if (!u || u === 'about:blank' ||
+                  /t\.me\/|bit\.ly\/|cutt\.ly\/|tinyurl\.|1xbet|bet|casino|bahis|bonus|slot|popads|popcash|propeller|monetag|clickadu|adsterra|exoclick|adbetnetwork|ucurbeni/.test(u)) {
+                return fakeWin;
+              }
+              try {
+                const targetHost = new URL(u, location.href).hostname.toLowerCase();
+                if (targetHost && targetHost !== host && !targetHost.endsWith('.' + host)) {
+                  return fakeWin;
+                }
+              } catch(_) { return fakeWin; }
+              return origOpen.apply(this, arguments);
+            };
+          } catch(_) {}
+
+          // 4. Immediate CSS cleaning for filmmakinesi.* and Turkish streaming sites (zero-flash at document_start)
+          function injectStreamingCss() {
+            if (document.getElementById('__aether_stream_css')) return;
+            const st = document.createElement('style');
+            st.id = '__aether_stream_css';
+            const rules = [
+              '.ps-head-container, .malker, #benzerler, .adbetnetwork, #single_1_aciklama_alt,',
+              '#film > div[class*="-metin"], #fixedreklam, .fixedreklam, .reklam, .reklam-alani,',
+              '.reklam-ust, .reklam-alt, .reklam-sag, .reklam-sol, .splash-reklam, .preroll-ad,',
+              '[id*="fixedreklam"], [class*="adbet"], [id*="adbet"], [class*="malker"],',
+              'a[target="_blank"] > img[src*=".gif"], a[href*="bet"] > img, a[href*="bahis"] > img,',
+              'a[href*="t.me/"] > img, a[href*="cutt.ly"] > img, a[href*="bit.ly"] > img { display: none !important; visibility: hidden !important; pointer-events: none !important; }'
+            ];
+            if (isFilmmakinesi) {
+              rules.push('body { background-image: none !important; padding-top: 0 !important; overflow: auto !important; }');
+              rules.push('.wrapper { margin-top: 0 !important; }');
+            }
+            st.textContent = rules.join('\n');
+            (document.head || document.documentElement)?.appendChild(st);
+          }
+          injectStreamingCss();
+          document.addEventListener('DOMContentLoaded', injectStreamingCss, { once: true });
+
+          // 5. DOM anti-adblock modal remover, transparent click-overlay cleaner & pre-roll ad video skipper
+          function cleanStreamingDom() {
+            try {
+              injectStreamingCss();
+
+              // Remove full-screen anti-adblock overlays & unblur player
+              document.querySelectorAll('div, section, aside').forEach(el => {
+                if (!el || el.id === 'film' || el.tagName === 'BODY' || el.tagName === 'HTML') return;
+                const cs = getComputedStyle(el);
+                if (cs.position === 'fixed' || cs.position === 'absolute') {
+                  const z = parseInt(cs.zIndex, 10) || 0;
+                  const txt = (el.innerText || '').toLowerCase();
+                  if (z >= 99 && txt.length > 10 && txt.length < 700 &&
+                      (/reklam engelleyici|adblock|ad blocker|reklamlar[ıi] kapat|devre d[ıi][şs][ıi] b[ıi]rak|engelleyiciyi kapat/.test(txt))) {
+                    el.remove();
+                    if (document.body) document.body.style.overflow = 'auto';
+                  }
+                }
+              });
+
+              // Remove transparent click-hijack overlays placed over video/iframe players
+              document.querySelectorAll('a[target="_blank"], div[onclick]').forEach(el => {
+                const cs = getComputedStyle(el);
+                if ((cs.position === 'fixed' || cs.position === 'absolute') && (parseInt(cs.zIndex, 10) || 0) >= 50) {
+                  const r = el.getBoundingClientRect();
+                  const hasMedia = el.querySelector('video, iframe');
+                  if (!hasMedia && r.width > 200 && r.height > 150 && (parseFloat(cs.opacity) < 0.15 || cs.backgroundColor === 'rgba(0, 0, 0, 0)')) {
+                    el.remove();
+                  }
+                }
+              });
+
+              // Skip pre-roll ad videos (e.g. uploads/malker/*.mp4, tanitim, reklam) & click skip buttons
+              document.querySelectorAll('video').forEach(v => {
+                const src = ((v.currentSrc || v.src || '') + ' ' + (v.className || '') + ' ' + (v.id || '')).toLowerCase();
+                if (/malker|tanitim|reklam|preroll|advideo|vast/.test(src)) {
+                  v.muted = true;
+                  if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
+                  v.pause();
+                }
+              });
+              document.querySelectorAll('button, a, div, span').forEach(btn => {
+                const t = (btn.textContent || '').trim().toLowerCase();
+                if (t === 'reklamı geç' || t === 'reklami gec' || t === 'skip ad' || t === 'reklamı atla') {
+                  try { btn.click(); } catch(_) {}
+                }
+              });
+            } catch(_) {}
+          }
+
+          let cleanTimer = null;
+          function scheduleClean() {
+            if (cleanTimer) return;
+            cleanTimer = setTimeout(() => { cleanTimer = null; cleanStreamingDom(); }, 250);
+          }
+
+          document.addEventListener('DOMContentLoaded', () => {
+            cleanStreamingDom();
+            try {
+              new MutationObserver(scheduleClean).observe(document.documentElement, { childList: true, subtree: true });
+            } catch(_) {}
+          }, { once: true });
+          setTimeout(cleanStreamingDom, 1200);
         })();
         """;
 }

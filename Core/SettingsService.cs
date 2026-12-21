@@ -408,6 +408,9 @@ public class SettingsData
     public string DefaultVideoQuality { get; set; } = "best"; // best | 2160 | 1080 | 720 | 480 | 360
     public int IdmSpeedLimitKBps { get; set; } = 0; // 0 = unlimited, 2048 = 2 MB/s, 5120 = 5 MB/s, 10240 = 10 MB/s
     public string GitHubUpdateRepo { get; set; } = "MrGazMask26/AetherBrowser";
+    public string CloudSyncTokenProtected { get; set; } = "";
+    public string CloudSyncGistId { get; set; } = "";
+    public string CloudSyncLastUtc { get; set; } = "";
     public string UiLanguage { get; set; } = "auto"; // auto | tr | en | de | es | fr | ru
     public bool AutoDownloadSubtitles { get; set; } = true;
     public bool ShowIdmVideoBadge { get; set; } = true;

@@ -170,7 +170,7 @@ public static class GitHubUpdateService
             var safeName = Path.GetFileName(string.IsNullOrWhiteSpace(rel.SetupFileName) ? "AetherSetup.exe" : rel.SetupFileName);
             var outFile = Path.Combine(Path.GetTempPath(), safeName);
             using var dlClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromMinutes(5) };
-            dlClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "AetherBrowser-Updater/2.16.1");
+            dlClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"AetherBrowser-Updater/{WhatsNewPageGenerator.CurrentReleaseId}");
 
             using var resp = await dlClient.GetAsync(rel.SetupDownloadUrl, HttpCompletionOption.ResponseHeadersRead);
             resp.EnsureSuccessStatusCode();

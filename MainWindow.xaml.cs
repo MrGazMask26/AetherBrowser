@@ -147,9 +147,34 @@ public partial class MainWindow : Window
             _gameDetector.Start();
         }
 
-        // Zen Auto-Collapsing Vertical Sidebar hover expand/collapse
-        VerticalTabsPane.MouseEnter += (_, _) => { if (App.Settings.Data.AutoCollapseVerticalTabs) VerticalTabsPane.Width = Math.Clamp(App.Settings.Data.VerticalTabsWidth, 160, 320); };
-        VerticalTabsPane.MouseLeave += (_, _) => { if (App.Settings.Data.AutoCollapseVerticalTabs) VerticalTabsPane.Width = 46; };
+        // Zen Auto-Collapsing Vertical Sidebar smooth animated hover expand/collapse (with 220ms leave grace)
+        var vCollapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+        void AnimateVerticalPaneWidth(double targetWidth)
+        {
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(targetWidth, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease };
+            VerticalTabsPane.BeginAnimation(FrameworkElement.WidthProperty, anim);
+        }
+        vCollapseTimer.Tick += (_, _) =>
+        {
+            vCollapseTimer.Stop();
+            if (App.Settings.Data.AutoCollapseVerticalTabs && !VerticalTabsPane.IsMouseOver)
+                AnimateVerticalPaneWidth(46);
+        };
+        VerticalTabsPane.MouseEnter += (_, _) =>
+        {
+            vCollapseTimer.Stop();
+            if (App.Settings.Data.AutoCollapseVerticalTabs)
+                AnimateVerticalPaneWidth(Math.Clamp(App.Settings.Data.VerticalTabsWidth, 160, 320));
+        };
+        VerticalTabsPane.MouseLeave += (_, _) =>
+        {
+            if (App.Settings.Data.AutoCollapseVerticalTabs)
+            {
+                vCollapseTimer.Stop();
+                vCollapseTimer.Start();
+            }
+        };
 
         // Debounced auto-save session ("Kaldığın Yerden Devam Et" survives even sudden closes!)
         _sessionSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
@@ -650,6 +675,15 @@ public partial class MainWindow : Window
         Resources["Accent2Brush"] = Frozen(t.Accent2);
         Resources["AccentBrightBrush"] = Frozen(ab);
         Resources["HighlightBrush"] = Frozen(t.Highlight);
+
+        // Sync WebView2 prefers-color-scheme with active theme brightness (Light vs Dark)
+        try
+        {
+            var bgCol = (Color)ColorConverter.ConvertFromString(t.Bg);
+            bool isLight = (0.299 * bgCol.R + 0.587 * bgCol.G + 0.114 * bgCol.B) / 255.0 > 0.55;
+            ActiveTab?.ApplyPreferredColorScheme(isLight);
+        }
+        catch { }
 
         UpdateWindowChromeForState();
     }
@@ -4240,15 +4274,35 @@ public partial class MainWindow : Window
         else FindStatusLbl.Text = "Bulunamadı";
     }
 
-    private async void FindBox_TextChanged(object sender, TextChangedEventArgs e)
+    private DispatcherTimer? _findDebounceTimer;
+
+    private void FindBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        try
+        if (ActiveTab == null) return;
+        if (_findDebounceTimer == null)
         {
-            if (ActiveTab == null) return;
-            var res = await ActiveTab.FindInPageAsync(FindBox.Text, false);
-            UpdateFindStatusLabel(FindBox.Text, res);
+            _findDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _findDebounceTimer.Tick += async (_, _) =>
+            {
+                _findDebounceTimer.Stop();
+                try
+                {
+                    if (ActiveTab == null) return;
+                    var q = FindBox.Text;
+                    if (string.IsNullOrEmpty(q))
+                    {
+                        await ActiveTab.ClearFindInPageAsync();
+                        FindStatusLbl.Text = "";
+                        return;
+                    }
+                    var res = await ActiveTab.FindInPageAsync(q, false);
+                    UpdateFindStatusLabel(q, res);
+                }
+                catch { }
+            };
         }
-        catch { }
+        _findDebounceTimer.Stop();
+        _findDebounceTimer.Start();
     }
     private async void FindNext_Click(object sender, RoutedEventArgs e)
     {
@@ -4270,7 +4324,13 @@ public partial class MainWindow : Window
         }
         catch { }
     }
-    private void FindClose_Click(object sender, RoutedEventArgs e) { FindBarBorder.Visibility = Visibility.Collapsed; FindStatusLbl.Text = ""; }
+    private void FindClose_Click(object sender, RoutedEventArgs e)
+    {
+        _findDebounceTimer?.Stop();
+        FindBarBorder.Visibility = Visibility.Collapsed;
+        FindStatusLbl.Text = "";
+        if (ActiveTab != null) _ = ActiveTab.ClearFindInPageAsync();
+    }
     private async void FindBox_KeyDown(object sender, KeyEventArgs e)
     {
         try
@@ -6943,6 +7003,7 @@ public partial class MainWindow : Window
             else if (action == "open_vault") OpenVault_Click(this, new RoutedEventArgs());
             else if (action == "open_userscripts") OpenUserScripts();
             else if (action == "open_import_backup") OpenImportAndBackup();
+            else if (action == "open_cloud_sync") OpenCloudSyncWindow();
             else if (action == "open_folder")
             {
                 var which = root.GetProperty("value").GetString() ?? "all";
@@ -7136,6 +7197,7 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("◈", "Profil Yedeği Geri Yükle (.aetherbackup)", "Yedek dosyasından tüm profili geri yükle", "action", ImportAetherProfileBackup));
         items.Add(new PaletteItem("◈", "Chrome / Edge / Brave Yer İmlerini İçe Aktar", "Mevcut tarayıcılardan tek tıkla yer imi aktar", "action", ImportChromiumBookmarks));
         items.Add(new PaletteItem("◈", "GitHub Güncellemelerini Kontrol Et", "GitHub Releases üzerinden yeni sürüm kontrolü", "action", () => _ = CheckGitHubUpdatesAsync(manual: true)));
+        items.Add(new PaletteItem("☁", "Şifreli Bulut Senkronizasyonu (E2EE Gist)", "Yer imleri, temalar ve çalışma alanlarını cihazlar arası eşitle", "action", OpenCloudSyncWindow));
         items.Add(new PaletteItem("📚", "Aynı Sitedeki Sekmeleri Grupla", "Domain bazlı otomatik sekme yığınlama", "action", AutoGroupTabsByDomain));
         items.Add(new PaletteItem("🧘", "Zen Compact Modu Aç / Kapat", "Ctrl+Alt+C — Dikkat dağıtmayan tam alan", "action", ToggleCompactMode));
         items.Add(new PaletteItem("🌐", "Tüm Sayfayı Türkçeye Çevir", "Yerinde tam sayfa çeviri", "action", () => ActiveTab?.TranslateFullPage()));
@@ -7173,13 +7235,95 @@ public partial class MainWindow : Window
         App.ActivityLog.Log("PERF", "INFO", $"💤 Manuel RAM temizliği: {count} sekme uyutuldu.");
     }
 
+    private void OpenCloudSyncWindow()
+    {
+        var win = new CloudSyncWindow(() =>
+        {
+            App.ApplyTheme(App.Settings.Data.Theme);
+            RebuildBookmarksBar();
+            RebuildTabStrips();
+            RebuildWebPanelSwitcher();
+            RefreshOpenNewTabs();
+            ShowQuickToast("☁ Bulut verileri uygulandı");
+        }) { Owner = this };
+        win.ShowDialog();
+    }
+
     private async Task ClearAllBrowsingDataAsync()
     {
-        if (MessageBox.Show("Tüm tarama geçmişi, önbellek ve çerezler temizlensin mi?", "Tarama Verilerini Temizle", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
-            return;
-        App.History.ClearRange("all");
-        if (ActiveTab != null) await ActiveTab.ClearBrowsingDataAsync();
-        MessageBox.Show("Tarama geçmişi, çerezler ve önbellek temizlendi.", "Temizlendi");
+        var dlg = new Window
+        {
+            Title = "Tarama Verilerini Temizle",
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            Background = new SolidColorBrush(Color.FromRgb(15, 20, 32)),
+            Foreground = Brushes.White
+        };
+        var sp = new StackPanel { Margin = new Thickness(18) };
+        sp.Children.Add(new TextBlock { Text = "🧹 Tarama Verilerini Temizle", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
+        sp.Children.Add(new TextBlock { Text = "Temizlenecek zaman aralığını ve veri türlerini seçin:", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 3, 0, 12) });
+
+        var rangeCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 12) };
+        rangeCombo.Items.Add("Son 1 Saat");
+        rangeCombo.Items.Add("Son 24 Saat");
+        rangeCombo.Items.Add("Son 7 Gün");
+        rangeCombo.Items.Add("Son 30 Gün");
+        rangeCombo.Items.Add("Tüm Zamanlar");
+        rangeCombo.SelectedIndex = 4;
+        sp.Children.Add(rangeCombo);
+
+        var cbHistory = new CheckBox { Content = "Tarama Geçmişi", IsChecked = true, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 7) };
+        var cbCookies = new CheckBox { Content = "Çerezler ve Açık Oturumlar", IsChecked = true, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 7) };
+        var cbCache = new CheckBox { Content = "Önbelleğe Alınmış Dosyalar ve Görseller", IsChecked = true, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 7) };
+        var cbStorage = new CheckBox { Content = "Site Depolama (LocalStorage / IndexedDB)", IsChecked = false, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 14) };
+        sp.Children.Add(cbHistory);
+        sp.Children.Add(cbCookies);
+        sp.Children.Add(cbCache);
+        sp.Children.Add(cbStorage);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancelBtn = new Button { Content = "İptal", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(0, 0, 8, 0), Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsCancel = true, Cursor = Cursors.Hand };
+        var clearBtn = new Button { Content = "Verileri Temizle", Padding = new Thickness(16, 6, 16, 6), Background = new SolidColorBrush(Color.FromRgb(239, 68, 68)), Foreground = Brushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0), IsDefault = true, Cursor = Cursors.Hand };
+        clearBtn.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+        row.Children.Add(cancelBtn);
+        row.Children.Add(clearBtn);
+        sp.Children.Add(row);
+        dlg.Content = sp;
+
+        if (dlg.ShowDialog() != true) return;
+
+        DateTime? startUtc = rangeCombo.SelectedIndex switch
+        {
+            0 => DateTime.UtcNow.AddHours(-1),
+            1 => DateTime.UtcNow.AddHours(-24),
+            2 => DateTime.UtcNow.AddDays(-7),
+            3 => DateTime.UtcNow.AddDays(-30),
+            _ => null
+        };
+        string histRange = rangeCombo.SelectedIndex switch
+        {
+            0 => "1h",
+            1 => "24h",
+            2 => "7d",
+            3 => "30d",
+            _ => "all"
+        };
+
+        if (cbHistory.IsChecked == true)
+            App.History.ClearRange(histRange);
+
+        Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds kinds = 0;
+        if (cbCookies.IsChecked == true) kinds |= Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.Cookies;
+        if (cbCache.IsChecked == true) kinds |= Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.DiskCache | Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.CacheStorage;
+        if (cbStorage.IsChecked == true) kinds |= Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.LocalStorage | Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.IndexedDb | Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.WebSql;
+
+        if (kinds != 0 && ActiveTab != null)
+            await ActiveTab.ClearBrowsingDataAsync(kinds, startUtc);
+
+        ShowQuickToast("Seçili tarama verileri temizlendi");
     }
 
     private void AddTabBtn_Click(object sender, RoutedEventArgs e) => AddNewTab(App.Settings.WriteSpeedDialHtml(advancePlaylist: true), switchTo: true);
@@ -7977,6 +8121,7 @@ public partial class MainWindow : Window
             if (key == Key.R) { ActiveTab?.Reload(); return true; }
             if (key == Key.F5) { ActiveTab?.HardReload(); return true; }
             if (key == Key.P) { ActiveTab?.PrintPage(); return true; }
+            if (key == Key.S) { if (ActiveTab != null) _ = ActiveTab.SavePageAsync(); return true; }
             if (key == Key.U && ActiveTab?.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) == true) { AddNewTab("view-source:" + ActiveTab.CurrentUrl, true); return true; }
             if (key is Key.Tab or Key.PageDown) { CycleWorkspaceTab(+1); return true; }
             if (key == Key.PageUp) { CycleWorkspaceTab(-1); return true; }

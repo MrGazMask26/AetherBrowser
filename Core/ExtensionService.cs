@@ -76,7 +76,17 @@ public static class ExtensionService
         if (string.IsNullOrEmpty(extId))
             return (false, "Geçerli bir Chrome Web Store / Edge Add-ons linki veya 32 karakterlik eklenti kimliği girin.");
 
-        var chromeVer = "136.0.7103.93";
+        var chromeVer = "142.0.0.0";
+        try
+        {
+            var wvVer = Microsoft.Web.WebView2.Core.CoreWebView2Environment.GetAvailableBrowserVersionString();
+            if (!string.IsNullOrWhiteSpace(wvVer))
+            {
+                var tok = wvVer.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+                if (tok.Count(c => c == '.') == 3) chromeVer = tok;
+            }
+        }
+        catch { }
         var cwsUrl = $"https://clients2.google.com/service/update2/crx?response=redirect&os=win&arch=x64&os_arch=x86_64&nacl_arch=x86-64&prod=chromecrx&prodchannel=stable&prodversion={chromeVer}&acceptformat=crx2,crx3&x=id%3D{extId}%26installsource%3Dondemand%26uc";
         var edgeUrl = $"https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&x=id%3D{extId}%26installsource%3Dondemand%26uc";
         var urls = isEdge ? new[] { edgeUrl, cwsUrl } : new[] { cwsUrl, edgeUrl };

@@ -119,6 +119,55 @@ public class SiteProfileWindow : Window
         notifCombo.SelectionChanged += (_, _) => _rule.Notifications = IdxToPerm(notifCombo.SelectedIndex);
         stack.Children.Add(MakeLabelRow("◇ Bildirim İzni", notifCombo));
 
+        // 5. Per-Site Cookies & Storage Inspector (Standard Browser Site Data Control)
+        var cookieInfoLbl = new TextBlock
+        {
+            Text = "🍪 Çerezler kontrol ediliyor...",
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var clearSiteBtn = new Button
+        {
+            Content = "Temizle",
+            Padding = new Thickness(10, 4, 10, 4),
+            Background = new SolidColorBrush(Color.FromRgb(51, 29, 36)),
+            Foreground = new SolidColorBrush(Color.FromRgb(252, 165, 165)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(127, 29, 29)),
+            BorderThickness = new Thickness(1),
+            FontSize = 11.5,
+            Cursor = Cursors.Hand
+        };
+        clearSiteBtn.Click += async (_, _) =>
+        {
+            clearSiteBtn.IsEnabled = false;
+            int removed = await _tab.ClearSiteDataForUrlAsync(_tab.CurrentUrl);
+            cookieInfoLbl.Text = $"✓ {removed} çerez ve site deposu temizlendi";
+            cookieInfoLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+            clearSiteBtn.IsEnabled = true;
+        };
+        var cookieCard = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 6, 0, 2)
+        };
+        var cookieRow = new DockPanel();
+        DockPanel.SetDock(clearSiteBtn, Dock.Right);
+        cookieRow.Children.Add(clearSiteBtn);
+        cookieRow.Children.Add(cookieInfoLbl);
+        cookieCard.Child = cookieRow;
+        stack.Children.Add(cookieCard);
+
+        Loaded += async (_, _) =>
+        {
+            int count = await _tab.GetCookieCountForUrlAsync(_tab.CurrentUrl);
+            cookieInfoLbl.Text = $"🍪 Bu sitede {count} aktif çerez bulunuyor";
+        };
+
         // Buttons
         var btnRow = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
         var resetBtn = new Button

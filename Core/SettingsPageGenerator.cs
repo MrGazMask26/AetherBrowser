@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -959,7 +959,7 @@ public static class SettingsPageGenerator
     <!-- 4. PRIVACY & SHIELDS -->
     <section id="sec-shields" class="section">
       <div class="sec-title">Gizlilik &amp; Kalkanlar</div>
-      <div class="sec-sub">Dahili uBlock Origin motoru (EasyList, EasyPrivacy, Peter Lowe, Türkçe Filtreler &amp; YouTube reklam atlayıcı).</div>
+      <div class="sec-sub">Saf uBlock Origin (uAssets) motoru — çakışan ekstra listeler olmadan temiz reklam, izleyici ve YouTube anti-adblock koruması.</div>
 
       <div class="card">
         <h3>Koruma Kontrolleri</h3>
@@ -1014,10 +1014,11 @@ public static class SettingsPageGenerator
             <button class="action-btn" onclick="send('open_vault')">🔐 Şifre Kasası</button>
             <button class="action-btn" onclick="send('open_userscripts')">📜 UserScripts</button>
             <button class="action-btn" onclick="send('open_import_backup')">📦 İçe Aktar / E2EE</button>
+            <button class="action-btn primary" onclick="send('open_cloud_sync')">☁ Bulut Sync (E2EE)</button>
           </div>
         </div>
         <div class="row">
-          <div class="row-info"><b>Filtre Listelerini Şimdi Güncelle</b><span id="filterTotalSub">Resmi uBlock Origin, EasyList, Pop-up ve Türkçe listelerini yeniden indir</span></div>
+          <div class="row-info"><b>Filtre Listelerini Şimdi Güncelle</b><span id="filterTotalSub">Resmi uBlock Origin (uAssets) filtre listelerini yeniden indir</span></div>
           <button class="action-btn primary" onclick="send('sync_ublock')">↻ Tüm Listeleri Güncelle</button>
         </div>
       </div>

@@ -427,11 +427,13 @@ public class BrowserTab : Grid
             string profileKey = string.IsNullOrWhiteSpace(ContainerName)
                 ? (isPrivateProfile ? _profileDir : "Default")
                 : $"{(isPrivateProfile ? _profileDir : "Main")}|AetherContainer_{SanitizeProfileId(ContainerName)}";
-            if (!string.IsNullOrWhiteSpace(ContainerName))
+            if (!string.IsNullOrWhiteSpace(ContainerName) || isPrivateProfile)
             {
-                // #4 True Chromium Multi-Account Container Isolation inside the same window!
+                // #4 True Chromium Multi-Account Container Isolation + True In-Memory InPrivate Mode!
                 var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
-                ctrlOpts.ProfileName = $"AetherContainer_{SanitizeProfileId(ContainerName)}";
+                ctrlOpts.ProfileName = string.IsNullOrWhiteSpace(ContainerName)
+                    ? "AetherPrivate"
+                    : $"AetherContainer_{SanitizeProfileId(ContainerName)}";
                 ctrlOpts.IsInPrivateModeEnabled = isPrivateProfile;
                 await WebView.EnsureCoreWebView2Async(env, ctrlOpts);
             }
@@ -442,7 +444,7 @@ public class BrowserTab : Grid
             var core = WebView.CoreWebView2;
             try { _defaultDesktopUserAgent = core.Settings.UserAgent ?? ""; } catch { }
 
-            try { core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark; } catch { }
+            ApplyPreferredColorScheme(IsCurrentThemeLight());
             ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
             if (IsMobileUserAgent)
                 SetMobileUserAgent(true, reloadIfReady: false);
@@ -468,8 +470,83 @@ public class BrowserTab : Grid
             try { s.AreBrowserAcceleratorKeysEnabled = false; } catch { }
             try { s.IsSwipeNavigationEnabled = true; } catch { }
             try { s.IsPinchZoomEnabled = true; } catch { }
-            try { s.IsGeneralAutofillEnabled = true; } catch { }
-            try { s.IsPasswordAutosaveEnabled = true; } catch { }
+            try { s.IsGeneralAutofillEnabled = false; } catch { }
+            try { s.IsPasswordAutosaveEnabled = false; } catch { }
+
+            // Standard Browser SSL Certificate Error handler ("Advanced -> Proceed" with per-session memory)
+            core.ServerCertificateErrorDetected += (_, args) =>
+            {
+                try
+                {
+                    var host = Uri.TryCreate(args.RequestUri, UriKind.Absolute, out var cu) ? cu.Host : args.RequestUri;
+                    if (!string.IsNullOrEmpty(host) && _sessionAllowedCertHosts.ContainsKey(host))
+                    {
+                        args.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                        return;
+                    }
+                    var deferral = args.GetDeferral();
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        try
+                        {
+                            var msg = $"Bu sitenin SSL güvenlik sertifikası doğrulanamadı:\n\n" +
+                                      $"Site: {host}\n" +
+                                      $"Hata: {args.ErrorStatus}\n\n" +
+                                      $"Yerel sunucu, modem arayüzü veya güvendiğiniz bir site ise devam edebilirsiniz.\n" +
+                                      $"Riski kabul edip bu oturum boyunca devam etmek istiyor musunuz?";
+                            var res = MessageBox.Show(
+                                msg,
+                                "⚠ Güvenli Olmayan Bağlantı (SSL Sertifika Hatası)",
+                                MessageBoxButton.YesNo,
+                                MessageBoxImage.Warning,
+                                MessageBoxResult.No);
+                            if (res == MessageBoxResult.Yes)
+                            {
+                                if (!string.IsNullOrEmpty(host)) _sessionAllowedCertHosts[host] = 1;
+                                args.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
+                            }
+                            else
+                            {
+                                args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+                            }
+                        }
+                        catch
+                        {
+                            try { args.Action = CoreWebView2ServerCertificateErrorAction.Cancel; } catch { }
+                        }
+                        finally { deferral.Complete(); }
+                    });
+                }
+                catch { }
+            };
+
+            // Standard Browser HTTP Basic Authentication dialog (router/intranet/protected endpoints)
+            core.BasicAuthenticationRequested += (_, args) =>
+            {
+                try
+                {
+                    var deferral = args.GetDeferral();
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        try
+                        {
+                            var creds = ShowBasicAuthPrompt(args.Uri ?? "", args.Challenge ?? "");
+                            if (creds.HasValue)
+                            {
+                                args.Response.UserName = creds.Value.User;
+                                args.Response.Password = creds.Value.Password;
+                            }
+                            else
+                            {
+                                args.Cancel = true;
+                            }
+                        }
+                        catch { try { args.Cancel = true; } catch { } }
+                        finally { deferral.Complete(); }
+                    });
+                }
+                catch { }
+            };
 
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
 
@@ -836,7 +913,21 @@ public class BrowserTab : Grid
 
                     if (ShieldsService.ShouldBlock(reqUrl, pageHost))
                     {
-                        args.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
+                        bool isScript = ctx == CoreWebView2WebResourceContext.Script;
+                        bool isXhr = ctx is CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch;
+                        if (ShieldsService.TryGetStealthStub(reqUrl, pageHost, isScript, isXhr, out var stubMime, out var stubBody))
+                        {
+                            var ms = string.IsNullOrEmpty(stubBody)
+                                ? new MemoryStream()
+                                : new MemoryStream(System.Text.Encoding.UTF8.GetBytes(stubBody));
+                            args.Response = env.CreateWebResourceResponse(
+                                ms, 200, "OK",
+                                $"Content-Type: {stubMime}\r\nAccess-Control-Allow-Origin: *");
+                        }
+                        else
+                        {
+                            args.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
+                        }
                         BlockedAdsOnPage++;
                         RecordBlockedLog($"Engellendi: {pageHost}");
                         _ = Dispatcher.BeginInvoke(() => AdBlocked?.Invoke(this, reqUrl));
@@ -963,6 +1054,7 @@ public class BrowserTab : Grid
             if (App.Settings.Data.ShieldsAdBlock)
             {
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(ShieldsService.YoutubeAdHelperJs);
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(ShieldsService.StreamingAntiAdblockJs);
                 await RefreshContentFilterScriptAsync();
             }
             if (App.Settings.Data.AntiFingerprint)
@@ -1463,6 +1555,211 @@ public class BrowserTab : Grid
     public void Stop() { try { SafeCore?.Stop(); } catch { } }
     public void OpenDevTools() { try { SafeCore?.OpenDevToolsWindow(); } catch { } }
     public void PrintPage() { try { _ = SafeCore?.ExecuteScriptAsync("window.print();"); } catch { } }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _sessionAllowedCertHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsCurrentThemeLight()
+    {
+        try
+        {
+            var theme = SettingsService.GetTheme(App.Settings?.Data.Theme ?? "midnight");
+            var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(theme.Bg);
+            double luma = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            return luma > 0.55;
+        }
+        catch { return false; }
+    }
+
+    public void ApplyPreferredColorScheme(bool isLight)
+    {
+        try
+        {
+            var core = SafeCore;
+            if (core?.Profile != null)
+                core.Profile.PreferredColorScheme = isLight
+                    ? CoreWebView2PreferredColorScheme.Light
+                    : CoreWebView2PreferredColorScheme.Dark;
+        }
+        catch { }
+    }
+
+    private static (string User, string Password)? ShowBasicAuthPrompt(string uri, string challenge)
+    {
+        var host = Uri.TryCreate(uri, UriKind.Absolute, out var u) ? u.Host : uri;
+        var dlg = new Window
+        {
+            Title = $"Oturum Aç — {host}",
+            Width = 390,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(15, 20, 32)),
+            Foreground = System.Windows.Media.Brushes.White,
+            Topmost = true
+        };
+        var sp = new StackPanel { Margin = new Thickness(18) };
+        sp.Children.Add(new TextBlock { Text = $"🔐 {host}", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = System.Windows.Media.Brushes.White });
+        sp.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(challenge) ? "Bu site kullanıcı adı ve şifre gerektiriyor." : $"Kimlik doğrulama gerekiyor ({challenge}).",
+            FontSize = 11.5,
+            Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 12)
+        });
+        sp.Children.Add(new TextBlock { Text = "Kullanıcı Adı", FontSize = 11.5, Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225)), Margin = new Thickness(0, 0, 0, 4) });
+        var userBox = new TextBox
+        {
+            Padding = new Thickness(8, 6, 8, 6),
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 41, 59)),
+            Foreground = System.Windows.Media.Brushes.White,
+            CaretBrush = System.Windows.Media.Brushes.White,
+            BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(51, 65, 85)),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        sp.Children.Add(userBox);
+        sp.Children.Add(new TextBlock { Text = "Şifre", FontSize = 11.5, Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225)), Margin = new Thickness(0, 0, 0, 4) });
+        var passBox = new PasswordBox
+        {
+            Padding = new Thickness(8, 6, 8, 6),
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 41, 59)),
+            Foreground = System.Windows.Media.Brushes.White,
+            CaretBrush = System.Windows.Media.Brushes.White,
+            BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(51, 65, 85)),
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        sp.Children.Add(passBox);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancelBtn = new Button
+        {
+            Content = "İptal",
+            Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(0, 0, 8, 0),
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 41, 59)),
+            Foreground = System.Windows.Media.Brushes.White,
+            BorderThickness = new Thickness(0),
+            IsCancel = true
+        };
+        var okBtn = new Button
+        {
+            Content = "Giriş Yap",
+            Padding = new Thickness(16, 6, 16, 6),
+            Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(56, 189, 248)),
+            Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(10, 16, 28)),
+            FontWeight = FontWeights.Bold,
+            BorderThickness = new Thickness(0),
+            IsDefault = true
+        };
+        okBtn.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+        row.Children.Add(cancelBtn);
+        row.Children.Add(okBtn);
+        sp.Children.Add(row);
+        dlg.Content = sp;
+        dlg.Loaded += (_, _) => userBox.Focus();
+        return dlg.ShowDialog() == true ? (userBox.Text ?? "", passBox.Password ?? "") : null;
+    }
+
+    public async Task<bool> SavePageAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return false;
+        try
+        {
+            var safeTitle = string.IsNullOrWhiteSpace(CurrentTitle) ? "sayfa" : CurrentTitle;
+            foreach (var ch in Path.GetInvalidFileNameChars()) safeTitle = safeTitle.Replace(ch, '_');
+            if (safeTitle.Length > 80) safeTitle = safeTitle[..80].Trim();
+
+            var sfd = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Sayfayı Farklı Kaydet",
+                FileName = safeTitle,
+                Filter = "Web Sayfası, Tek Dosya (*.mhtml)|*.mhtml|Web Sayfası, Yalnızca HTML (*.html)|*.html",
+                DefaultExt = ".mhtml",
+                InitialDirectory = Directory.Exists(App.Settings.Data.DownloadsDir)
+                    ? App.Settings.Data.DownloadsDir
+                    : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            };
+            if (sfd.ShowDialog() != true) return false;
+
+            if (sfd.FileName.EndsWith(".mhtml", StringComparison.OrdinalIgnoreCase))
+            {
+                var cdpJson = await core.CallDevToolsProtocolMethodAsync("Page.captureSnapshot", "{\"format\":\"mhtml\"}");
+                using var doc = JsonDocument.Parse(cdpJson);
+                if (doc.RootElement.TryGetProperty("data", out var dataProp))
+                {
+                    await File.WriteAllTextAsync(sfd.FileName, dataProp.GetString() ?? "", System.Text.Encoding.UTF8);
+                    return true;
+                }
+            }
+
+            var htmlRaw = await core.ExecuteScriptAsync("document.documentElement ? document.documentElement.outerHTML : ''");
+            var html = JsonSerializer.Deserialize<string>(htmlRaw) ?? "";
+            await File.WriteAllTextAsync(sfd.FileName, html, System.Text.Encoding.UTF8);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    public async Task ClearFindInPageAsync()
+    {
+        _lastFindQuery = "";
+        _lastFindIndex = 0;
+        try
+        {
+            var core = SafeCore;
+            if (core != null)
+                await core.ExecuteScriptAsync("try { window.getSelection && window.getSelection().removeAllRanges(); } catch(_) {}");
+        }
+        catch { }
+    }
+
+    public async Task<int> GetCookieCountForUrlAsync(string url)
+    {
+        var core = SafeCore;
+        if (core == null || string.IsNullOrWhiteSpace(url)) return 0;
+        try
+        {
+            var cookies = await core.CookieManager.GetCookiesAsync(url);
+            return cookies?.Count ?? 0;
+        }
+        catch { return 0; }
+    }
+
+    public async Task<int> ClearSiteDataForUrlAsync(string url)
+    {
+        var core = SafeCore;
+        if (core == null || string.IsNullOrWhiteSpace(url)) return 0;
+        int removed = 0;
+        try
+        {
+            var cookies = await core.CookieManager.GetCookiesAsync(url);
+            if (cookies != null)
+            {
+                foreach (var c in cookies)
+                {
+                    try { core.CookieManager.DeleteCookie(c); removed++; } catch { }
+                }
+            }
+            await core.ExecuteScriptAsync("try{localStorage.clear();sessionStorage.clear();if(window.caches){caches.keys().then(ks=>ks.forEach(k=>caches.delete(k)));}}catch(_){}");
+        }
+        catch { }
+        return removed;
+    }
+
+    public async Task ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds kinds, DateTime? startUtc = null)
+    {
+        try
+        {
+            var core = SafeCore;
+            if (core?.Profile == null) return;
+            if (startUtc.HasValue)
+                await core.Profile.ClearBrowsingDataAsync(kinds, startUtc.Value, DateTime.UtcNow);
+            else
+                await core.Profile.ClearBrowsingDataAsync(kinds);
+        }
+        catch { }
+    }
 
     public async Task ClearBrowsingDataAsync()
     {
@@ -3074,7 +3371,7 @@ public class BrowserTab : Grid
                     post({ type: 'open_tab', url: a.href, switchTo: !!e.shiftKey });
                     return;
                 }
-                if (e.shiftKey && e.button === 0) {
+                if ((e.shiftKey || e.altKey) && e.button === 0) {
                     e.preventDefault(); e.stopPropagation();
                     post({ type: 'peek_link', url: a.href });
                 }

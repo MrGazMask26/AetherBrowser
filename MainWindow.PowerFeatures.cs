@@ -826,8 +826,17 @@ public partial class MainWindow
                     Dispatcher.BeginInvoke(() => ShowQuickToast($"Güncelleme indiriliyor ({rel.TagVersion}): %{pct}"));
                 }
             });
-            if (!ok)
+            if (ok)
+            {
+                ShowQuickToast($"Kurulum başlatıldı ({rel.TagVersion}) — Aether güncellenmek üzere kapatılıyor...");
+                try { PersistCurrentSession(); } catch { }
+                await Task.Delay(700);
+                Application.Current.Shutdown();
+            }
+            else
+            {
                 ShowQuickToast("Setup doğrudan başlatılamadı — GitHub sürüm sayfası açıldı.");
+            }
         }
     }
 
