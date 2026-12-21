@@ -24,11 +24,29 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.22.0";
+    public const string CurrentReleaseId = "2.23.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.22.0", "2026-12-21", "Aether v2.22.0 — Tam Disk Şifreleme (AES-256-GCM + Windows DPAPI Encryption-at-Rest)", "Güncel",
+        new("2.23.0", "2026-12-21", "Aether v2.23.0 — Tam Gelişmiş Aether AI Stüdyosu (Şifreli Sohbet Geçmişi, 5 Sağlayıcı, Kod Kartları & Persona)", "Güncel",
+        [
+            "Şifreli Çoklu Sohbet Geçmişi & Markdown Dışa Aktarım: Sol kenar çubuğundan '+ Yeni Sohbet' oluşturun, eski sohbetlere anında geçiş yapın veya sohbeti .md olarak kaydedin — tüm geçmiş AES-256-GCM + Windows DPAPI ile şifreli (ai_chats.json) saklanır.",
+            "5 Sağlayıcı + OpenAI Uyumlu API (OpenRouter / OpenAI / DeepSeek / LM Studio): Gömülü GGUF, Gemini, Groq ve Ollama'ya ek olarak özel Base URL + API anahtarıyla OpenAI uyumlu tüm bulut veya yerel sunuculara bağlanın; seçili model artık kalıcı olarak hatırlanır.",
+            "Persona, Parametreler & 1 Tıkla Sayfa Eylemleri: Asistan kişiliği (Genel, Kod Uzmanı, Araştırmacı, Çevirmen, Kısa & Net), Sıcaklık (0.0–1.2) + Özel Sistem Komutu, aktif sayfayı tek tıkla Özetle/Ana Noktalar/Çevir/Analiz Et ve 📎 Dosya Ekle (.cs/.py/.json/.md/.txt/.log) eklendi.",
+            "Zengin Kod Blokları & Akış Hata Düzeltmeleri: Markdown kod blokları (```lang) tek tıkla '📋 Kodu Kopyala' kartı olarak çizilir; mesaj altı '⎘ Kopyala / ✎ Nota Kaydet / ↻ Yeniden Üret', canlı tok/s hız göstergesi eklendi; akış sonu metin kesilmesi ve 'Durdur' butonunun yanıtı silmesi hataları giderildi.",
+            "Kritik Donma & StackOverflow (0xc00000fd) Düzeltmesi: Oturum kurtarma veya uyuyan sekme uyandırma sonrası İleri/Geri butonuna basıldığında GoForward/GoBack ↔ JumpToHistoryIndex arasında oluşan sonsuz döngü (StackOverflowException) tamamen giderildi."
+        ]),
+        new("2.22.2", "2026-12-21", "Aether v2.22.2 — Akıllı Cam Seçim Mini Çubuğu (Vurgula, Sesli Oku, Akıllı Link & Hesaplama)", "Önceki",
+        [
+            "Modern Cam Tasarım & Akıllı Konumlandırma: Metin seçim mini çubuğu buzlu cam (backdrop-filter), yumuşak açılış animasyonu, ikonlar ve ekranın üst sınırına yakınsa otomatik alta açılma özelliğiyle yenilendi.",
+            "Yeni Akıllı Araçlar: Sayfa üstünde ✦ Vurgula (highlight), 🔊 Sesli Oku (SpeechSynthesis), Kopyala onay geri bildirimi, düz metin URL seçildiğinde ↗ Bağlantıyı Aç ve matematik ifadesi seçildiğinde anlık = Hesaplama sonucu (tıkla-kopyala) eklendi.",
+            "6 Dil Canlı Destek & Şifre Koruması: Tüm yeni butonlar TR/EN/DE/ES/FR/RU dillerinde anında güncellenir ve şifre (password) alanlarında asla açılmaz."
+        ]),
+        new("2.22.1", "2026-12-21", "Aether v2.22.1 — Metin Seçim Mini Çubuğu (Çevir / Ara / Kopyala / Not) 6 Dil Desteği", "Önceki",
+        [
+            "Canlı Çok Dilli Seçim Çubuğu: Web sayfalarında metin seçildiğinde açılan 'Çevir | Ara | Kopyala | Not' yüzen mini araç çubuğu artık 6 dilin tamamına (TR/EN/DE/ES/FR/RU) çevrilir ve dil değiştirildiğinde açık tüm sekmelerde yenileme gerekmeden anında güncellenir."
+        ]),
+        new("2.22.0", "2026-12-21", "Aether v2.22.0 — Tam Disk Şifreleme (AES-256-GCM + Windows DPAPI Encryption-at-Rest)", "Önceki",
         [
             "Tüm Kullanıcı Verileri AES-256-GCM + Windows DPAPI ile Şifrelendi: settings.json (yer imleri, widget'lar, uyarılar), session.json (açık sekmeler), clipboard_history.json (pano geçmişi), history.db (tarama geçmişi), notes.db (sayfa notları) ve okuma ilerlemesi artık kullanıcıya özel 256-bit DPAPI ana anahtarıyla şifreli saklanır.",
             "Sıfır Veri Kaybıyla Otomatik Geçiş: Mevcut eski düz metin dosyalar ve veritabanı satırları ilk açılışta şifre istemeden otomatik olarak şifreli formata dönüştürülür; başka bir kullanıcı veya bilgisayardan dosyalar okunamaz.",

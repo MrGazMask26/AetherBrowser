@@ -13,6 +13,16 @@ public record AiChatMessage(string Role, string Content);
 
 public record AiToolAction(string Action, string Target);
 
+public class AiChatSession
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
+    public string Title { get; set; } = "Yeni Sohbet";
+    public string UpdatedAt { get; set; } = DateTime.Now.ToString("dd.MM HH:mm");
+    public string Provider { get; set; } = "embedded";
+    public string Model { get; set; } = "";
+    public List<AiChatMessage> Messages { get; set; } = [];
+}
+
 /// <summary>
 /// Aether v2.15.0 Unified Built-in AI Engine:
 /// 1) Embedded LLamaSharp (llama.cpp) + Qwen 2.5 GGUF — 100% built-in, zero Ollama install, unloads on close!
@@ -217,10 +227,83 @@ public static class LocalAiChatService
         catch { return []; }
     }
 
-    public static string BuildAgentSystemPrompt(string? pageTitle, string? pageUrl, string? pageText)
+    public static async Task<List<string>> ProbeOpenAiCompatModelsAsync()
+    {
+        var baseUrl = (App.Settings.Data.AiCustomBaseUrl ?? "https://openrouter.ai/api/v1").Trim().TrimEnd('/');
+        var apiKey = LockSecurityCrypto.UnprotectSecret(App.Settings.Data.AiCustomKey);
+        if (string.IsNullOrWhiteSpace(baseUrl)) return [];
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var req = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/models");
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            using var resp = await SharedHttp.SendAsync(req, cts.Token);
+            if (!resp.IsSuccessStatusCode) return [];
+            var json = await resp.Content.ReadAsStringAsync(cts.Token);
+            using var doc = JsonDocument.Parse(json);
+            var list = new List<string>();
+            if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in arr.EnumerateArray())
+                {
+                    var id = m.TryGetProperty("id", out var idEl) ? (idEl.GetString() ?? "") : "";
+                    if (!string.IsNullOrWhiteSpace(id)) list.Add(id);
+                }
+            }
+            return list.Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToList();
+        }
+        catch { return []; }
+    }
+
+    // Encrypted Persistent Chat Sessions (AES-256-GCM + Windows DPAPI via LocalDataCrypto)
+    private static string GetSessionsPath() => Path.Combine(App.Settings.ProfileDir, "ai_chats.json");
+
+    public static List<AiChatSession> LoadSessions()
+    {
+        try
+        {
+            var p = GetSessionsPath();
+            if (!File.Exists(p)) return [];
+            var json = LocalDataCrypto.ReadDecryptedText(p, out bool wasPlain);
+            var list = JsonSerializer.Deserialize<List<AiChatSession>>(json) ?? [];
+            if (wasPlain && list.Count > 0) SaveSessions(list);
+            return list;
+        }
+        catch { return []; }
+    }
+
+    public static void SaveSessions(List<AiChatSession> sessions)
+    {
+        try
+        {
+            var trimmed = sessions.Take(40).ToList();
+            LocalDataCrypto.WriteEncryptedTextAtomic(
+                GetSessionsPath(),
+                JsonSerializer.Serialize(trimmed, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    public static string BuildAgentSystemPrompt(string? pageTitle, string? pageUrl, string? pageText, string? persona = null, string? customSystemPrompt = null, string? attachedContext = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("Sen Aether masaüstü web tarayıcısının gömülü yapay zeka asistanısın. Kullanıcıyla doğal, akıcı, bilgili ve net bir Türkçe ile sohbet et (kullanıcı İngilizce yazarsa İngilizce cevap ver).");
+        sb.AppendLine("Sen Aether masaüstü web tarayıcısının gömülü yapay zeka asistanısın. Kullanıcıyla doğal, akıcı, bilgili ve net bir Türkçe ile sohbet et (kullanıcı İngilizce veya başka bir dilde yazarsa o dilde cevap ver).");
+
+        var personaInstr = (persona ?? App.Settings.Data.AiPersona ?? "default").ToLowerInvariant() switch
+        {
+            "coder" => "Rolün: Kıdemli Yazılım Mühendisi. Temiz, hatasız, doğrudan çalıştırılabilir kod örneklerini ```dil kod blokları içinde ver; kök nedenleri net açıkla.",
+            "researcher" => "Rolün: Araştırmacı & Analist. Bilgileri maddeler, karşılaştırma tabloları ve net çıkarımlarla yapılandırılmış şekilde sun.",
+            "translator" => "Rolün: Profesyonel Çevirmen. Doğal, akıcı ve bağlama sadık çeviriler yap; gereksiz açıklama ekleme.",
+            "concise" => "Rolün: Kısa & Net Asistan. Cevapları gereksiz uzatmadan en fazla 3-5 maddede veya birkaç net cümlede ver.",
+            _ => ""
+        };
+        if (!string.IsNullOrEmpty(personaInstr)) sb.AppendLine(personaInstr);
+
+        var extraSys = !string.IsNullOrWhiteSpace(customSystemPrompt) ? customSystemPrompt : App.Settings.Data.AiSystemPrompt;
+        if (!string.IsNullOrWhiteSpace(extraSys))
+            sb.AppendLine("Kullanıcı Özel Talimatı: " + extraSys.Trim());
+
         sb.AppendLine("Kullanıcı bir site açmanı, YouTube videosu oynatmanı, arama yapmanı, War Thunder indirim/etkinliklerini kontrol etmeni veya tarayıcıyı kontrol etmeni isterse, cevabının sonuna şu formatta tek satırlık aksiyon etiketi ekleyebilirsin:");
         sb.AppendLine("- Site açmak için: [ACTION:open_url|https://...]");
         sb.AppendLine("- Doğrudan YouTube videosu açmak için: [ACTION:youtube_play|arama kelimesi]");
@@ -236,7 +319,12 @@ public static class LocalAiChatService
         {
             sb.AppendLine($"\nAktif Sekme: {pageTitle} ({pageUrl})");
             sb.AppendLine("Sayfa İçeriği (özet bağlam):");
-            sb.AppendLine(pageText.Length > 4000 ? pageText[..4000] : pageText);
+            sb.AppendLine(pageText.Length > 5500 ? pageText[..5500] : pageText);
+        }
+        if (!string.IsNullOrWhiteSpace(attachedContext))
+        {
+            sb.AppendLine("\nEkli Dosya / Metin Bağlamı:");
+            sb.AppendLine(attachedContext.Length > 8000 ? attachedContext[..8000] : attachedContext);
         }
         return sb.ToString();
     }
@@ -253,6 +341,7 @@ public static class LocalAiChatService
             "embedded" => StreamEmbeddedLlamaAsync(model, messages, onToken, ct),
             "gemini" => StreamGeminiAsync(model, messages, onToken, ct),
             "groq" => StreamGroqAsync(model, messages, onToken, ct),
+            "openai_compat" => StreamOpenAiCompatAsync(model, messages, onToken, ct),
             _ => StreamOllamaAsync(model, messages, onToken, ct)
         };
     }
@@ -300,12 +389,16 @@ public static class LocalAiChatService
             };
 
             var full = new StringBuilder();
-            await foreach (var tok in executor.InferAsync(promptSb.ToString(), infParams, ct))
+            try
             {
-                if (string.IsNullOrEmpty(tok)) continue;
-                full.Append(tok);
-                onToken(tok);
+                await foreach (var tok in executor.InferAsync(promptSb.ToString(), infParams, ct))
+                {
+                    if (string.IsNullOrEmpty(tok)) continue;
+                    full.Append(tok);
+                    onToken(tok);
+                }
             }
+            catch (OperationCanceledException) { }
             return (true, full.ToString(), "");
         }
         catch (OperationCanceledException) { return (true, "", ""); }
@@ -355,6 +448,7 @@ public static class LocalAiChatService
             var bodyObj = new
             {
                 systemInstruction = new { parts = new[] { new { text = sysText } } },
+                generationConfig = new { temperature = Math.Clamp(App.Settings.Data.AiTemperature, 0.0, 1.5) },
                 contents
             };
 
@@ -373,35 +467,39 @@ public static class LocalAiChatService
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var full = new StringBuilder();
-            while (!reader.EndOfStream && !ct.IsCancellationRequested)
+            try
             {
-                var line = await reader.ReadLineAsync(ct);
-                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:")) continue;
-                var json = line[5..].Trim();
-                if (json == "[DONE]") break;
-                try
+                while (!reader.EndOfStream && !ct.IsCancellationRequested)
                 {
-                    using var doc = JsonDocument.Parse(json);
-                    var cands = doc.RootElement.GetProperty("candidates");
-                    if (cands.GetArrayLength() > 0)
+                    var line = await reader.ReadLineAsync(ct);
+                    if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:")) continue;
+                    var json = line[5..].Trim();
+                    if (json == "[DONE]") break;
+                    try
                     {
-                        var parts = cands[0].GetProperty("content").GetProperty("parts");
-                        foreach (var p in parts.EnumerateArray())
+                        using var doc = JsonDocument.Parse(json);
+                        var cands = doc.RootElement.GetProperty("candidates");
+                        if (cands.GetArrayLength() > 0)
                         {
-                            if (p.TryGetProperty("text", out var tEl))
+                            var parts = cands[0].GetProperty("content").GetProperty("parts");
+                            foreach (var p in parts.EnumerateArray())
                             {
-                                var tok = tEl.GetString() ?? "";
-                                if (!string.IsNullOrEmpty(tok))
+                                if (p.TryGetProperty("text", out var tEl))
                                 {
-                                    full.Append(tok);
-                                    onToken(tok);
+                                    var tok = tEl.GetString() ?? "";
+                                    if (!string.IsNullOrEmpty(tok))
+                                    {
+                                        full.Append(tok);
+                                        onToken(tok);
+                                    }
                                 }
                             }
                         }
                     }
+                    catch { }
                 }
-                catch { }
             }
+            catch (OperationCanceledException) { }
             return (true, full.ToString(), "");
         }
         catch (OperationCanceledException) { return (true, "", ""); }
@@ -423,6 +521,7 @@ public static class LocalAiChatService
             {
                 model = m,
                 stream = true,
+                temperature = Math.Clamp(App.Settings.Data.AiTemperature, 0.0, 1.5),
                 messages = messages.Select(x => new { role = x.Role, content = x.Content }).ToArray()
             });
 
@@ -442,30 +541,108 @@ public static class LocalAiChatService
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var full = new StringBuilder();
-            while (!reader.EndOfStream && !ct.IsCancellationRequested)
+            try
             {
-                var line = await reader.ReadLineAsync(ct);
-                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:")) continue;
-                var json = line[5..].Trim();
-                if (json == "[DONE]") break;
-                try
+                while (!reader.EndOfStream && !ct.IsCancellationRequested)
                 {
-                    using var doc = JsonDocument.Parse(json);
-                    var choices = doc.RootElement.GetProperty("choices");
-                    if (choices.GetArrayLength() > 0 &&
-                        choices[0].TryGetProperty("delta", out var delta) &&
-                        delta.TryGetProperty("content", out var cEl))
+                    var line = await reader.ReadLineAsync(ct);
+                    if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:")) continue;
+                    var json = line[5..].Trim();
+                    if (json == "[DONE]") break;
+                    try
                     {
-                        var tok = cEl.GetString() ?? "";
-                        if (!string.IsNullOrEmpty(tok))
+                        using var doc = JsonDocument.Parse(json);
+                        var choices = doc.RootElement.GetProperty("choices");
+                        if (choices.GetArrayLength() > 0 &&
+                            choices[0].TryGetProperty("delta", out var delta) &&
+                            delta.TryGetProperty("content", out var cEl))
                         {
-                            full.Append(tok);
-                            onToken(tok);
+                            var tok = cEl.GetString() ?? "";
+                            if (!string.IsNullOrEmpty(tok))
+                            {
+                                full.Append(tok);
+                                onToken(tok);
+                            }
                         }
                     }
+                    catch { }
                 }
-                catch { }
             }
+            catch (OperationCanceledException) { }
+            return (true, full.ToString(), "");
+        }
+        catch (OperationCanceledException) { return (true, "", ""); }
+        catch (Exception ex) { return (false, "", ex.Message); }
+    }
+
+    // 3b. OpenAI / OpenRouter / DeepSeek / LM Studio (Universal OpenAI-compatible SSE Streaming)
+    private static async Task<(bool Ok, string FullText, string Error)> StreamOpenAiCompatAsync(
+        string model, List<AiChatMessage> messages, Action<string> onToken, CancellationToken ct)
+    {
+        var baseUrl = (App.Settings.Data.AiCustomBaseUrl ?? "https://openrouter.ai/api/v1").Trim().TrimEnd('/');
+        var apiKey = LockSecurityCrypto.UnprotectSecret(App.Settings.Data.AiCustomKey);
+        bool isLocal = baseUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase) || baseUrl.Contains("127.0.0.1");
+        if (!isLocal && string.IsNullOrWhiteSpace(apiKey))
+            return (false, "", $"API anahtarı girilmedi ({baseUrl}). Üstteki 'API / Endpoint' butonundan OpenAI, OpenRouter, DeepSeek veya yerel LM Studio (http://localhost:1234/v1) ayarını yapabilirsin.");
+
+        try
+        {
+            var m = string.IsNullOrWhiteSpace(model) ? "openai/gpt-4o-mini" : model.Trim();
+            var payload = JsonSerializer.Serialize(new
+            {
+                model = m,
+                stream = true,
+                temperature = Math.Clamp(App.Settings.Data.AiTemperature, 0.0, 1.5),
+                messages = messages.Select(x => new { role = x.Role, content = x.Content }).ToArray()
+            });
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions")
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            if (baseUrl.Contains("openrouter.ai", StringComparison.OrdinalIgnoreCase))
+                req.Headers.TryAddWithoutValidation("X-Title", "Aether Browser AI Studio");
+
+            using var resp = await SharedHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var err = await resp.Content.ReadAsStringAsync(ct);
+                return (false, "", $"OpenAI/Custom HTTP {(int)resp.StatusCode} ({m}): {err}");
+            }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var full = new StringBuilder();
+            try
+            {
+                while (!reader.EndOfStream && !ct.IsCancellationRequested)
+                {
+                    var line = await reader.ReadLineAsync(ct);
+                    if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data:")) continue;
+                    var json = line[5..].Trim();
+                    if (json == "[DONE]") break;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(json);
+                        var choices = doc.RootElement.GetProperty("choices");
+                        if (choices.GetArrayLength() > 0 &&
+                            choices[0].TryGetProperty("delta", out var delta) &&
+                            delta.TryGetProperty("content", out var cEl))
+                        {
+                            var tok = cEl.GetString() ?? "";
+                            if (!string.IsNullOrEmpty(tok))
+                            {
+                                full.Append(tok);
+                                onToken(tok);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch (OperationCanceledException) { }
             return (true, full.ToString(), "");
         }
         catch (OperationCanceledException) { return (true, "", ""); }

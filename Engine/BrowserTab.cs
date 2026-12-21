@@ -695,7 +695,7 @@ public class BrowserTab : Grid
 
                     // Floating Selection Mini-Toolbar (Translate / Search / Copy / Note)
                     if (App.Settings.Data.SelectionMiniToolbar)
-                        _ = core.ExecuteScriptAsync(SelectionMiniToolbarJs);
+                        _ = core.ExecuteScriptAsync(BuildSelectionMiniToolbarJs());
 
                     // Hover Zoom (Full-size image preview on hover)
                     if (App.Settings.Data.HoverZoomEnabled)
@@ -1524,8 +1524,13 @@ public class BrowserTab : Grid
     {
         try
         {
-            if (SafeCore?.CanGoBack == true) { SafeCore.GoBack(); return; }
-            if (_navIndex > 0) JumpToHistoryIndex(_navIndex - 1);
+            var core = SafeCore;
+            if (core?.CanGoBack == true) { core.GoBack(); return; }
+            if (_navIndex > 0 && _navIndex - 1 < _navStack.Count)
+            {
+                _pendingJumpIndex = _navIndex - 1;
+                Navigate(_navStack[_navIndex - 1].Url);
+            }
         }
         catch { }
     }
@@ -1534,8 +1539,13 @@ public class BrowserTab : Grid
     {
         try
         {
-            if (SafeCore?.CanGoForward == true) { SafeCore.GoForward(); return; }
-            if (_navIndex >= 0 && _navIndex + 1 < _navStack.Count) JumpToHistoryIndex(_navIndex + 1);
+            var core = SafeCore;
+            if (core?.CanGoForward == true) { core.GoForward(); return; }
+            if (_navIndex >= 0 && _navIndex + 1 < _navStack.Count)
+            {
+                _pendingJumpIndex = _navIndex + 1;
+                Navigate(_navStack[_navIndex + 1].Url);
+            }
         }
         catch { }
     }
@@ -3343,8 +3353,9 @@ public class BrowserTab : Grid
         int delta = targetIndex - _navIndex;
         if (delta == 0) return;
         _pendingJumpIndex = targetIndex;
-        if (delta == -1) GoBack();
-        else if (delta == 1) GoForward();
+        var core = SafeCore;
+        if (delta == -1 && core?.CanGoBack == true) core.GoBack();
+        else if (delta == 1 && core?.CanGoForward == true) core.GoForward();
         else Navigate(_navStack[targetIndex].Url);
     }
 
@@ -3824,56 +3835,220 @@ public class BrowserTab : Grid
         })();
         """;
 
-    private const string SelectionMiniToolbarJs = """
+    public void RefreshSelectionMiniToolbarLanguage()
+    {
+        if (!App.Settings.Data.SelectionMiniToolbar || IsSleeping) return;
+        var core = SafeCore;
+        if (core == null) return;
+        try { _ = core.ExecuteScriptAsync(BuildSelectionMiniToolbarJs()); } catch { }
+    }
+
+    private static string BuildSelectionMiniToolbarJs()
+    {
+        var (lblTr, lblSearch, lblCopy, lblCopied, lblNote, lblHighlight, lblRead, lblOpenUrl) = LocalizationService.CurrentCode switch
+        {
+            "en" => ("Translate", "Search", "Copy", "Copied", "Note", "Highlight", "Read", "Open Link"),
+            "de" => ("Übersetzen", "Suchen", "Kopieren", "Kopiert", "Notiz", "Markieren", "Vorlesen", "Link öffnen"),
+            "es" => ("Traducir", "Buscar", "Copiar", "Copiado", "Nota", "Resaltar", "Leer", "Abrir enlace"),
+            "fr" => ("Traduire", "Rechercher", "Copier", "Copié", "Note", "Surligner", "Lire", "Ouvrir lien"),
+            "ru" => ("Перевести", "Найти", "Копировать", "Скопировано", "Заметка", "Выделить", "Читать", "Открыть"),
+            _ => ("Çevir", "Ara", "Kopyala", "Kopyalandı", "Not", "Vurgula", "Oku", "Bağlantıyı Aç")
+        };
+        var jLabels = JsonSerializer.Serialize(new
+        {
+            translate = lblTr,
+            search = lblSearch,
+            copy = lblCopy,
+            copied = lblCopied,
+            note = lblNote,
+            highlight = lblHighlight,
+            read = lblRead,
+            open_link = lblOpenUrl
+        });
+
+        return $$"""
         (function(){
+          const labels = {{jLabels}};
+          window.__aetherSelLabels = labels;
+          const existing = document.getElementById('__aether_sel_bar');
+          if (existing) {
+            existing.querySelectorAll('button[data-act]').forEach(b => {
+              const k = b.getAttribute('data-act');
+              const sp = b.querySelector('.__asb_lbl');
+              if (k && labels[k] && sp) sp.textContent = labels[k];
+            });
+            return;
+          }
           if (window.__aetherSelBar) return;
           window.__aetherSelBar = true;
+
           const bar = document.createElement('div');
           bar.id = '__aether_sel_bar';
-          bar.style.cssText = 'position:fixed;z-index:2147483647;display:none;align-items:center;gap:2px;padding:4px 5px;background:#15181E;border:1px solid #2E3545;border-radius:9px;box-shadow:0 10px 28px rgba(0,0,0,.45);font-family:"Segoe UI",system-ui,sans-serif;font-size:12px;';
-          const mkBtn = (label, act) => {
+          bar.style.cssText = 'position:fixed;z-index:2147483647;display:none;align-items:center;gap:2px;padding:4px 6px;background:rgba(16,20,30,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(148,163,184,.24);border-radius:11px;box-shadow:0 12px 32px rgba(0,0,0,.52),0 0 0 1px rgba(255,255,255,.04) inset;font-family:"Segoe UI",system-ui,sans-serif;font-size:12px;opacity:0;transform:translateY(4px) scale(.97);transition:opacity .13s ease,transform .13s ease;user-select:none;';
+
+          const postAct = (act, txt) => {
+            if (window.chrome && window.chrome.webview)
+              window.chrome.webview.postMessage(JSON.stringify({ type: 'selection_action', action: act, text: txt }));
+          };
+
+          const mkSep = () => {
+            const s = document.createElement('span');
+            s.style.cssText = 'width:1px;height:15px;background:rgba(148,163,184,.2);margin:0 2px;flex-shrink:0;';
+            return s;
+          };
+
+          const mkBtn = (icon, act, accent) => {
             const b = document.createElement('button');
             b.type = 'button';
-            b.textContent = label;
-            b.style.cssText = 'background:transparent;color:#E2E8F0;border:none;border-radius:6px;padding:4px 9px;cursor:pointer;font-size:11.5px;font-weight:500;';
-            b.onmouseenter = () => b.style.background = '#262C3A';
+            b.setAttribute('data-act', act);
+            b.style.cssText = 'display:inline-flex;align-items:center;gap:5px;background:transparent;color:' + (accent || '#E2E8F0') + ';border:none;border-radius:7px;padding:5px 8px;cursor:pointer;font-size:11.5px;font-weight:500;line-height:1;transition:background .12s,color .12s;white-space:nowrap;';
+            const ic = document.createElement('span');
+            ic.textContent = icon;
+            ic.style.cssText = 'font-size:12px;opacity:.92;';
+            const sp = document.createElement('span');
+            sp.className = '__asb_lbl';
+            sp.textContent = (window.__aetherSelLabels && window.__aetherSelLabels[act]) || act;
+            b.append(ic, sp);
+            b.onmouseenter = () => b.style.background = 'rgba(148,163,184,.16)';
             b.onmouseleave = () => b.style.background = 'transparent';
             b.onmousedown = e => {
               e.preventDefault(); e.stopPropagation();
-              const txt = (window.getSelection()?.toString() || '').trim();
-              bar.style.display = 'none';
-              if (!txt) return;
-              if (act === 'copy') { navigator.clipboard?.writeText(txt).catch(()=>{}); return; }
-              if (window.chrome && window.chrome.webview)
-                window.chrome.webview.postMessage(JSON.stringify({ type: 'selection_action', action: act, text: txt }));
+              const sel = window.getSelection();
+              const txt = (sel?.toString() || '').trim();
+              if (!txt) { hide(); return; }
+              if (act === 'copy') {
+                navigator.clipboard?.writeText(txt).catch(()=>{});
+                const old = sp.textContent;
+                sp.textContent = '✓ ' + ((window.__aetherSelLabels && window.__aetherSelLabels.copied) || 'Copied');
+                b.style.color = '#34D399';
+                setTimeout(() => { sp.textContent = old; b.style.color = accent || '#E2E8F0'; hide(); }, 520);
+                return;
+              }
+              if (act === 'highlight') {
+                try {
+                  if (sel && sel.rangeCount > 0) {
+                    const range = sel.getRangeAt(0);
+                    const mark = document.createElement('mark');
+                    mark.style.cssText = 'background:rgba(250,204,21,.34);color:inherit;border-radius:3px;padding:0 2px;';
+                    range.surroundContents(mark);
+                  }
+                } catch(_) {}
+                hide();
+                return;
+              }
+              if (act === 'read') {
+                try {
+                  if (window.speechSynthesis) {
+                    if (window.speechSynthesis.speaking) { window.speechSynthesis.cancel(); }
+                    else { window.speechSynthesis.speak(new SpeechSynthesisUtterance(txt)); }
+                  }
+                } catch(_) {}
+                hide();
+                return;
+              }
+              if (act === 'math') {
+                const ans = b.getAttribute('data-math') || '';
+                if (ans) navigator.clipboard?.writeText(ans).catch(()=>{});
+                const old = sp.textContent;
+                sp.textContent = '✓ ' + ans;
+                setTimeout(() => { sp.textContent = old; hide(); }, 600);
+                return;
+              }
+              hide();
+              postAct(act, txt);
             };
             return b;
           };
-          bar.appendChild(mkBtn('Çevir', 'translate'));
-          bar.appendChild(mkBtn('Ara', 'search'));
-          bar.appendChild(mkBtn('Kopyala', 'copy'));
-          bar.appendChild(mkBtn('Not', 'note'));
+
+          const btnLink = mkBtn('↗', 'open_link', '#7DD3FC');
+          btnLink.style.display = 'none';
+          const btnMath = mkBtn('=', 'math', '#34D399');
+          btnMath.style.display = 'none';
+          const dynSep = mkSep();
+          dynSep.style.display = 'none';
+
+          bar.append(
+            btnLink, btnMath, dynSep,
+            mkBtn('🌐', 'translate'),
+            mkBtn('⌕', 'search'),
+            mkBtn('⎘', 'copy'),
+            mkSep(),
+            mkBtn('✎', 'note'),
+            mkBtn('✦', 'highlight', '#FDE047'),
+            mkBtn('🔊', 'read')
+          );
           document.documentElement.appendChild(bar);
-          const hide = () => { bar.style.display = 'none'; };
+
+          const tryEvalMath = (t) => {
+            if (t.length < 3 || t.length > 48) return null;
+            const norm = t.replace(/,/g, '.').replace(/×/g, '*').replace(/÷/g, '/').trim();
+            if (!/^[0-9.\s+\-*/()%]+$/.test(norm) || !/[+\-*/%]/.test(norm)) return null;
+            try {
+              const val = Function('"use strict";return (' + norm + ')')();
+              if (typeof val === 'number' && isFinite(val)) {
+                return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(4)));
+              }
+            } catch(_) {}
+            return null;
+          };
+
+          const looksLikeUrl = (t) => {
+            if (t.length > 260 || /\s/.test(t)) return false;
+            return /^https?:\/\/\S+\.\S+/i.test(t) || /^[a-z0-9-]+(\.[a-z0-9-]+)+\.[a-z]{2,}(\/\S*)?$/i.test(t);
+          };
+
+          const hide = () => {
+            bar.style.opacity = '0';
+            bar.style.transform = 'translateY(4px) scale(.97)';
+            setTimeout(() => { if (bar.style.opacity === '0') bar.style.display = 'none'; }, 130);
+          };
+
           document.addEventListener('mouseup', () => {
             setTimeout(() => {
+              const ae = document.activeElement;
+              if (ae && ae.tagName === 'INPUT' && ae.type === 'password') { hide(); return; }
               const sel = window.getSelection();
               const txt = (sel?.toString() || '').trim();
               if (!txt || txt.length < 2 || txt.length > 1500 || !sel.rangeCount) { hide(); return; }
               const rect = sel.getRangeAt(0).getBoundingClientRect();
               if (!rect || (rect.width === 0 && rect.height === 0)) { hide(); return; }
+
+              // Context-aware smart pills (URL or Math expression)
+              const isUrl = looksLikeUrl(txt);
+              const mathAns = !isUrl ? tryEvalMath(txt) : null;
+              btnLink.style.display = isUrl ? 'inline-flex' : 'none';
+              if (mathAns) {
+                btnMath.setAttribute('data-math', mathAns);
+                const sp = btnMath.querySelector('.__asb_lbl');
+                if (sp) sp.textContent = mathAns;
+                btnMath.style.display = 'inline-flex';
+              } else {
+                btnMath.style.display = 'none';
+              }
+              dynSep.style.display = (isUrl || mathAns) ? 'inline-block' : 'none';
+
               bar.style.display = 'flex';
-              const bw = bar.offsetWidth || 220;
+              const bw = bar.offsetWidth || 320;
+              const bh = bar.offsetHeight || 36;
               const left = Math.max(8, Math.min(window.innerWidth - bw - 8, rect.left + rect.width / 2 - bw / 2));
-              const top = Math.max(8, rect.top - 42);
+              const placeBelow = rect.top < bh + 16;
+              const top = placeBelow
+                ? Math.min(window.innerHeight - bh - 8, rect.bottom + 8)
+                : Math.max(8, rect.top - bh - 10);
               bar.style.left = left + 'px';
               bar.style.top = top + 'px';
+              requestAnimationFrame(() => {
+                bar.style.opacity = '1';
+                bar.style.transform = 'translateY(0) scale(1)';
+              });
             }, 30);
           });
           document.addEventListener('mousedown', e => { if (!bar.contains(e.target)) hide(); });
+          document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
           document.addEventListener('scroll', hide, true);
         })();
         """;
+    }
 
     private const string HoverZoomJs = """
         (function(){

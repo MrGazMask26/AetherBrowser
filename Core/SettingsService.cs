@@ -382,13 +382,18 @@ public class SettingsData
         new() { Name = "Odak Modu (Compact + Karanlık + RAM Temizle)", Actions = ["compact_on", "sleep_bg"] },
         new() { Name = "Araştırma Düzeni (Split View + Notlar)", Actions = ["split_view", "open_notes"] },
     ];
-    public string AiProvider { get; set; } = "embedded"; // embedded | gemini | groq | ollama
+    public string AiProvider { get; set; } = "embedded"; // embedded | gemini | groq | openai_compat | ollama
     public string AiEndpoint { get; set; } = "http://localhost:11434/api/generate";
     public string AiModel { get; set; } = "qwen2.5-3b"; // qwen2.5-3b | qwen2.5-1.5b | gemini-2.5-flash | llama-3.3-70b-versatile
     public string AiApiKey { get; set; } = "";
+    public string AiSystemPrompt { get; set; } = "";
     public string AiEmbeddedModel { get; set; } = "qwen2.5-3b";
     public string AiGeminiKey { get; set; } = "";
     public string AiGroqKey { get; set; } = "";
+    public string AiCustomKey { get; set; } = "";
+    public string AiCustomBaseUrl { get; set; } = "https://openrouter.ai/api/v1";
+    public double AiTemperature { get; set; } = 0.7;
+    public string AiPersona { get; set; } = "default"; // default | coder | researcher | translator | concise
 
     // Eco / Low-RAM & GPU Preference (Intel Iris Xe / Power Saving / Zero GPU)
     public bool EcoMode { get; set; } = false;

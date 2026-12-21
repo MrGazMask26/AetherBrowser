@@ -1290,6 +1290,7 @@ public partial class MainWindow : Window
             UpdateModeButton();
             RefreshCapturedMediaList();
             RebuildTabStrips();
+            foreach (var t in _tabs) t.RefreshSelectionMiniToolbarLanguage();
         }
         catch { }
     }
@@ -4921,7 +4922,14 @@ public partial class MainWindow : Window
     private async void OnTabSelectionActionRequested(BrowserTab tab, string action, string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        if (action == "search")
+        if (action == "open_link")
+        {
+            var url = text.Trim();
+            if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                url = "https://" + url;
+            AddNewTab(url, switchTo: true);
+        }
+        else if (action == "search")
         {
             AddNewTab(App.Settings.BuildSearchUrl(text), switchTo: true);
         }
@@ -4930,6 +4938,7 @@ public partial class MainWindow : Window
             var title = text.Length > 42 ? text[..42] + "…" : text;
             App.Vault.SaveNote($"Alıntı: {title}", $"{text}\n\nKaynak: {tab.CurrentUrl}", tab.CurrentUrl);
             App.ActivityLog.Log("SYS", "SUCCESS", $"Seçili metin notlara kaydedildi: {title}");
+            ShowQuickToast("✓ Notlara kaydedildi");
         }
         else if (action == "translate")
         {
