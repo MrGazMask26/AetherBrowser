@@ -6,13 +6,13 @@ namespace AetherV2.Core;
 /// Full phrase dictionary for WPF panels, aether://settings, and New Tab across EN, DE, ES, FR, and RU.
 /// Allows 100% live translation of every section, heading, control, and button without duplicating HTML.
 /// </summary>
-public static class SettingsTranslations
+public static partial class SettingsTranslations
 {
     public static string TranslatePhrase(string trText, string langCode)
     {
         if (langCode == "tr" || string.IsNullOrWhiteSpace(trText)) return trText;
         var trimmed = trText.Trim();
-        if (Map.TryGetValue(trimmed, out var langs))
+        if (Map.TryGetValue(trimmed, out var langs) || ExtraMap.TryGetValue(trimmed, out langs))
         {
             if (langs.TryGetValue(langCode, out var hit)) return hit;
             if (langs.TryGetValue("en", out var enHit)) return enHit;
@@ -24,6 +24,11 @@ public static class SettingsTranslations
     {
         if (langCode == "tr") return "{}";
         var flat = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kv in ExtraMap)
+        {
+            if (kv.Value.TryGetValue(langCode, out var v)) flat[kv.Key] = v;
+            else if (kv.Value.TryGetValue("en", out var en)) flat[kv.Key] = en;
+        }
         foreach (var kv in Map)
         {
             if (kv.Value.TryGetValue(langCode, out var v)) flat[kv.Key] = v;

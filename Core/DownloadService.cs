@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -178,6 +178,8 @@ public class DownloadService
     }
 
     private void Log(string level, string msg) => LogEmitted?.Invoke(level, msg);
+
+    private static void UiPost(Action action) { try { var d = Application.Current?.Dispatcher; if (d == null || d.HasShutdownStarted) return; if (d.CheckAccess()) action(); else _ = d.BeginInvoke(action); } catch { } }
 
     public static string CategorizeByExtension(string? fileNameOrUrl)
     {
@@ -378,7 +380,7 @@ public class DownloadService
         var subs = downloadSubs ?? App.Settings.Data.AutoDownloadSubtitles;
 
         var item = new DownloadItem { Title = title, Kind = audioOnly ? "MP3" : "Video" };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(() => RunYtDlpAsync(item, url, title, referer, destDir, audioOnly, q, subs, isSearchQuery));
         return item;
@@ -662,7 +664,7 @@ public class DownloadService
         Directory.CreateDirectory(destDir);
 
         var item = new DownloadItem { Title = $"[MP3 Liste • {tracks.Count} Parça] {cleanTitle}", Kind = "MP3", OutputPath = destDir };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
@@ -793,7 +795,7 @@ public class DownloadService
                         Status = $"Yarım kaldı (%{pct}) — Devam etmek için ▶ tıkla",
                         ResumeUrl = st.Url
                     };
-                    Application.Current?.Dispatcher.Invoke(() => Items.Add(item));
+                    UiPost(() => Items.Add(item));
                     restored++;
                 }
             }
@@ -818,7 +820,7 @@ public class DownloadService
         var basePath = Path.Combine(destDir, title);
         if (audioOnly) ctx.IncludeSubtitles = false;
         var item = new DownloadItem { Title = $"{title}{defaultExt}", Kind = kind, OutputPath = basePath + defaultExt, Status = audioOnly ? "Ses akışı çözülüyor (IDM)..." : "HLS listesi çözülüyor (IDM)..." };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
@@ -924,7 +926,7 @@ public class DownloadService
         if (destDir == null) return new DownloadItem { Title = safeTitle, Kind = kind, Status = "İptal edildi.", IsDone = true };
         Directory.CreateDirectory(destDir);
         var item = new DownloadItem { Title = safeTitle, Kind = kind, OutputPath = destDir, Status = "Sunucu sorgulanıyor (IDM)..." };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
@@ -1079,7 +1081,7 @@ public class DownloadService
         var title = SanitizeName(rawTitle, "Video");
         var outFile = GetUniqueFilePath(destDir, title, ".mp4");
         var item = new DownloadItem { Title = Path.GetFileName(outFile), Kind = "Video", OutputPath = outFile, Status = "Ses + Görüntü indiriliyor (IDM)..." };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
@@ -1198,7 +1200,7 @@ public class DownloadService
         bool doDelRaw = deleteRaw ?? App.Settings.Data.ManhwaDeleteRaw;
 
         var item = new DownloadItem { Title = title, Kind = doCbz ? "CBZ" : "Manhwa" };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
@@ -1293,7 +1295,7 @@ public class DownloadService
         Directory.CreateDirectory(seriesDir);
 
         var item = new DownloadItem { Title = $"[Seri • {chapters.Count} Bölüm] {cleanSeries}", Kind = "CBZ", OutputPath = seriesDir };
-        Application.Current.Dispatcher.Invoke(() => Items.Insert(0, item));
+        UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {

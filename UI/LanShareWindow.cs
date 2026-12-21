@@ -114,7 +114,7 @@ public class LanShareWindow : Window
 
         _svc.LinkReceivedFromDevice += (url, remoteIp) =>
         {
-            Dispatcher.Invoke(() =>
+            _ = Dispatcher.BeginInvoke(() =>
             {
                 logList.Items.Insert(0, $"🚀 [{remoteIp}] {url}");
                 openUrlOnPc(url);

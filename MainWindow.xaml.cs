@@ -147,6 +147,11 @@ public partial class MainWindow : Window
             _gameDetector.Start();
         }
 
+        // Close Omnibox dropdown cleanly on window move, resize, or Alt+Tab deactivation
+        Deactivated += (_, _) => { OmniboxPopup.IsOpen = false; };
+        LocationChanged += (_, _) => { if (OmniboxPopup.IsOpen) OmniboxPopup.IsOpen = false; };
+        SizeChanged += (_, _) => { if (OmniboxPopup.IsOpen) OmniboxPopup.IsOpen = false; };
+
         // Zen Auto-Collapsing Vertical Sidebar smooth animated hover expand/collapse (with 220ms leave grace)
         var vCollapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
         void AnimateVerticalPaneWidth(double targetWidth)
@@ -1177,7 +1182,7 @@ public partial class MainWindow : Window
                         await Task.WhenAny(pipTask, Task.Delay(250));
                     }
                     catch { }
-                    Dispatcher.Invoke(() =>
+                    _ = Dispatcher.BeginInvoke(() =>
                     {
                         if (ActiveTab != tabToPip)
                             tabToPip.Visibility = Visibility.Collapsed;
@@ -3102,16 +3107,24 @@ public partial class MainWindow : Window
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
         OmniboxBorder.BorderThickness = new Thickness(1.5);
         UrlBox.Foreground = Brushes.White;
-        // Show top recent sites / bookmarks when focusing an empty address bar (New Tab)
-        if (string.IsNullOrWhiteSpace(UrlBox.Text))
-            PopulateEmptyOmniboxSuggestions();
     }
 
     private void UrlBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        // Keep popup open if the user is clicking an item inside OmniboxSuggestList!
+        // Keep popup open briefly only if the user is clicking an item inside OmniboxSuggestList
         if (OmniboxPopup.IsMouseOver || OmniboxSuggestList.IsMouseOver || OmniboxSuggestList.IsKeyboardFocusWithin)
+        {
+            _ = Dispatcher.BeginInvoke(async () =>
+            {
+                await Task.Delay(180);
+                if (!UrlBox.IsKeyboardFocusWithin && !OmniboxSuggestList.IsMouseOver && OmniboxPopup.IsOpen)
+                {
+                    OmniboxPopup.IsOpen = false;
+                    RevertUrlBoxToActiveTab();
+                }
+            });
             return;
+        }
         _suggestCts?.Cancel();
         OmniboxBorder.Opacity = 0.84;
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
@@ -3131,6 +3144,8 @@ public partial class MainWindow : Window
             UrlBox.Focus();
             UrlBox.SelectAll();
             _selectAllOnMouseUp = true;
+            if (string.IsNullOrWhiteSpace(UrlBox.Text))
+                PopulateEmptyOmniboxSuggestions();
         }
         else if (_selectAllOnMouseUp)
         {
@@ -3141,6 +3156,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _suggestCts;
     private bool _suppressUrlTextChanged;
     private bool _suppressNextInlineAutocomplete;
+    private bool _userNavigatedOmniboxList;
     private string _lastTypedOmniboxQuery = "";
     private string? _inlineAutocompletedUrl;
 
@@ -3171,11 +3187,13 @@ public partial class MainWindow : Window
     private string? TryFindInlineAutocomplete(string typed)
     {
         if (typed.Length < 2 || typed.Contains(' ') || typed.Contains("://")) return null;
+        bool includePath = typed.Contains('/');
         string? CleanHost(string u)
         {
             if (!Uri.TryCreate(u, UriKind.Absolute, out var uri)) return null;
             var h = uri.Host;
             if (h.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) h = h[4..];
+            if (!includePath) return h;
             return h + (uri.AbsolutePath is "/" or "" ? "" : uri.AbsolutePath);
         }
 
@@ -3276,6 +3294,7 @@ public partial class MainWindow : Window
         var raw = UrlBox.Text;
         var q = raw.Trim();
         _lastTypedOmniboxQuery = q;
+        _userNavigatedOmniboxList = false;
         _inlineAutocompletedUrl = null;
         _suggestCts?.Cancel();
 
@@ -3286,16 +3305,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Brave/Chrome-style inline URL autocomplete when typing forward at the end of the text
-        if (!_suppressNextInlineAutocomplete && UrlBox.CaretIndex == raw.Length && UrlBox.SelectionLength == 0)
+        // Brave/Chrome-style inline URL autocomplete ONLY when typing forward without trailing space
+        if (!_suppressNextInlineAutocomplete && !raw.EndsWith(' ') && !raw.Contains(' ') &&
+            UrlBox.CaretIndex == raw.Length && UrlBox.SelectionLength == 0)
         {
-            var auto = TryFindInlineAutocomplete(q);
+            var auto = TryFindInlineAutocomplete(raw);
             if (!string.IsNullOrEmpty(auto))
             {
                 _inlineAutocompletedUrl = auto;
                 _suppressUrlTextChanged = true;
                 UrlBox.Text = auto;
-                UrlBox.Select(q.Length, auto.Length - q.Length);
+                UrlBox.Select(raw.Length, auto.Length - raw.Length);
                 _suppressUrlTextChanged = false;
             }
         }
@@ -3316,7 +3336,7 @@ public partial class MainWindow : Window
                 if (cts.IsCancellationRequested || live.Count == 0) return;
                 _ = Dispatcher.BeginInvoke(() =>
                 {
-                    if (!cts.IsCancellationRequested && UrlBox.IsKeyboardFocusWithin && _lastTypedOmniboxQuery == q)
+                    if (!cts.IsCancellationRequested && UrlBox.IsKeyboardFocusWithin && !_userNavigatedOmniboxList && _lastTypedOmniboxQuery == q)
                         PopulateOmniboxSuggestions(q, live);
                 });
             }
@@ -3454,16 +3474,20 @@ public partial class MainWindow : Window
             MediaCenterPane.Visibility = Visibility.Visible;
             MediaTabs.SelectedIndex = 4;
         }
-        else if (openInNewTab)
-        {
-            var navUrl = IsLikelyUrl(target)
-                ? (target.Contains("://") || target.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ? target : "https://" + target)
-                : App.Settings.BuildSearchUrl(target);
-            AddNewTab(navUrl, switchTo: !openInBackground);
-        }
         else
         {
-            ActiveTab?.Navigate(target);
+            var resolvedUrl = IsLikelyUrl(target)
+                ? (target.Contains("://") || target.StartsWith("about:", StringComparison.OrdinalIgnoreCase)
+                    ? target
+                    : ((target.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || System.Net.IPAddress.TryParse(target.Split(['/', ':', '?', '#'])[0], out _))
+                        ? "http://" + target
+                        : "https://" + target))
+                : App.Settings.BuildSearchUrl(target);
+
+            if (openInNewTab)
+                AddNewTab(resolvedUrl, switchTo: !openInBackground);
+            else
+                ActiveTab?.Navigate(resolvedUrl);
         }
         UnfocusUrlBar(restorePageFocus: true);
     }
@@ -3513,8 +3537,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (key == Key.Down && !OmniboxPopup.IsOpen && string.IsNullOrWhiteSpace(UrlBox.Text))
+        {
+            PopulateEmptyOmniboxSuggestions();
+            e.Handled = true;
+            return;
+        }
+
         if (key == Key.Down && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 0)
         {
+            _userNavigatedOmniboxList = true;
             int c = OmniboxSuggestList.Items.Count;
             OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex < 0 ? 0 : (OmniboxSuggestList.SelectedIndex + 1) % c;
             OmniboxSuggestList.ScrollIntoView(OmniboxSuggestList.SelectedItem);
@@ -3523,6 +3555,7 @@ public partial class MainWindow : Window
         }
         else if (key == Key.Up && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 0)
         {
+            _userNavigatedOmniboxList = true;
             int c = OmniboxSuggestList.Items.Count;
             OmniboxSuggestList.SelectedIndex = OmniboxSuggestList.SelectedIndex <= 0 ? c - 1 : OmniboxSuggestList.SelectedIndex - 1;
             OmniboxSuggestList.ScrollIntoView(OmniboxSuggestList.SelectedItem);
@@ -3531,6 +3564,7 @@ public partial class MainWindow : Window
         }
         else if (key == Key.Tab && OmniboxPopup.IsOpen && OmniboxSuggestList.Items.Count > 1)
         {
+            _userNavigatedOmniboxList = true;
             int nextIdx = OmniboxSuggestList.SelectedIndex < 0 ? 1 : (OmniboxSuggestList.SelectedIndex + 1) % OmniboxSuggestList.Items.Count;
             OmniboxSuggestList.SelectedIndex = nextIdx;
             OmniboxSuggestList.ScrollIntoView(OmniboxSuggestList.SelectedItem);
@@ -3829,7 +3863,7 @@ public partial class MainWindow : Window
                         if (!ok)
                         {
                             b.Content = "⚠ Video Yok";
-                            _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.Invoke(() => b.Content = "📺 PiP"));
+                            _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.BeginInvoke(() => b.Content = "📺 PiP"));
                         }
                     }
                     else t.ControlMedia(a);
@@ -6247,7 +6281,7 @@ public partial class MainWindow : Window
                     case "newTabShowFreeGames":
                         d.NewTabShowFreeGames = val.GetBoolean();
                         if (d.NewTabShowFreeGames && FreeGamesService.GetCached().Count == 0)
-                            _ = Task.Run(async () => { if ((await FreeGamesService.RefreshAsync()).Count > 0) Dispatcher.Invoke(RefreshOpenNewTabs); });
+                            _ = Task.Run(async () => { if ((await FreeGamesService.RefreshAsync()).Count > 0) _ = Dispatcher.BeginInvoke(RefreshOpenNewTabs); });
                         break;
                     case "newTabShowGitHubRepos":
                         d.NewTabShowGitHubRepos = val.GetBoolean();
@@ -7005,6 +7039,90 @@ public partial class MainWindow : Window
             }
             else if (action == "open_extensions") OpenExtensions_Click(this, new RoutedEventArgs());
             else if (action == "open_custom_widgets") OpenCustomWidgetsManagerDialog();
+            else if (action == "cw_quick_add")
+            {
+                var kind = root.TryGetProperty("kind", out var kp) ? (kp.GetString() ?? "note") : "note";
+                var title = root.TryGetProperty("title", out var tp) ? (tp.GetString() ?? "Yeni Widget") : "Yeni Widget";
+                var icon = root.TryGetProperty("icon", out var ip) ? (ip.GetString() ?? "✦") : "✦";
+                var content = root.TryGetProperty("content", out var cp) ? (cp.GetString() ?? "") : "";
+                var sub = root.TryGetProperty("subtitle", out var sp) ? (sp.GetString() ?? "") : "";
+                var accent = root.TryGetProperty("accent", out var accProp) ? (accProp.GetString() ?? "") : "";
+                var size = root.TryGetProperty("size", out var szp) ? (szp.GetString() ?? "md") : "md";
+                App.Settings.Data.CustomWidgets ??= [];
+                App.Settings.Data.CustomWidgets.Add(new CustomWidgetItem
+                {
+                    Id = "cw_" + Guid.NewGuid().ToString("N")[..8],
+                    Kind = kind,
+                    Title = title,
+                    Icon = icon,
+                    Subtitle = sub,
+                    Content = content,
+                    AccentColor = accent,
+                    Size = size,
+                    Enabled = true
+                });
+                App.Settings.Save();
+                App.Settings.WriteSpeedDialHtml();
+                RefreshOpenNewTabs();
+                ShowQuickToast($"✓ Widget eklendi: {title}");
+            }
+            else if (action == "cw_update_content")
+            {
+                var id = root.TryGetProperty("id", out var idp) ? (idp.GetString() ?? "") : "";
+                var content = root.TryGetProperty("content", out var cp) ? (cp.GetString() ?? "") : "";
+                var cw = App.Settings.Data.CustomWidgets?.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (cw != null)
+                {
+                    cw.Content = content;
+                    if (root.TryGetProperty("title", out var tp) && !string.IsNullOrWhiteSpace(tp.GetString()))
+                        cw.Title = tp.GetString()!.Trim();
+                    App.Settings.Save();
+                    App.Settings.WriteSpeedDialHtml();
+                }
+            }
+            else if (action == "cw_cycle_size")
+            {
+                var id = root.TryGetProperty("id", out var idp) ? (idp.GetString() ?? "") : "";
+                var cw = App.Settings.Data.CustomWidgets?.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
+                if (cw != null)
+                {
+                    cw.Size = (cw.Size ?? "md").ToLowerInvariant() switch { "sm" => "md", "md" => "lg", _ => "sm" };
+                    App.Settings.Save();
+                    App.Settings.WriteSpeedDialHtml();
+                    RefreshOpenNewTabs();
+                }
+            }
+            else if (action == "cw_delete")
+            {
+                var id = root.TryGetProperty("id", out var idp) ? (idp.GetString() ?? "") : "";
+                if (App.Settings.Data.CustomWidgets != null && App.Settings.Data.CustomWidgets.RemoveAll(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase)) > 0)
+                {
+                    App.Settings.Save();
+                    App.Settings.WriteSpeedDialHtml();
+                    RefreshOpenNewTabs();
+                    ShowQuickToast("Widget kaldırıldı");
+                }
+            }
+            else if (action == "cw_reorder")
+            {
+                var fromId = root.TryGetProperty("fromId", out var fp) ? (fp.GetString() ?? "") : "";
+                var toId = root.TryGetProperty("toId", out var tp) ? (tp.GetString() ?? "") : "";
+                var list = App.Settings.Data.CustomWidgets;
+                if (list != null && !string.IsNullOrEmpty(fromId) && !string.IsNullOrEmpty(toId) && fromId != toId)
+                {
+                    int fi = list.FindIndex(w => string.Equals(w.Id, fromId, StringComparison.OrdinalIgnoreCase));
+                    int ti = list.FindIndex(w => string.Equals(w.Id, toId, StringComparison.OrdinalIgnoreCase));
+                    if (fi >= 0 && ti >= 0)
+                    {
+                        var item = list[fi];
+                        list.RemoveAt(fi);
+                        list.Insert(ti, item);
+                        App.Settings.Save();
+                        App.Settings.WriteSpeedDialHtml();
+                        RefreshOpenNewTabs();
+                    }
+                }
+            }
             else if (action == "open_vault") OpenVault_Click(this, new RoutedEventArgs());
             else if (action == "open_userscripts") OpenUserScripts();
             else if (action == "open_import_backup") OpenImportAndBackup();
@@ -7575,7 +7693,7 @@ public partial class MainWindow : Window
             _ = Task.Run(async () =>
             {
                 var (_, summary) = await LockAlertService.SendFailedAttemptAlertAsync(App.Settings, count, isTest: false);
-                Dispatcher.Invoke(() =>
+                _ = Dispatcher.BeginInvoke(() =>
                 {
                     if (_isBrowserLocked)
                         LockAlertStatusText.Text = $"🔔 Uyarı durumu: {summary}";

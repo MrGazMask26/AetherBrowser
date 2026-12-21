@@ -996,16 +996,69 @@ public class SettingsService
             ? "<style>.tile,.widget,.search-box,.search,.stats,#wpDock,#widgetPanel{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background-color:rgba(14,17,24,.86)!important;}</style>"
             : "";
 
-        string studioDockHtml = ecoBlurOverrideStyle +
-            "<div id='wpDock' style='position:fixed;bottom:14px;right:16px;z-index:12;display:flex;gap:4px;align-items:center;background:rgba(16,18,24,.78);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:4px 8px;opacity:.76;transition:opacity .18s;' onmouseenter='this.style.opacity=1' onmouseleave='this.style.opacity=.76'>" +
+        string widgetUxStyle =
+            "<style>" +
+            ".cw-edit-tools{display:none;gap:4px;align-items:center;}" +
+            "body.widget-edit-mode .cw-edit-tools{display:flex;}" +
+            "body.widget-edit-mode .cw-card{outline:1px dashed rgba(148,163,184,.42);cursor:grab;}" +
+            "body.widget-edit-mode .cw-card.drag-over{outline:2px solid #38bdf8;transform:scale(1.015);}" +
+            ".cw-mini-btn{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);color:#cbd5e1;border-radius:6px;padding:2px 6px;font-size:10.5px;cursor:pointer;line-height:1.2;}" +
+            ".cw-mini-btn:hover{background:rgba(255,255,255,.15);color:#fff;}" +
+            ".cw-mini-btn.del:hover{background:rgba(239,68,68,.28);border-color:rgba(248,113,113,.5);color:#fecaca;}" +
+            ".cw-add-card{display:none;min-width:220px;max-width:260px;min-height:128px;border:1.5px dashed rgba(148,163,184,.35);border-radius:14px;background:rgba(15,20,30,.45);color:#cbd5e1;cursor:pointer;align-items:center;justify-content:center;flex-direction:column;gap:6px;font-size:12.5px;font-weight:600;transition:all .16s;}" +
+            "body.widget-edit-mode .cw-add-card{display:flex;}" +
+            ".cw-add-card:hover{border-color:#38bdf8;color:#fff;background:rgba(56,189,248,.12);}" +
+            "#widgetGalleryBackdrop{display:none;position:fixed;inset:0;z-index:45;background:rgba(6,9,15,.68);backdrop-filter:blur(8px);align-items:center;justify-content:center;padding:18px;}" +
+            "#widgetGalleryModal{width:min(680px,94vw);max-height:86vh;overflow:auto;background:rgba(17,21,30,.97);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:18px 20px;box-shadow:0 24px 60px rgba(0,0,0,.6);color:#e2e8f0;}" +
+            ".wg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:10px;}" +
+            ".wg-tpl{display:flex;flex-direction:column;gap:4px;text-align:left;padding:11px 12px;border-radius:11px;border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.04);color:#e2e8f0;cursor:pointer;transition:all .15s;}" +
+            ".wg-tpl:hover{border-color:#38bdf8;background:rgba(56,189,248,.12);transform:translateY(-1px);}" +
+            ".wg-sys-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:6px 12px;margin-top:8px;}" +
+            ".cw-note-edit{font-size:12px;color:#e2e8f0;line-height:1.48;white-space:pre-wrap;word-break:break-word;outline:none;border-radius:7px;padding:4px 5px;min-height:42px;transition:background .15s;}" +
+            ".cw-note-edit:focus{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(56,189,248,.45);}" +
+            ".cw-inline-add{display:flex;gap:5px;margin-top:7px;}" +
+            ".cw-inline-add input{flex:1;min-width:0;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.11);border-radius:7px;padding:4px 8px;color:#e2e8f0;font-size:11.5px;outline:none;}" +
+            ".cw-inline-add input:focus{border-color:#38bdf8;}" +
+            "</style>";
+
+        string studioDockHtml = ecoBlurOverrideStyle + widgetUxStyle +
+            "<div id='wpDock' style='position:fixed;bottom:14px;right:16px;z-index:12;display:flex;gap:4px;align-items:center;background:rgba(16,18,24,.78);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:4px 8px;opacity:.82;transition:opacity .18s;' onmouseenter='this.style.opacity=1' onmouseleave='this.style.opacity=.82'>" +
             "<button type='button' id='wpPauseBtn' title='Canlı Sahneyi Duraklat / Oynat' onclick='toggleWpPause()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⏸</button>" +
             (validLib.Count > 1 ? "<button type='button' title='Sonraki Duvar Kağıdı' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'cycle_wallpaper_next'}))\" style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⏭</button>" : "") +
             "<span style='width:1px;height:12px;background:rgba(255,255,255,.1);margin:0 2px;'></span>" +
-            "<button type='button' title='Widget Ayarları' onclick='toggleWidgetPanel()' style='background:none;border:none;color:#e2e8f0;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>Widget'lar</button>" +
+            "<button type='button' id='wgEditBtn' title='Widget Düzenleme Modu (Sürükle, Boyutlandır, Kaldır)' onclick='toggleWidgetEditMode()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>✎ Düzenle</button>" +
+            "<button type='button' title='Birleşik Widget Galerisi' onclick='openWidgetGallery()' style='background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.35);color:#e0f2fe;cursor:pointer;font-size:11.5px;font-weight:600;padding:3px 8px;border-radius:7px;'>⊞ Widget Galerisi</button>" +
             "<button type='button' title='Ayarlar &amp; Stüdyo' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_settings_page'}))\" style='background:none;border:none;color:#94a3b8;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>Özelleştir</button>" +
             "</div>" +
-            "<div id='widgetPanel' style='display:none;position:fixed;bottom:52px;right:16px;z-index:20;width:260px;background:rgba(17,20,27,.95);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.10);border-radius:12px;padding:12px 14px;box-shadow:0 14px 36px rgba(0,0,0,.48);color:#e2e8f0;font-size:12px;'>" +
-            "<div style='font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8a93a2;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;'><span>Yeni Sekme Widget'ları</span><button type='button' onclick='toggleWidgetPanel()' style='background:none;border:none;color:#8a93a2;cursor:pointer;font-size:12px;'>✕</button></div>" +
+            "<div id='widgetGalleryBackdrop' onclick=\"if(event.target===this)closeWidgetGallery()\">" +
+            "<div id='widgetGalleryModal'>" +
+            "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;'>" +
+            "<div><div style='font-size:16px;font-weight:700;color:#f8fafc;'>⊞ Widget Galerisi</div><div style='font-size:11.5px;color:#94a3b8;'>Tek tıkla yeni widget ekle veya yerleşik widget'ları aç/kapat</div></div>" +
+            "<div style='display:flex;gap:8px;align-items:center;'>" +
+            "<button type='button' onclick=\"closeWidgetGallery();window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_custom_widgets'}))\" style='padding:5px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#cbd5e1;font-size:11.5px;cursor:pointer;'>⚙ Gelişmiş Stüdyo</button>" +
+            "<button type='button' onclick='closeWidgetGallery()' style='background:none;border:none;color:#94a3b8;cursor:pointer;font-size:16px;padding:2px 6px;'>✕</button>" +
+            "</div></div>" +
+            "<div style='font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#7dd3fc;'>Tek Tıkla Özel Widget Ekle</div>" +
+            "<div class='wg-grid'>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('note','Hızlı Not','📝','Buraya tıklayıp notunu yazabilirsin...','Kart üstünde düzenlenebilir','#38bdf8','md')\"><b style='font-size:12.5px;'>📝 Hızlı Not</b><span style='font-size:11px;color:#94a3b8;'>Kart üstünde doğrudan yaz, otomatik kaydedilsin</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('checklist','Kontrol Listesi','✅','Örnek görev 1\\nÖrnek görev 2','Karttan madde ekle','#34d399','md')\"><b style='font-size:12.5px;'>✅ Kontrol Listesi</b><span style='font-size:11px;color:#94a3b8;'>Karttan yeni madde ekle ve tik at</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('links','Hızlı Linkler','🔗','GitHub | https://github.com\\nYouTube | https://youtube.com','Favori siteler','#a78bfa','md')\"><b style='font-size:12.5px;'>🔗 Hızlı Link Kartı</b><span style='font-size:11px;color:#94a3b8;'>Sık kullandığın bağlantıları grupla</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('progress','Hedef İlerlemesi','📊','40%','Doğrudan - / + ile güncelle','#f59e0b','sm')\"><b style='font-size:12.5px;'>📊 İlerleme Çubuğu</b><span style='font-size:11px;color:#94a3b8;'>Hedef veya proje yüzdesini takip et</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"openInlineForm('countdown')\"><b style='font-size:12.5px;'>⏳ Geri Sayım</b><span style='font-size:11px;color:#94a3b8;'>Tarih ve başlık seçerek sayaç ekle</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"openInlineForm('iframe')\"><b style='font-size:12.5px;'>🌐 Web / Gömülü Kart</b><span style='font-size:11px;color:#94a3b8;'>İstediğin web adresini (URL) kart olarak göm</span></button>" +
+            "</div>" +
+            "<div id='wgInlineForm' style='display:none;margin-top:12px;padding:12px 14px;border-radius:11px;border:1px solid rgba(56,189,248,.4);background:rgba(15,23,42,.85);'>" +
+            "<div id='wgFormTitle' style='font-size:12.5px;font-weight:700;color:#7dd3fc;margin-bottom:8px;'>🌐 Web Kartı Ekle</div>" +
+            "<div style='display:flex;gap:8px;flex-wrap:wrap;'>" +
+            "<input id='wgFormName' type='text' placeholder='Kart Başlığı (ör. Canlı Borsa)' style='flex:1;min-width:150px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;color:#f8fafc;font-size:12px;outline:none;'/>" +
+            "<input id='wgFormVal' type='text' placeholder='https://...' style='flex:1.5;min-width:210px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;color:#f8fafc;font-size:12px;outline:none;' onkeydown=\"if(event.key==='Enter')submitInlineForm()\"/>" +
+            "</div>" +
+            "<div style='display:flex;justify-content:flex-end;gap:8px;margin-top:9px;'>" +
+            "<button type='button' onclick='closeInlineForm()' style='padding:5px 12px;border-radius:7px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#cbd5e1;font-size:11.5px;cursor:pointer;'>İptal</button>" +
+            "<button type='button' onclick='submitInlineForm()' style='padding:5px 14px;border-radius:7px;border:none;background:#38bdf8;color:#0f172a;font-size:11.5px;font-weight:700;cursor:pointer;'>✓ Kartı Ekle</button>" +
+            "</div></div>" +
+            "<div style='font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;margin-top:16px;'>Yerleşik Sistem Widget'ları</div>" +
+            "<div class='wg-sys-grid'>" +
             BuildWidgetToggleRow("Saat ve Tarih", "newTabShowClock", Data.NewTabShowClock) +
             BuildWidgetToggleRow("Reklam Sayacı", "newTabShowStats", Data.NewTabShowStats) +
             BuildWidgetToggleRow("Günün Sözü", "newTabShowQuote", Data.NewTabShowQuote) +
@@ -1018,9 +1071,8 @@ public class SettingsService
             BuildWidgetToggleRow("War Thunder Hesap & Canlı", "newTabShowWarThunderProfile", Data.NewTabShowWarThunderProfile) +
             BuildWidgetToggleRow("Ücretsiz Oyun Radarı (Epic)", "newTabShowFreeGames", Data.NewTabShowFreeGames) +
             BuildWidgetToggleRow("GitHub Repoları", "newTabShowGitHubRepos", Data.NewTabShowGitHubRepos) +
-            "<button type='button' onclick=\"toggleWidgetPanel();window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_custom_widgets'}))\" style='margin-top:10px;width:100%;padding:7px 10px;border-radius:8px;border:1px solid rgba(126,154,208,.45);background:rgba(91,118,168,.22);color:#e2e8f0;font-size:11.5px;font-weight:600;cursor:pointer;'>+ Özel Widget Ekle / Yönet</button>" +
-            "</div>" +
-            $"<script>(function(){{window.__aetherWpPaused=false;window.toggleWidgetPanel=function(){{const p=document.getElementById('widgetPanel');if(p)p.style.display=p.style.display==='none'?'block':'none';}};window.toggleNtWidget=function(k,val){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'set_field',key:k,value:!!val}}));}};window.toggleWpPause=function(){{window.__aetherWpPaused=!window.__aetherWpPaused;const b=document.getElementById('wpPauseBtn');if(b)b.textContent=window.__aetherWpPaused?'▶':'⏸';const v=document.getElementById('bgvid');if(v&&v.tagName==='VIDEO'){{if(window.__aetherWpPaused)v.pause();else v.play().catch(()=>{{}});}}if(!window.__aetherWpPaused)window.dispatchEvent(new Event('aether-wp-resume'));}};const useParallax={(useParallax ? "true" : "false")};if(useParallax){{let tx=0,ty=0,cx=0,cy=0,pRaf=0;function pLoop(){{pRaf=0;if(document.hidden||window.__aetherWpPaused)return;cx+=(tx-cx)*0.12;cy+=(ty-cy)*0.12;const el=document.getElementById('bgvid')||document.getElementById('bgCanvas');if(el)el.style.transform=`translate3d(${{cx.toFixed(1)}}px,${{cy.toFixed(1)}}px,0) scale(1.06)`;if(Math.abs(tx-cx)>0.08||Math.abs(ty-cy)>0.08)pRaf=requestAnimationFrame(pLoop);}}window.addEventListener('mousemove',e=>{{tx=((e.clientX/window.innerWidth)-0.5)*-22;ty=((e.clientY/window.innerHeight)-0.5)*-14;if(!pRaf&&!document.hidden&&!window.__aetherWpPaused)pRaf=requestAnimationFrame(pLoop);}},{{passive:true}});}}}})();</script>";
+            "</div></div></div>" +
+            $"<script>(function(){{window.__aetherWpPaused=false;let __wgFormKind='';window.openWidgetGallery=function(){{const b=document.getElementById('widgetGalleryBackdrop');if(b)b.style.display='flex';}};window.closeWidgetGallery=function(){{const b=document.getElementById('widgetGalleryBackdrop');if(b)b.style.display='none';closeInlineForm();}};window.openInlineForm=function(kind){{__wgFormKind=kind;const f=document.getElementById('wgInlineForm'),t=document.getElementById('wgFormTitle'),n=document.getElementById('wgFormName'),v=document.getElementById('wgFormVal');if(!f||!n||!v)return;f.style.display='block';if(kind==='iframe'){{t.textContent='🌐 Web / Gömülü Kart Ekle';n.value='';n.placeholder='Kart Başlığı (ör. TradingView, Hava Durumu)';v.type='url';v.value='';v.placeholder='https://... (gömülecek site adresi)';}}else{{t.textContent='⏳ Geri Sayım Kartı Ekle';n.value='';n.placeholder='Etkinlik Adı (ör. Sınav, Tatil)';v.type='date';v.value=new Date(Date.now()+30*86400000).toISOString().slice(0,10);}}v.focus();}};window.closeInlineForm=function(){{const f=document.getElementById('wgInlineForm');if(f)f.style.display='none';__wgFormKind='';}};window.submitInlineForm=function(){{const n=(document.getElementById('wgFormName')?.value||'').trim();let v=(document.getElementById('wgFormVal')?.value||'').trim();if(!v)return;if(__wgFormKind==='iframe'){{if(!/^https?:\\/\\//i.test(v))v='https://'+v;let lbl=n;if(!lbl){{try{{lbl=new URL(v).hostname.replace(/^www\\./,'');}}catch(_){{lbl='Web Kartı';}}}}quickAddWidget('iframe',lbl,'🌐',v,v,'#60a5fa','lg');}}else if(__wgFormKind==='countdown'){{quickAddWidget('countdown',n||'Geri Sayım','⏳',v,'Hedef: '+v,'#f472b6','sm');}}}};window.cwEditIframeUrl=function(id,cur){{const u=prompt('Gömülecek web adresini girin (https://...):',cur||'https://');if(!u||!u.trim())return;let clean=u.trim();if(!/^https?:\\/\\//i.test(clean))clean='https://'+clean;cwSaveContent(id,clean);location.reload();}};window.toggleWidgetPanel=window.openWidgetGallery;window.toggleWidgetEditMode=function(){{const on=document.body.classList.toggle('widget-edit-mode');const b=document.getElementById('wgEditBtn');if(b){{b.textContent=on?'✓ Bitti':'✎ Düzenle';b.style.color=on?'#34d399':'#cbd5e1';}}document.querySelectorAll('.cw-card').forEach(c=>c.setAttribute('draggable',on?'true':'false'));}};window.quickAddWidget=function(kind,title,icon,content,subtitle,accent,size){{closeWidgetGallery();window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_quick_add',kind,title,icon,content,subtitle,accent,size}}));}};window.cwCycleSize=function(id){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_cycle_size',id}}));}};window.cwDelete=function(id){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_delete',id}}));}};window.cwSaveContent=function(id,content){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_update_content',id,content}}));}};window.toggleNtWidget=function(k,val){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'set_field',key:k,value:!!val}}));}};let dragCwId=null;document.addEventListener('dragstart',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!document.body.classList.contains('widget-edit-mode'))return;dragCwId=c.dataset.cwid;e.dataTransfer.effectAllowed='move';}});document.addEventListener('dragover',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!dragCwId||c.dataset.cwid===dragCwId)return;e.preventDefault();c.classList.add('drag-over');}});document.addEventListener('dragleave',e=>{{const c=e.target.closest?.('.cw-card');if(c)c.classList.remove('drag-over');}});document.addEventListener('drop',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!dragCwId||c.dataset.cwid===dragCwId)return;e.preventDefault();c.classList.remove('drag-over');window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_reorder',fromId:dragCwId,toId:c.dataset.cwid}}));dragCwId=null;}});document.addEventListener('keydown',e=>{{if(e.key==='Escape')closeWidgetGallery();}});window.toggleWpPause=function(){{window.__aetherWpPaused=!window.__aetherWpPaused;const b=document.getElementById('wpPauseBtn');if(b)b.textContent=window.__aetherWpPaused?'▶':'⏸';const v=document.getElementById('bgvid');if(v&&v.tagName==='VIDEO'){{if(window.__aetherWpPaused)v.pause();else v.play().catch(()=>{{}});}}if(!window.__aetherWpPaused)window.dispatchEvent(new Event('aether-wp-resume'));}};const useParallax={(useParallax ? "true" : "false")};if(useParallax){{let tx=0,ty=0,cx=0,cy=0,pRaf=0;function pLoop(){{pRaf=0;if(document.hidden||window.__aetherWpPaused)return;cx+=(tx-cx)*0.12;cy+=(ty-cy)*0.12;const el=document.getElementById('bgvid')||document.getElementById('bgCanvas');if(el)el.style.transform=`translate3d(${{cx.toFixed(1)}}px,${{cy.toFixed(1)}}px,0) scale(1.06)`;if(Math.abs(tx-cx)>0.08||Math.abs(ty-cy)>0.08)pRaf=requestAnimationFrame(pLoop);}}window.addEventListener('mousemove',e=>{{tx=((e.clientX/window.innerWidth)-0.5)*-22;ty=((e.clientY/window.innerHeight)-0.5)*-14;if(!pRaf&&!document.hidden&&!window.__aetherWpPaused)pRaf=requestAnimationFrame(pLoop);}},{{passive:true}});}}}})();</script>";
 
         var clockClass = Data.NewTabClockStyle switch
         {
@@ -1743,8 +1795,9 @@ public class SettingsService
                 var borderStyle = $"border-top:2px solid {System.Net.WebUtility.HtmlEncode(accent)};";
 
                 var cwSb = new System.Text.StringBuilder();
-                cwSb.Append($"<div class='widget' style='min-width:{minW};max-width:{maxW};{borderStyle}'>");
-                cwSb.Append($"<div class='w-title' style='display:flex;justify-content:space-between;align-items:center;'><span>{safeIcon} {safeTitle}</span></div>");
+                var safeRawId = System.Net.WebUtility.HtmlEncode(cw.Id ?? safeId);
+                cwSb.Append($"<div class='widget cw-card' data-cwid='{safeRawId}' style='min-width:{minW};max-width:{maxW};{borderStyle}'>");
+                cwSb.Append($"<div class='w-title' style='display:flex;justify-content:space-between;align-items:center;gap:6px;'><span>{safeIcon} {safeTitle}</span><div class='cw-edit-tools'><span style='font-size:11px;opacity:.6;cursor:grab;' title='Sürükleyerek sırala'>⠿</span><button type='button' class='cw-mini-btn' title='Boyut Değiştir (S/M/L)' onclick=\"cwCycleSize('{safeRawId}')\">⇄</button><button type='button' class='cw-mini-btn del' title='Widget Kaldır' onclick=\"cwDelete('{safeRawId}')\">×</button></div></div>");
 
                 if (kind == "link" || kind == "links")
                 {
@@ -1776,6 +1829,7 @@ public class SettingsService
                     var lines = (cw.Content ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     var jsItems = System.Text.Json.JsonSerializer.Serialize(lines.Take(20));
                     cwSb.Append($"<div id='cw_chk_{safeId}' style='display:flex;flex-direction:column;gap:5px;font-size:12px;'></div>");
+                    cwSb.Append($"<div class='cw-inline-add'><input id='cw_chk_in_{safeId}' type='text' placeholder='+ Madde ekle...' onkeydown=\"if(event.key==='Enter')window.__cwAddChk_{safeId}()\"/><button type='button' class='cw-mini-btn' onclick=\"window.__cwAddChk_{safeId}()\">+</button></div>");
                     cwSb.Append($$"""
                         <script>(function(){
                           const items = {{jsItems}};
@@ -1796,6 +1850,15 @@ public class SettingsService
                               lbl.append(cb, sp); host.append(lbl);
                             });
                           }
+                          window.__cwAddChk_{{safeId}} = function(){
+                            const inp = document.getElementById('cw_chk_in_{{safeId}}');
+                            const val = (inp?.value || '').trim();
+                            if(!val) return;
+                            items.push(val);
+                            inp.value = '';
+                            draw();
+                            cwSaveContent('{{safeRawId}}', items.join('\n'));
+                          };
                           draw();
                         })();</script>
                         """);
@@ -1843,12 +1906,15 @@ public class SettingsService
                     }
                     if (!string.IsNullOrEmpty(safeSub))
                         cwSb.Append($"<div style='font-size:11px;color:#94a3b8;margin-bottom:6px;'>{safeSub}</div>");
-                    cwSb.Append($"<div style='display:flex;justify-content:space-between;font-size:11.5px;color:#e2e8f0;font-weight:600;margin-bottom:5px;'><span>İlerleme</span><span>{System.Net.WebUtility.HtmlEncode(label)}</span></div>");
-                    cwSb.Append($"<div style='width:100%;height:9px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;'><div style='width:{pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%;height:100%;background:{System.Net.WebUtility.HtmlEncode(accent)};border-radius:99px;'></div></div>");
+                    cwSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#e2e8f0;font-weight:600;margin-bottom:5px;'><span>İlerleme</span><div style='display:flex;align-items:center;gap:5px;'><button type='button' class='cw-mini-btn' onclick=\"window.__cwProg_{safeId}(-10)\">−10</button><span id='cw_plbl_{safeId}'>{System.Net.WebUtility.HtmlEncode(label)}</span><button type='button' class='cw-mini-btn' onclick=\"window.__cwProg_{safeId}(+10)\">+10</button></div></div>");
+                    cwSb.Append($"<div style='width:100%;height:9px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;'><div id='cw_pbar_{safeId}' style='width:{pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}%;height:100%;background:{System.Net.WebUtility.HtmlEncode(accent)};border-radius:99px;transition:width .2s;'></div></div>");
+                    cwSb.Append($"<script>(function(){{let p={pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)};window.__cwProg_{safeId}=function(d){{p=Math.max(0,Math.min(100,Math.round(p+d)));const b=document.getElementById('cw_pbar_{safeId}');const l=document.getElementById('cw_plbl_{safeId}');if(b)b.style.width=p+'%';if(l)l.textContent=p+'%';cwSaveContent('{safeRawId}',p+'%');}};}})();</script>");
                 }
                 else if (kind == "iframe")
                 {
                     var srcUrl = (cw.Content ?? "").Trim();
+                    var jsSrc = System.Text.Json.JsonSerializer.Serialize(srcUrl);
+                    cwSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;'><span style='font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(srcUrl)}</span><button type='button' class='cw-mini-btn' title='Web adresini değiştir' onclick='cwEditIframeUrl(\"{safeRawId}\", {jsSrc})'>🔗 URL</button></div>");
                     if (srcUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || srcUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
                     {
                         cwSb.Append($"<iframe src='{System.Net.WebUtility.HtmlEncode(srcUrl)}' style='width:100%;height:{hPx}px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(0,0,0,.25);' sandbox='allow-scripts allow-same-origin allow-forms allow-popups' loading='lazy'></iframe>");
@@ -1862,18 +1928,19 @@ public class SettingsService
                 {
                     cwSb.Append($"<div class='cw-html' style='font-size:12px;color:#e2e8f0;max-height:{hPx}px;overflow:auto;'>{cw.Content}</div>");
                 }
-                else // note
+                else // note (inline editable right on the New Tab card!)
                 {
-                    var body = System.Net.WebUtility.HtmlEncode(cw.Content ?? "").Replace("\r\n", "<br/>").Replace("\n", "<br/>");
+                    var body = System.Net.WebUtility.HtmlEncode(cw.Content ?? "");
                     if (!string.IsNullOrEmpty(safeSub))
                         cwSb.Append($"<div style='font-size:11px;color:#94a3b8;margin-bottom:4px;'>{safeSub}</div>");
-                    cwSb.Append($"<div style='font-size:12px;color:#e2e8f0;line-height:1.45;white-space:pre-wrap;word-break:break-word;'>{(string.IsNullOrEmpty(body) ? "<span style=\"opacity:.6;\">(Boş not)</span>" : body)}</div>");
+                    cwSb.Append($"<div class='cw-note-edit' contenteditable='true' spellcheck='false' title='Düzenlemek için tıkla (otomatik kaydedilir)' onblur=\"cwSaveContent('{safeRawId}', this.innerText)\">{body}</div>");
                 }
                 cwSb.Append("</div>");
                 widgets.Add(cwSb.ToString());
             }
         }
-        var widgetsHtml = widgets.Count > 0 ? $"<div class='widgets'>{string.Join("\n", widgets)}</div>" : "";
+        widgets.Add("<button type='button' class='cw-add-card' onclick='openWidgetGallery()'><span style='font-size:24px;line-height:1;'>+</span><span>Yeni Widget Ekle</span></button>");
+        var widgetsHtml = $"<div class='widgets'>{string.Join("\n", widgets)}</div>";
 
         EnsureSpeedDialInitialized();
         int tileCols = Math.Clamp(Data.NewTabTileCols, 4, 8);

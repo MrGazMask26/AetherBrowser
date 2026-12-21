@@ -24,11 +24,34 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.20.1";
+    public const string CurrentReleaseId = "2.21.3";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.20.1", "2026-12-21", "Aether v2.20.1 — Tam Dil Değişimi Hata Giderme & Yenilenen Ayarlar Kategorizasyonu", "Güncel",
+        new("2.21.3", "2026-12-21", "Aether v2.21.3 — Tam Tarayıcı Debug: 13 Deadlock Noktası & 180+ Eksik Ayarlar Çevirisi Giderildi", "Güncel",
+        [
+            "Kilitlenme / Kapanış Çökmesi Koruması: DownloadService (9 nokta), MainWindow (4 nokta) ve LanShareWindow'daki arka plan senkron Dispatcher.Invoke çağrıları non-blocking, kapanışa dayanıklı UiPost / Dispatcher.BeginInvoke yapısına geçirildi.",
+            "%100 6 Dilli Ayarlar Çevirisi: Ayarlar sekmesinde eksik kalan 180+ Türkçe metin (EN/DE/ES/FR/RU) SettingsTranslations.Extra.cs ile tamamlandı.",
+            "Tam Kod & JS Doğrulaması: Tüm gömülü JS (YouTube/Filmmakinesi kalkanları ve Yeni Sekme widget motoru) Node.js ile sözdizimi testinden geçirildi; 67 HTML aksiyonu, 15 WebMessage tipi ve 72 Ayar anahtarı 0 ölü bağlantı ile doğrulandı."
+        ]),
+        new("2.21.2", "2026-12-21", "Aether v2.21.2 — Widget Galerisi Web Kartı & Geri Sayım Hızlı Giriş Formu", "Önceki",
+        [
+            "Web / Gömülü Kart URL Girişi: Widget Galerisinde '🌐 Web / Gömülü Kart' tıklandığında artık sabit Wikipedia yerine doğrudan galeri içinde Başlık + URL giriş formu açılır; ayrıca gömülü kartın üstündeki '🔗 URL' butonuyla adres sonradan tek tıkla değiştirilebilir.",
+            "Geri Sayım Tarih Seçici: '⏳ Geri Sayım' kartı eklerken doğrudan galeri içinden etkinlik adı ve hedef tarih seçebilirsiniz."
+        ]),
+        new("2.21.1", "2026-12-21", "Aether v2.21.1 — Arama Çubuğu (Omnibox) Boşluk, Açılır Liste & URL Çözümleme Düzeltmeleri", "Önceki",
+        [
+            "Boşluk Yeme Hatası Giderildi: 'go lang' veya 'youtube music' gibi çok kelimeli aramalar yazarken otomatik tamamlama artık boşluk karakterini silip zorla alan adına çevirmez; ayrıca satır içi tamamlama yalnızca kök alan adını tamamlar.",
+            "Takılı Kalan Açılır Liste (Popup) Düzeltildi: Yeni Sekme açıldığında öneri listesi sayfayı kapatmaz (yalnızca tıklayınca/yazınca açılır) ve pencere taşındığında, boyutlandırıldığında veya Alt+Tab yapıldığında otomatik kapanır.",
+            "Tutarlı URL / Arama Ayrımı & Ok Tuşu Koruması: '1.5' veya 'v2.21.1' gibi ifadeler artık hem mevcut hem yeni sekmede doğru şekilde arama motoruna gider; ok tuşlarıyla öneri seçerken geç gelen canlı öneriler seçimi bozmaz."
+        ]),
+        new("2.21.0", "2026-12-21", "Aether v2.21.0 — Birleşik Widget Galerisi, Düzenleme Modu, Kart İçi Canlı Düzenleme & Sürükle-Bırak", "Önceki",
+        [
+            "Birleşik Widget Galerisi (Tek Tıkla Ekle / Aç-Kapat): Ayrı pencereye geçmeden doğrudan Yeni Sekme içinde açılan modern galeriden 6 hazır özel widget şablonunu (Hızlı Not, Kontrol Listesi, Link Kartı, İlerleme Çubuğu, Geri Sayım, Web Kartı) tek tıkla ekleyip tüm yerleşik widget'ları açıp kapatabilirsiniz.",
+            "Düzenleme Modu & Sürükle-Bırak Sıralama: Sağ alttaki '✎ Düzenle' butonuyla kartların üzerinde boyut değiştirme (S/M/L), kaldırma, sürükle-bırak sıralama ve '+ Yeni Widget Ekle' kartı anında açılır.",
+            "Kart İçi Canlı Düzenleme (Inline Edit): Hızlı Not kartına doğrudan tıklayıp yazın (otomatik kaydedilir), Kontrol Listesine kartın içinden yeni madde ekleyin, İlerleme Çubuğunu doğrudan -10 / +10 butonlarıyla güncelleyin."
+        ]),
+        new("2.20.1", "2026-12-21", "Aether v2.20.1 — Tam Dil Değişimi Hata Giderme & Yenilenen Ayarlar Kategorizasyonu", "Önceki",
         [
             "Dil Değişimi Kalıcı Düzeltmesi: ApplyUiLanguage() içindeki önbellek sırası hatası giderildi (artık EN/DE/ES/FR/RU ↔ TR geçişlerinde araç çubuğu ve düğmeler takılı kalmaz), dil değişimi tüm açık pencerelere anında uygulanır ve Ayarlar sekmesinde bulunduğunuz kategori korunur.",
             "Genişletilmiş 6 Dilli Çeviri Kapsamı: Ayarlar sayfası, kenar çubuğu alt bilgisi, gizlilik/bulut sync/uBlock/medya/performans başlık ve açıklamaları tüm dillerde (TR/EN/DE/ES/FR/RU) eksiksiz çevrilir.",
