@@ -1246,6 +1246,14 @@ public partial class MainWindow : Window
     {
         try
         {
+            // IMPORTANT: Run LocalizeWpfTree FIRST before explicit LocalizationService.T(...) overrides,
+            // so LocalizeWpfTree never caches a non-Turkish string as the "original Turkish" fallback!
+            LocalizationService.LocalizeWpfTree(RootGrid);
+            LocalizationService.LocalizeWpfTree(ShieldsPopup.Child);
+            LocalizationService.LocalizeWpfTree(TranslatePopup.Child);
+            LocalizationService.LocalizeWpfTree(SavePasswordPopup.Child);
+            LocalizationService.LocalizeWpfTree(FocusBlockPopup.Child);
+
             MinBtn.ToolTip = LocalizationService.T("tip.min");
             MaxBtn.ToolTip = LocalizationService.T("tip.max");
             CloseBtn.ToolTip = LocalizationService.T("tip.close");
@@ -1272,12 +1280,6 @@ public partial class MainWindow : Window
             InstallStoreExtBtn.Content = LocalizationService.T("btn.install_ext");
             SplitTabTitleLbl.Text = LocalizationService.T("lbl.splitview");
             if (IsPrivate) Title = LocalizationService.T("lbl.private");
-
-            LocalizationService.LocalizeWpfTree(RootGrid);
-            LocalizationService.LocalizeWpfTree(ShieldsPopup.Child);
-            LocalizationService.LocalizeWpfTree(TranslatePopup.Child);
-            LocalizationService.LocalizeWpfTree(SavePasswordPopup.Child);
-            LocalizationService.LocalizeWpfTree(FocusBlockPopup.Child);
 
             UpdateWorkspaceButton();
             UpdateModeButton();
@@ -6791,14 +6793,17 @@ public partial class MainWindow : Window
                 App.Settings.Data.UiLanguage = lang;
                 App.Settings.Save();
                 App.Settings.WriteSpeedDialHtml();
-                foreach (var w in App.OpenWindows.ToList()) w.ApplyUiLanguage();
-                RefreshOpenNewTabs();
                 var settingsUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings);
                 var bustUri = $"{settingsUri}?lang={LocalizationService.CurrentCode}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-                foreach (var t in _tabs)
+                foreach (var w in App.OpenWindows.ToList())
                 {
-                    if (t.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
-                        t.Navigate(bustUri);
+                    w.ApplyUiLanguage();
+                    w.RefreshOpenNewTabs();
+                    foreach (var t in w._tabs.ToList())
+                    {
+                        if (t.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                            t.Navigate(bustUri);
+                    }
                 }
                 ShowQuickToast(LocalizationService.T("toast.lang_changed"));
             }

@@ -452,23 +452,24 @@ public static class SettingsPageGenerator
       </div>
     </div>
     <div class="nav-group-lbl">Tasarım &amp; Kişiselleştirme</div>
-    <button class="nav-btn active" onclick="showTab('appearance', this)"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.appearance"))}}</button>
-    <button class="nav-btn" onclick="showTab('atmosphere', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.atmosphere"))}}</button>
-    <button class="nav-btn" onclick="showTab('newtab', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.newtab"))}}</button>
+    <button class="nav-btn active" data-sec="appearance" onclick="showTab('appearance', this)"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.appearance"))}}</button>
+    <button class="nav-btn" data-sec="atmosphere" onclick="showTab('atmosphere', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.atmosphere"))}}</button>
+    <button class="nav-btn" data-sec="newtab" onclick="showTab('newtab', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.newtab"))}}</button>
 
-    <div class="nav-group-lbl">Gezinme &amp; Oyuncu</div>
-    <button class="nav-btn" onclick="showTab('startup', this)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.startup"))}}</button>
-    <button class="nav-btn" onclick="showTab('media', this)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.media"))}}</button>
-    <button class="nav-btn" onclick="showTab('perf', this)"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.perf"))}}</button>
+    <div class="nav-group-lbl">Gezinme &amp; Medya</div>
+    <button class="nav-btn" data-sec="startup" onclick="showTab('startup', this)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.startup"))}}</button>
+    <button class="nav-btn" data-sec="media" onclick="showTab('media', this)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.media"))}}</button>
 
     <div class="nav-group-lbl">Güvenlik &amp; Gizlilik</div>
-    <button class="nav-btn" onclick="showTab('shields', this)"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.shields"))}}</button>
+    <button class="nav-btn" data-sec="shields" onclick="showTab('shields', this)"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.shields"))}}</button>
+    <button class="nav-btn" data-sec="privacy" onclick="showTab('privacy', this)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.privacy"))}}</button>
 
-    <div class="nav-group-lbl">Sistem</div>
-    <button class="nav-btn" onclick="showTab('changelog', this)"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.changelog"))}}</button>
+    <div class="nav-group-lbl">Sistem &amp; Performans</div>
+    <button class="nav-btn" data-sec="perf" onclick="showTab('perf', this)"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.perf"))}}</button>
+    <button class="nav-btn" data-sec="changelog" onclick="showTab('changelog', this)"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.changelog"))}}</button>
     <div class="sidebar-footer">
-      <b id="statAds">0</b> reklam engellendi<br/>
-      <b id="statRules">0</b> filtre kuralı aktif
+      <b id="statAds">0</b> <span>reklam engellendi</span><br/>
+      <b id="statRules">0</b> <span>filtre kuralı aktif</span>
     </div>
   </aside>
 
@@ -956,13 +957,13 @@ public static class SettingsPageGenerator
       </div>
     </section>
 
-    <!-- 4. PRIVACY & SHIELDS -->
+    <!-- 4. SHIELDS & UBLOCK -->
     <section id="sec-shields" class="section">
-      <div class="sec-title">Gizlilik &amp; Kalkanlar</div>
+      <div class="sec-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.shields"))}}</div>
       <div class="sec-sub">Saf uBlock Origin (uAssets) motoru — çakışan ekstra listeler olmadan temiz reklam, izleyici ve YouTube anti-adblock koruması.</div>
 
       <div class="card">
-        <h3>Koruma Kontrolleri</h3>
+        <h3>Reklam &amp; Pop-up Kalkanları</h3>
         <div class="row">
           <div class="row-info"><b>uBlock Origin Reklam &amp; İzleyici Engelleyici</b><span>Tüm sitelerde reklamları ve takipçileri engelle</span></div>
           <div id="tgAdBlock" class="toggle" onclick="toggleBool('shieldsAdBlock', this)"></div>
@@ -976,46 +977,8 @@ public static class SettingsPageGenerator
           <div id="tgAggPopups" class="toggle" onclick="toggleBool('shieldsAggressivePopups', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>Sadece HTTPS Modu</b><span>HTTP bağlantıları otomatik olarak güvenli HTTPS'ye yükselt</span></div>
-          <div id="tgHttps" class="toggle" onclick="toggleBool('shieldsHttpsOnly', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>Çerez Onayı (GDPR) Otomatik Reddetme</b><span>"Çerezleri Kabul Et" pencerelerini otomatik reddet ve gizle</span></div>
-          <div id="tgCookieBanner" class="toggle" onclick="toggleBool('cookieBannerBlocker', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>URL Takip Parametresi Temizleyici</b><span>Linklerden utm_*, fbclid, gclid, si= takip kodlarını otomatik sil</span></div>
-          <div id="tgStripTrack" class="toggle" onclick="toggleBool('stripTrackingParams', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>Parmak İzi (Anti-Fingerprinting) Koruması</b><span>Canvas, Audio ve donanım kimliği takibini oturum bazlı engelle</span></div>
-          <div id="tgAntiFp" class="toggle" onclick="toggleBool('antiFingerprint', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>Giriş Yapıldığında Şifre Kaydetmeyi Sor</b><span>İsteğe bağlı olarak Şifre Kasasına kaydeder — otomatik doldurma (autofill) kapalıdır</span></div>
-          <div id="tgOfferSavePwd" class="toggle" onclick="toggleBool('offerSavePasswords', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>Global Oto-Oynatma (Autoplay) Kilidi</b><span>Kullanıcı tıklaması olmadan başlayan video/sesleri durdur</span></div>
-          <div id="tgAutoplay" class="toggle" onclick="toggleBool('blockAutoplay', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>Akıllı Zorla Karanlık Mod (Tüm Siteler)</b><span>Beyaz siteleri görselleri bozmadan karanlık moda çevir</span></div>
-          <div id="tgForceDark" class="toggle" onclick="toggleBool('forceDarkModeGlobal', this)"></div>
-        </div>
-        <div class="row">
           <div class="row-info"><b>YouTube SponsorBlock (Otomatik Sponsor Atlama)</b><span>YouTube videolarındaki sponsorlu bölümleri gizlilik odaklı SHA-256 sorgusuyla atla</span></div>
           <div id="tgSponsorBlock" class="toggle" onclick="toggleBool('sponsorBlockEnabled', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>Güç Araçları &amp; Stüdyolar</b><span>Eklentiler, Şifre Kasası, UserScript, İçe Aktarma &amp; E2EE Yedek</span></div>
-          <div class="seg-row">
-            <button class="action-btn" onclick="send('open_extensions')">🧩 Eklentiler</button>
-            <button class="action-btn" onclick="send('open_vault')">🔐 Şifre Kasası</button>
-            <button class="action-btn" onclick="send('open_userscripts')">📜 UserScripts</button>
-            <button class="action-btn" onclick="send('open_import_backup')">📦 İçe Aktar / E2EE</button>
-            <button class="action-btn primary" onclick="send('open_cloud_sync')">☁ Bulut Sync (E2EE)</button>
-          </div>
         </div>
         <div class="row">
           <div class="row-info"><b>Filtre Listelerini Şimdi Güncelle</b><span id="filterTotalSub">Resmi uBlock Origin (uAssets) filtre listelerini yeniden indir</span></div>
@@ -1044,6 +1007,58 @@ public static class SettingsPageGenerator
         <h3>Kalkanın Kapatıldığı Siteler (İstisna Listesi)</h3>
         <div id="whitelistBox" class="chip-list"></div>
       </div>
+    </section>
+
+    <!-- 4B. PRIVACY, VAULT & CLOUD SYNC -->
+    <section id="sec-privacy" class="section">
+      <div class="sec-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.privacy"))}}</div>
+      <div class="sec-sub">Gizlilik kalkanları, şifre kasası, eklenti araçları, uçtan uca şifreli bulut senkronizasyonu ve tarayıcı kilidi.</div>
+
+      <div class="card">
+        <h3>Gizlilik &amp; Web Korumaları</h3>
+        <div class="row">
+          <div class="row-info"><b>Sadece HTTPS Modu</b><span>HTTP bağlantıları otomatik olarak güvenli HTTPS'ye yükselt</span></div>
+          <div id="tgHttps" class="toggle" onclick="toggleBool('shieldsHttpsOnly', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Çerez Onayı (GDPR) Otomatik Reddetme</b><span>"Çerezleri Kabul Et" pencerelerini otomatik reddet ve gizle</span></div>
+          <div id="tgCookieBanner" class="toggle" onclick="toggleBool('cookieBannerBlocker', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>URL Takip Parametresi Temizleyici</b><span>Linklerden utm_*, fbclid, gclid, si= takip kodlarını otomatik sil</span></div>
+          <div id="tgStripTrack" class="toggle" onclick="toggleBool('stripTrackingParams', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Parmak İzi (Anti-Fingerprinting) Koruması</b><span>Canvas, Audio ve donanım kimliği takibini oturum bazlı engelle</span></div>
+          <div id="tgAntiFp" class="toggle" onclick="toggleBool('antiFingerprint', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Giriş Yapıldığında Şifre Kaydetmeyi Sor</b><span>İsteğe bağlı olarak Şifre Kasasına kaydeder — otomatik doldurma (autofill) kapalıdır</span></div>
+          <div id="tgOfferSavePwd" class="toggle" onclick="toggleBool('offerSavePasswords', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Global Oto-Oynatma (Autoplay) Kilidi</b><span>Kullanıcı tıklaması olmadan başlayan video/sesleri durdur</span></div>
+          <div id="tgAutoplay" class="toggle" onclick="toggleBool('blockAutoplay', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Akıllı Zorla Karanlık Mod (Tüm Siteler)</b><span>Beyaz siteleri görselleri bozmadan karanlık moda çevir</span></div>
+          <div id="tgForceDark" class="toggle" onclick="toggleBool('forceDarkModeGlobal', this)"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Şifre Kasası, Eklentiler &amp; Bulut Senkronizasyonu</h3>
+        <div class="row">
+          <div class="row-info"><b>Güç Araçları &amp; Stüdyolar</b><span>Eklentiler, Şifre Kasası, UserScript, İçe Aktarma &amp; E2EE Bulut Sync</span></div>
+          <div class="seg-row">
+            <button class="action-btn" onclick="send('open_extensions')">🧩 Eklentiler</button>
+            <button class="action-btn" onclick="send('open_vault')">🔐 Şifre Kasası</button>
+            <button class="action-btn" onclick="send('open_userscripts')">📜 UserScripts</button>
+            <button class="action-btn" onclick="send('open_import_backup')">📦 İçe Aktar / E2EE</button>
+            <button class="action-btn primary" onclick="send('open_cloud_sync')">☁ Bulut Sync (E2EE)</button>
+          </div>
+        </div>
+      </div>
 
       <div class="card">
         <h3>Tarayıcı Kilidi (Tam Ekran • Ctrl+Shift+L)</h3>
@@ -1065,7 +1080,7 @@ public static class SettingsPageGenerator
             Art arda 3 kez yanlış PIN girilirse tarayıcı 30 sn kilitlenir ve aşağıda tanımlı e-posta (SMTP) veya SMS/WhatsApp/Telegram/Discord Webhook adresine anında uyarı gönderilir.
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
-            <input id="lockAlertEmail" type="email" placeholder="Uyarı Alıcı E-posta (ör. user@example.com)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;" />
+            <input id="lockAlertEmail" type="email" placeholder="Uyarı Alıcı E-posta (ör. ornek@gmail.com)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;" />
             <input id="lockAlertWebhook" type="url" placeholder="SMS / WhatsApp / Telegram / Discord Webhook URL ({msg} destekli)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;" />
             <input id="lockAlertSmtpHost" type="text" placeholder="SMTP Sunucu (ör. smtp.gmail.com)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;" />
             <input id="lockAlertSmtpPort" type="number" placeholder="SMTP Port (587)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;" />
@@ -1102,6 +1117,10 @@ public static class SettingsPageGenerator
         <div class="row">
           <div class="row-info"><b>Altyazıları Otomatik İndir (.srt)</b><span>WebVTT altyazıları otomatik temizlenip SRT'ye dönüştürülür</span></div>
           <div id="tgSubs" class="toggle" onclick="toggleBool('autoDownloadSubtitles', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Yüzen "Bu Videoyu İndir" Rozeti</b><span>Video oynatıcı çerçevesinin sağ üst köşesinde indirme butonunu göster</span></div>
+          <div id="tgIdmBadge" class="toggle" onclick="toggleBool('showIdmVideoBadge', this)"></div>
         </div>
         <div class="row">
           <div class="row-info"><b>Altyazı Dilleri</b><span>Virgülle ayrılmış dil kodları (örn: tr,en)</span></div>
@@ -2073,12 +2092,11 @@ public static class SettingsPageGenerator
       const k = (s || '').replace(/\s+/g, ' ').trim();
       return MAP[k] || null;
     };
-    document.querySelectorAll('.nav-group-lbl, .sec-title, .sec-sub, h3, .row-info b, .row-info span, button, option, .seg-btn, .search-empty div').forEach(el => {
+    document.querySelectorAll('.logo small, .nav-group-lbl, .sidebar-footer span, .sec-title, .sec-sub, h3, .row-info b, .row-info span, label, small, button, option, .seg-btn, .search-empty div').forEach(el => {
       if (el.children.length === 0) {
         const hit = tr(el.textContent);
         if (hit) el.textContent = hit;
       } else {
-        // Also translate direct text nodes (e.g. nav buttons that have an icon <span> + text label)
         for (const node of el.childNodes) {
           if (node.nodeType === 3) {
             const hit = tr(node.nodeValue);
@@ -2129,6 +2147,7 @@ public static class SettingsPageGenerator
   if (_origShowTab) {
     window.showTab = function(id, btn) {
       _lastActiveTabId = id;
+      try { sessionStorage.setItem('aether_settings_sec', id); } catch(_) {}
       const inp = document.getElementById('settingsSearchInput');
       if (inp && inp.value.trim()) {
         inp.value = '';
@@ -2136,6 +2155,13 @@ public static class SettingsPageGenerator
       }
       _origShowTab(id, btn);
     };
+    try {
+      const savedSec = sessionStorage.getItem('aether_settings_sec');
+      if (savedSec && savedSec !== 'appearance') {
+        const savedBtn = document.querySelector(`.nav-btn[data-sec="${savedSec}"]`);
+        if (savedBtn) window.showTab(savedSec, savedBtn);
+      }
+    } catch(_) {}
   }
   function normTr(s) {
     return (s || '').toLowerCase()

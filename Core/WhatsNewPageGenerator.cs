@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.20.0";
+    public const string CurrentReleaseId = "2.20.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.20.0", "2026-12-21", "Aether v2.20.0 — E2EE Bulut Senkronizasyonu (GitHub Gist), Alt+Tık Peek & Yumuşak Dikey Sekmeler", "Güncel",
+        new("2.20.1", "2026-12-21", "Aether v2.20.1 — Tam Dil Değişimi Hata Giderme & Yenilenen Ayarlar Kategorizasyonu", "Güncel",
+        [
+            "Dil Değişimi Kalıcı Düzeltmesi: ApplyUiLanguage() içindeki önbellek sırası hatası giderildi (artık EN/DE/ES/FR/RU ↔ TR geçişlerinde araç çubuğu ve düğmeler takılı kalmaz), dil değişimi tüm açık pencerelere anında uygulanır ve Ayarlar sekmesinde bulunduğunuz kategori korunur.",
+            "Genişletilmiş 6 Dilli Çeviri Kapsamı: Ayarlar sayfası, kenar çubuğu alt bilgisi, gizlilik/bulut sync/uBlock/medya/performans başlık ve açıklamaları tüm dillerde (TR/EN/DE/ES/FR/RU) eksiksiz çevrilir.",
+            "Yenilenen Ayarlar Kategorizasyonu: Kalabalık 'Gizlilik & Kalkanlar' sekmesi iki net kategoriye ayrıldı — 'Kalkanlar & uBlock' (yalnızca reklam/pop-up/filtre listeleri) ve 'Gizlilik, Şifre & Bulut' (HTTPS, çerezler, şifre kasası, eklentiler, E2EE Bulut Sync, tarayıcı kilidi ve veri temizleme)."
+        ]),
+        new("2.20.0", "2026-12-21", "Aether v2.20.0 — E2EE Bulut Senkronizasyonu (GitHub Gist), Alt+Tık Peek & Yumuşak Dikey Sekmeler", "Önceki",
         [
             "Şifreli Bulut Senkronizasyonu (E2EE GitHub Gist): Yer imleri, okuma listesi, özel temalar, widget'lar, çalışma alanları, konteynırlar ve web panelleri AES-256-GCM + PBKDF2 ile şifrelenip kendi gizli GitHub Gist'inizde güvenle eşitlenir (Ayarlar → Bulut Sync veya Ctrl+K).",
             "Zen / Arc Link Peek (Alt+Tık & Shift+Tık): Bağlantılara Alt+Tık veya Shift+Tık yaparak ana sekmeleri kirletmeden yüzen mini önizleme penceresinde açabilirsiniz.",
