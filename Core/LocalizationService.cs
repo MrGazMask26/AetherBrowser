@@ -12,7 +12,7 @@ public sealed record LanguageOption(string Code, string NativeName, string WebVi
 /// Supports instant live switching across Turkish, English, German, Spanish, French, and Russian
 /// across WPF chrome, context menus, dialogs, Settings, and New Tab.
 /// </summary>
-public static class LocalizationService
+public static partial class LocalizationService
 {
     public static readonly IReadOnlyList<LanguageOption> SupportedLanguages =
     [
@@ -23,6 +23,16 @@ public static class LocalizationService
         new("es", "Español", "es-ES"),
         new("fr", "Français", "fr-FR"),
         new("ru", "Русский", "ru-RU"),
+        new("pt", "Português", "pt-BR"),
+        new("it", "Italiano", "it-IT"),
+        new("zh", "中文 (简体)", "zh-CN"),
+        new("ja", "日本語", "ja-JP"),
+        new("ko", "한국어", "ko-KR"),
+        new("ar", "العربية", "ar-SA"),
+        new("hi", "हिन्दी", "hi-IN"),
+        new("nl", "Nederlands", "nl-NL"),
+        new("pl", "Polski", "pl-PL"),
+        new("uk", "Українська", "uk-UA"),
     ];
 
     public static string ResolveLanguageCode(string? setting)
@@ -31,9 +41,9 @@ public static class LocalizationService
         if (s == "auto")
         {
             var sys = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
-            return Dictionaries.ContainsKey(sys) ? sys : "en";
+            return (Dictionaries.ContainsKey(sys) || WorldDictionaries.ContainsKey(sys)) ? sys : "en";
         }
-        return Dictionaries.ContainsKey(s) ? s : "tr";
+        return (Dictionaries.ContainsKey(s) || WorldDictionaries.ContainsKey(s)) ? s : "tr";
     }
 
     public static string CurrentCode => ResolveLanguageCode(App.Settings?.Data?.UiLanguage);
@@ -50,6 +60,8 @@ public static class LocalizationService
         var code = CurrentCode;
         if (Dictionaries.TryGetValue(code, out var dict) && dict.TryGetValue(key, out var val))
             return val;
+        if (WorldDictionaries.TryGetValue(code, out var wdict) && wdict.TryGetValue(key, out var wval))
+            return wval;
         if (Dictionaries["en"].TryGetValue(key, out var enVal))
             return enVal;
         if (Dictionaries["tr"].TryGetValue(key, out var trVal))
@@ -226,6 +238,35 @@ public static class LocalizationService
             ["set.lang.title"] = "Tarayıcı Dili (Language)",
             ["set.lang.desc"] = "Arayüz, menüler, ayarlar ve yeni sekme dilini anında değiştirir",
             ["toast.lang_changed"] = "Tarayıcı dili güncellendi: Türkçe",
+            ["upd.banner_ready"] = "Aether için yeni bir sürüm hazır.",
+            ["upd.btn_restart"] = "Yeniden Başlat ve Güncelle",
+            ["upd.btn_close"] = "Kapat",
+            ["upd.toast_title"] = "Güncelleme hazır",
+            ["upd.toast_sub"] = "Tam ekrandan çıktığınızda uygulanabilir.",
+            ["upd.preparing"] = "Güncelleme arka planda hazırlanıyor (gezinmeye devam edebilirsin)...",
+            ["upd.btn_preparing"] = "Hazırlanıyor...",
+            ["upd.tooltip"] = "Yeni sürüm hazır — uygulamak için tıklayın",
+            ["btn.add"] = "Ekle", ["btn.save"] = "Kaydet", ["btn.save_apply"] = "Kaydet ve Uygula", ["btn.clear"] = "Temizle", ["btn.reset"] = "Sıfırla", ["btn.close"] = "Kapat",
+            ["ss.title"] = "Gelişmiş Ekran Görüntüsü Stüdyosu", ["ss.pen"] = "Kalem", ["ss.highlight"] = "Vurgula", ["ss.rect"] = "Kutu", ["ss.crop"] = "Kırp", ["ss.undo"] = "Geri Al", ["ss.copy"] = "Panoya Kopyala", ["ss.save"] = "PNG Kaydet", ["ss.copied"] = "Ekran görüntüsü panoya kopyalandı!",
+            ["boost.title"] = "Site Özel CSS (Arc Boost)", ["boost.desc"] = "Bu site için kalıcı özel CSS kuralları yazın", ["boost.preset_font"] = "Büyük Yazı", ["boost.preset_clean"] = "Yan Barları Gizle", ["boost.preset_dark"] = "Karanlık Filtre",
+            ["perm.title"] = "Site İzinleri & Parmak İzi Koruması", ["perm.add_site"] = "Site Ekle", ["perm.empty"] = "Henüz kayıtlı site izni yok. Yukarıdan bir alan adı ekleyebilirsiniz.",
+            ["kw.title"] = "Arama Kısayolları (Keywords / Bangs)", ["kw.desc"] = "Adres çubuğuna kısayol + boşluk + arama yazın (ör. yt lofi, gh aether, w tarih). %s yerine arama kelimesi yerleşir.",
+            ["kb.title"] = "Klavye Kısayolları Düzenleyici", ["kb.screenshot"] = "Tam Sayfa Ekran Görüntüsü", ["kb.ai_studio"] = "Aether AI Stüdyosu", ["kb.video_controls"] = "Video Hız & Döngü Çubuğu", ["kb.site_boost"] = "Site Özel CSS (Boost)", ["kb.command_palette"] = "Hızlı Komut Paleti", ["kb.clean_copy"] = "Temiz Bağlantı Kopyala",
+            ["prof.title"] = "Çoklu Profil Yöneticisi", ["prof.active"] = "Aktif", ["prof.create"] = "Yeni Profil Aç",
+            ["gest.back"] = "← Geri", ["gest.forward"] = "→ İleri", ["gest.close"] = "× Sekmeyi Kapat", ["gest.top"] = "↑ En Üst", ["gest.bottom"] = "↓ En Alt", ["gest.reload"] = "↻ Yenile",
+            ["vid.speed"] = "Hız", ["vid.loop"] = "Döngü", ["vid.pip"] = "PiP",
+            ["menu.mute_others"] = "Diğer Sekmeleri Sustur", ["menu.tab_volume"] = "Sekme Ses Seviyesi", ["menu.clean_copy"] = "🧹 Temiz Bağlantı Kopyala", ["menu.install_pwa"] = "📱 Masaüstü Uygulaması Olarak Kur", ["menu.site_boost"] = "✦ Site Özel CSS (Boost)",
+            ["toast.clean_copied"] = "Temiz bağlantı kopyalandı ✓", ["toast.pwa_installed"] = "Masaüstü uygulaması kısayolu oluşturuldu ✓",
+            ["set.nav.controls"] = "Kısayollar ve Hareketler",
+            ["ctx.paste_go"] = "📋 Yapıştır ve Git", ["ctx.copy_url"] = "📄 Adresi Kopyala", ["ctx.select_all"] = "Tümünü Seç",
+            ["ai.mode_web"] = "🌐 Online AI (API'siz)", ["ai.mode_api"] = "⚡ API Sohbet", ["ai.open_tab"] = "↗ Ana Sekmede Aç",
+            ["ai.summarize"] = "📄 Sayfayı Özetle", ["ai.keypoints"] = "✦ Ana Noktalar", ["ai.translate"] = "🌐 Türkçeye Çevir", ["ai.analyze"] = "💻 Analiz Et", ["ai.copy_ctx"] = "📋 Bağlamı Kopyala",
+            ["wn.title"] = "Yenilikler", ["wn.badge"] = "YENİLİKLER", ["wn.intro_desc"] = "Bu güncelleme ile gelen tüm yenilikleri 3 boyutlu slaytlar halinde keşfet. Ok tuşları, fare tekerleği veya yan kartlara tıklayarak ilerleyebilirsin.",
+            ["wn.version_pill"] = "Sürüm", ["wn.features_pill"] = "Yeni Özellik", ["wn.deck_pill"] = "3D Etkileşimli Sunum", ["wn.highlight_tag"] = "Yeniliği",
+            ["wn.active_pill"] = "Aktif & Hazır", ["wn.ready_tag"] = "Hazırsın", ["wn.ready_title"] = "Aether'ı Şimdi Deneyimle",
+            ["wn.ready_desc"] = "Tüm yeni ayarları ve renk şemalarını Ayarlar Stüdyosu'ndan özelleştirebilir, Sürüm Geçmişi sekmesinden diğer sürümlerin 3D slaytlarını da açabilirsin.",
+            ["wn.open_settings"] = "Ayarlar Stüdyosu'nu Aç →", ["wn.happy_browsing"] = "İyi gezinmeler", ["wn.prev"] = "Önceki (←)", ["wn.next"] = "Sonraki (→)", ["wn.hint"] = "← / → veya fare tekerleği ile slaytları çevir",
+            ["sel.translate"] = "Çevir", ["sel.search"] = "Ara", ["sel.copy"] = "Kopyala", ["sel.copied"] = "Kopyalandı", ["sel.note"] = "Not", ["sel.highlight"] = "Vurgula", ["sel.speak"] = "Sesli Oku", ["sel.open"] = "Bağlantıyı Aç",
         },
         ["en"] = new()
         {
@@ -303,6 +344,35 @@ public static class LocalizationService
             ["set.lang.title"] = "Browser Language (Dil)",
             ["set.lang.desc"] = "Instantly switches UI, menus, settings, and new tab language",
             ["toast.lang_changed"] = "Browser language updated: English",
+            ["upd.banner_ready"] = "A new version of Aether is ready.",
+            ["upd.btn_restart"] = "Restart and Update",
+            ["upd.btn_close"] = "Close",
+            ["upd.toast_title"] = "Update ready",
+            ["upd.toast_sub"] = "Can be applied after exiting fullscreen.",
+            ["upd.preparing"] = "Preparing update in the background (you can keep browsing)...",
+            ["upd.btn_preparing"] = "Preparing...",
+            ["upd.tooltip"] = "New version ready — click to apply",
+            ["btn.add"] = "Add", ["btn.save"] = "Save", ["btn.save_apply"] = "Save & Apply", ["btn.clear"] = "Clear", ["btn.reset"] = "Reset", ["btn.close"] = "Close",
+            ["ss.title"] = "Advanced Screenshot Studio", ["ss.pen"] = "Pen", ["ss.highlight"] = "Highlight", ["ss.rect"] = "Box", ["ss.crop"] = "Crop", ["ss.undo"] = "Undo", ["ss.copy"] = "Copy", ["ss.save"] = "Save PNG", ["ss.copied"] = "Screenshot copied to clipboard!",
+            ["boost.title"] = "Site Custom CSS (Boost)", ["boost.desc"] = "Write persistent custom CSS for this site", ["boost.preset_font"] = "Larger Text", ["boost.preset_clean"] = "Hide Sidebars", ["boost.preset_dark"] = "Dark Filter",
+            ["perm.title"] = "Site Permissions & Fingerprint Shield", ["perm.add_site"] = "Add Site", ["perm.empty"] = "No saved site permissions yet. Add a domain above.",
+            ["kw.title"] = "Search Keywords (Bangs)", ["kw.desc"] = "Type keyword + space + query in the address bar (e.g. yt lofi, gh aether). %s is replaced by your query.",
+            ["kb.title"] = "Keyboard Shortcuts Editor", ["kb.screenshot"] = "Full-Page Screenshot", ["kb.ai_studio"] = "Aether AI Studio", ["kb.video_controls"] = "Video Speed & Loop Bar", ["kb.site_boost"] = "Site Custom CSS (Boost)", ["kb.command_palette"] = "Command Palette", ["kb.clean_copy"] = "Copy Clean URL",
+            ["prof.title"] = "Multi-Profile Switcher", ["prof.active"] = "Active", ["prof.create"] = "Open New Profile",
+            ["gest.back"] = "← Back", ["gest.forward"] = "→ Forward", ["gest.close"] = "× Close Tab", ["gest.top"] = "↑ Scroll Top", ["gest.bottom"] = "↓ Scroll Bottom", ["gest.reload"] = "↻ Reload",
+            ["vid.speed"] = "Speed", ["vid.loop"] = "Loop", ["vid.pip"] = "PiP",
+            ["menu.mute_others"] = "Mute Other Tabs", ["menu.tab_volume"] = "Tab Volume", ["menu.clean_copy"] = "🧹 Copy Clean URL", ["menu.install_pwa"] = "📱 Install as Desktop App", ["menu.site_boost"] = "✦ Site Custom CSS (Boost)",
+            ["toast.clean_copied"] = "Clean URL copied ✓", ["toast.pwa_installed"] = "Desktop app shortcut created ✓",
+            ["set.nav.controls"] = "Shortcuts & Gestures",
+            ["ctx.paste_go"] = "📋 Paste and Go", ["ctx.copy_url"] = "📄 Copy Address", ["ctx.select_all"] = "Select All",
+            ["ai.mode_web"] = "🌐 Online AI (No API)", ["ai.mode_api"] = "⚡ API Chat", ["ai.open_tab"] = "↗ Open in Main Tab",
+            ["ai.summarize"] = "📄 Summarize Page", ["ai.keypoints"] = "✦ Key Points", ["ai.translate"] = "🌐 Translate Page", ["ai.analyze"] = "💻 Analyze", ["ai.copy_ctx"] = "📋 Copy Context",
+            ["wn.title"] = "What's New", ["wn.badge"] = "WHAT'S NEW", ["wn.intro_desc"] = "Explore every new feature in this update as interactive 3D slides. Navigate with arrow keys, mouse wheel, or by clicking side cards.",
+            ["wn.version_pill"] = "Version", ["wn.features_pill"] = "New Features", ["wn.deck_pill"] = "3D Interactive Deck", ["wn.highlight_tag"] = "Highlight",
+            ["wn.active_pill"] = "Active & Ready", ["wn.ready_tag"] = "All Set", ["wn.ready_title"] = "Experience Aether Now",
+            ["wn.ready_desc"] = "Customize all new settings and themes in Settings Studio, or browse 3D slide decks for previous versions.",
+            ["wn.open_settings"] = "Open Settings Studio →", ["wn.happy_browsing"] = "Happy browsing", ["wn.prev"] = "Previous (←)", ["wn.next"] = "Next (→)", ["wn.hint"] = "Use ← / → or mouse wheel to flip slides",
+            ["sel.translate"] = "Translate", ["sel.search"] = "Search", ["sel.copy"] = "Copy", ["sel.copied"] = "Copied", ["sel.note"] = "Note", ["sel.highlight"] = "Highlight", ["sel.speak"] = "Read Aloud", ["sel.open"] = "Open Link",
         },
         ["de"] = new()
         {
@@ -379,6 +449,35 @@ public static class LocalizationService
             ["set.lang.title"] = "Browser-Sprache (Language)",
             ["set.lang.desc"] = "Ändert sofort die Sprache von Oberfläche, Menüs und Einstellungen",
             ["toast.lang_changed"] = "Sprache aktualisiert: Deutsch",
+            ["upd.banner_ready"] = "Eine neue Version von Aether ist bereit.",
+            ["upd.btn_restart"] = "Neu starten & aktualisieren",
+            ["upd.btn_close"] = "Schließen",
+            ["upd.toast_title"] = "Update bereit",
+            ["upd.toast_sub"] = "Nach dem Beenden des Vollbilds anwendbar.",
+            ["upd.preparing"] = "Update wird im Hintergrund vorbereitet...",
+            ["upd.btn_preparing"] = "Vorbereitung...",
+            ["upd.tooltip"] = "Neue Version bereit — zum Anwenden klicken",
+            ["btn.add"] = "Hinzufügen", ["btn.save"] = "Speichern", ["btn.save_apply"] = "Speichern & Anwenden", ["btn.clear"] = "Leeren", ["btn.reset"] = "Zurücksetzen", ["btn.close"] = "Schließen",
+            ["ss.title"] = "Erweitertes Screenshot-Studio", ["ss.pen"] = "Stift", ["ss.highlight"] = "Markieren", ["ss.rect"] = "Rahmen", ["ss.crop"] = "Zuschneiden", ["ss.undo"] = "Rückgängig", ["ss.copy"] = "Kopieren", ["ss.save"] = "PNG speichern", ["ss.copied"] = "Screenshot in die Zwischenablage kopiert!",
+            ["boost.title"] = "Eigenes Website-CSS (Boost)", ["boost.desc"] = "Dauerhaftes CSS für diese Website schreiben", ["boost.preset_font"] = "Größerer Text", ["boost.preset_clean"] = "Seitenleisten ausblenden", ["boost.preset_dark"] = "Dunkler Filter",
+            ["perm.title"] = "Website-Berechtigungen & Fingerprint-Schutz", ["perm.add_site"] = "Seite hinzufügen", ["perm.empty"] = "Noch keine Berechtigungen gespeichert.",
+            ["kw.title"] = "Suchkürzel (Keywords)", ["kw.desc"] = "Kürzel + Leerzeichen + Suche eingeben (z. B. yt lofi, gh aether).",
+            ["kb.title"] = "Tastenkürzel-Editor", ["kb.screenshot"] = "Ganzseitiger Screenshot", ["kb.ai_studio"] = "Aether KI-Studio", ["kb.video_controls"] = "Video-Tempo & Schleife", ["kb.site_boost"] = "Eigenes Website-CSS", ["kb.command_palette"] = "Befehlspalette", ["kb.clean_copy"] = "Saubere URL kopieren",
+            ["prof.title"] = "Profilwechsler", ["prof.active"] = "Aktiv", ["prof.create"] = "Neues Profil öffnen",
+            ["gest.back"] = "← Zurück", ["gest.forward"] = "→ Vorwärts", ["gest.close"] = "× Tab schließen", ["gest.top"] = "↑ Nach oben", ["gest.bottom"] = "↓ Nach unten", ["gest.reload"] = "↻ Neu laden",
+            ["vid.speed"] = "Tempo", ["vid.loop"] = "Schleife", ["vid.pip"] = "PiP",
+            ["menu.mute_others"] = "Andere Tabs stummschalten", ["menu.tab_volume"] = "Tab-Lautstärke", ["menu.clean_copy"] = "🧹 Saubere URL kopieren", ["menu.install_pwa"] = "📱 Als Desktop-App installieren", ["menu.site_boost"] = "✦ Eigenes Website-CSS",
+            ["toast.clean_copied"] = "Saubere URL kopiert ✓", ["toast.pwa_installed"] = "Desktop-App-Verknüpfung erstellt ✓",
+            ["menu.new_tab"] = "Neuer Tab", ["set.nav.controls"] = "Kürzel & Gesten",
+            ["ctx.paste_go"] = "📋 Einfügen & öffnen", ["ctx.copy_url"] = "📄 Adresse kopieren", ["ctx.select_all"] = "Alles auswählen",
+            ["ai.mode_web"] = "🌐 Online-KI (Ohne API)", ["ai.mode_api"] = "⚡ API-Chat", ["ai.open_tab"] = "↗ Im Haupttab öffnen",
+            ["ai.summarize"] = "📄 Seite zusammenfassen", ["ai.keypoints"] = "✦ Kernpunkte", ["ai.translate"] = "🌐 Seite übersetzen", ["ai.analyze"] = "💻 Analysieren", ["ai.copy_ctx"] = "📋 Kontext kopieren",
+            ["wn.title"] = "Neuigkeiten", ["wn.badge"] = "NEUIGKEITEN", ["wn.intro_desc"] = "Entdecke alle Neuerungen dieses Updates in interaktiven 3D-Folien. Nutze Pfeiltasten, Mausrad oder klicke auf Karten.",
+            ["wn.version_pill"] = "Version", ["wn.features_pill"] = "Neuheiten", ["wn.deck_pill"] = "3D-Präsentation", ["wn.highlight_tag"] = "Neuheit",
+            ["wn.active_pill"] = "Aktiv & Bereit", ["wn.ready_tag"] = "Startklar", ["wn.ready_title"] = "Aether jetzt erleben",
+            ["wn.ready_desc"] = "Passe alle neuen Einstellungen und Themes im Einstellungs-Studio an oder öffne 3D-Folien früherer Versionen.",
+            ["wn.open_settings"] = "Einstellungen öffnen →", ["wn.happy_browsing"] = "Viel Spaß beim Surfen", ["wn.prev"] = "Zurück (←)", ["wn.next"] = "Weiter (→)", ["wn.hint"] = "← / → oder Mausrad zum Blättern",
+            ["sel.translate"] = "Übersetzen", ["sel.search"] = "Suchen", ["sel.copy"] = "Kopieren", ["sel.copied"] = "Kopiert", ["sel.note"] = "Notiz", ["sel.highlight"] = "Markieren", ["sel.speak"] = "Vorlesen", ["sel.open"] = "Link öffnen",
         },
         ["es"] = new()
         {
@@ -455,6 +554,35 @@ public static class LocalizationService
             ["set.lang.title"] = "Idioma del navegador (Language)",
             ["set.lang.desc"] = "Cambia al instante el idioma de la interfaz, menús y ajustes",
             ["toast.lang_changed"] = "Idioma actualizado: Español",
+            ["upd.banner_ready"] = "Hay una nueva versión de Aether lista.",
+            ["upd.btn_restart"] = "Reiniciar y actualizar",
+            ["upd.btn_close"] = "Cerrar",
+            ["upd.toast_title"] = "Actualización lista",
+            ["upd.toast_sub"] = "Se puede aplicar al salir de pantalla completa.",
+            ["upd.preparing"] = "Preparando actualización en segundo plano...",
+            ["upd.btn_preparing"] = "Preparando...",
+            ["upd.tooltip"] = "Nueva versión lista — clic para aplicar",
+            ["btn.add"] = "Añadir", ["btn.save"] = "Guardar", ["btn.save_apply"] = "Guardar y aplicar", ["btn.clear"] = "Limpiar", ["btn.reset"] = "Restablecer", ["btn.close"] = "Cerrar",
+            ["ss.title"] = "Estudio de Capturas Avanzado", ["ss.pen"] = "Lápiz", ["ss.highlight"] = "Resaltar", ["ss.rect"] = "Caja", ["ss.crop"] = "Recortar", ["ss.undo"] = "Deshacer", ["ss.copy"] = "Copiar", ["ss.save"] = "Guardar PNG", ["ss.copied"] = "¡Captura copiada al portapapeles!",
+            ["boost.title"] = "CSS personalizado del sitio (Boost)", ["boost.desc"] = "Escribe reglas CSS permanentes para este sitio", ["boost.preset_font"] = "Texto grande", ["boost.preset_clean"] = "Ocultar barras", ["boost.preset_dark"] = "Filtro oscuro",
+            ["perm.title"] = "Permisos del sitio y Anti-Huella", ["perm.add_site"] = "Añadir sitio", ["perm.empty"] = "Aún no hay permisos guardados.",
+            ["kw.title"] = "Atajos de búsqueda (Keywords)", ["kw.desc"] = "Escribe atajo + espacio + búsqueda (ej. yt lofi, gh aether).",
+            ["kb.title"] = "Editor de atajos de teclado", ["kb.screenshot"] = "Captura de página completa", ["kb.ai_studio"] = "Estudio IA Aether", ["kb.video_controls"] = "Velocidad y bucle de vídeo", ["kb.site_boost"] = "CSS personalizado", ["kb.command_palette"] = "Paleta de comandos", ["kb.clean_copy"] = "Copiar URL limpia",
+            ["prof.title"] = "Gestor de perfiles", ["prof.active"] = "Activo", ["prof.create"] = "Abrir nuevo perfil",
+            ["gest.back"] = "← Atrás", ["gest.forward"] = "→ Adelante", ["gest.close"] = "× Cerrar pestaña", ["gest.top"] = "↑ Arriba", ["gest.bottom"] = "↓ Abajo", ["gest.reload"] = "↻ Recargar",
+            ["vid.speed"] = "Velocidad", ["vid.loop"] = "Bucle", ["vid.pip"] = "PiP",
+            ["menu.mute_others"] = "Silenciar otras pestañas", ["menu.tab_volume"] = "Volumen de pestaña", ["menu.clean_copy"] = "🧹 Copiar URL limpia", ["menu.install_pwa"] = "📱 Instalar como app de escritorio", ["menu.site_boost"] = "✦ CSS personalizado (Boost)",
+            ["toast.clean_copied"] = "URL limpia copiada ✓", ["toast.pwa_installed"] = "Acceso directo de app creado ✓",
+            ["menu.new_tab"] = "Nueva pestaña", ["set.nav.controls"] = "Atajos y Gestos",
+            ["ctx.paste_go"] = "📋 Pegar e ir", ["ctx.copy_url"] = "📄 Copiar dirección", ["ctx.select_all"] = "Seleccionar todo",
+            ["ai.mode_web"] = "🌐 IA Online (Sin API)", ["ai.mode_api"] = "⚡ Chat API", ["ai.open_tab"] = "↗ Abrir en pestaña",
+            ["ai.summarize"] = "📄 Resumir página", ["ai.keypoints"] = "✦ Puntos clave", ["ai.translate"] = "🌐 Traducir página", ["ai.analyze"] = "💻 Analizar", ["ai.copy_ctx"] = "📋 Copiar contexto",
+            ["wn.title"] = "Novedades", ["wn.badge"] = "NOVEDADES", ["wn.intro_desc"] = "Explora todas las novedades de esta actualización en diapositivas 3D interactivas. Usa las flechas, la rueda o haz clic en las tarjetas.",
+            ["wn.version_pill"] = "Versión", ["wn.features_pill"] = "Novedades", ["wn.deck_pill"] = "Presentación 3D", ["wn.highlight_tag"] = "Novedad",
+            ["wn.active_pill"] = "Activo y listo", ["wn.ready_tag"] = "Listo", ["wn.ready_title"] = "Prueba Aether ahora",
+            ["wn.ready_desc"] = "Personaliza todos los nuevos ajustes y temas en Configuración o explora las diapositivas 3D de otras versiones.",
+            ["wn.open_settings"] = "Abrir Configuración →", ["wn.happy_browsing"] = "Feliz navegación", ["wn.prev"] = "Anterior (←)", ["wn.next"] = "Siguiente (→)", ["wn.hint"] = "Usa ← / → o la rueda del ratón",
+            ["sel.translate"] = "Traducir", ["sel.search"] = "Buscar", ["sel.copy"] = "Copiar", ["sel.copied"] = "Copiado", ["sel.note"] = "Nota", ["sel.highlight"] = "Resaltar", ["sel.speak"] = "Leer", ["sel.open"] = "Abrir enlace",
         },
         ["fr"] = new()
         {
@@ -531,6 +659,35 @@ public static class LocalizationService
             ["set.lang.title"] = "Langue du navigateur (Language)",
             ["set.lang.desc"] = "Change instantanément la langue de l'interface, des menus et paramètres",
             ["toast.lang_changed"] = "Langue mise à jour : Français",
+            ["upd.banner_ready"] = "Une nouvelle version d'Aether est prête.",
+            ["upd.btn_restart"] = "Redémarrer et mettre à jour",
+            ["upd.btn_close"] = "Fermer",
+            ["upd.toast_title"] = "Mise à jour prête",
+            ["upd.toast_sub"] = "Applicable après avoir quitté le plein écran.",
+            ["upd.preparing"] = "Préparation de la mise à jour en arrière-plan...",
+            ["upd.btn_preparing"] = "Préparation...",
+            ["upd.tooltip"] = "Nouvelle version prête — cliquez pour appliquer",
+            ["btn.add"] = "Ajouter", ["btn.save"] = "Enregistrer", ["btn.save_apply"] = "Enregistrer et appliquer", ["btn.clear"] = "Effacer", ["btn.reset"] = "Réinitialiser", ["btn.close"] = "Fermer",
+            ["ss.title"] = "Studio de Capture Avancé", ["ss.pen"] = "Stylo", ["ss.highlight"] = "Surligner", ["ss.rect"] = "Cadre", ["ss.crop"] = "Rogner", ["ss.undo"] = "Annuler", ["ss.copy"] = "Copier", ["ss.save"] = "Enregistrer PNG", ["ss.copied"] = "Capture copiée dans le presse-papiers !",
+            ["boost.title"] = "CSS personnalisé du site (Boost)", ["boost.desc"] = "Écrivez des règles CSS permanentes pour ce site", ["boost.preset_font"] = "Texte plus grand", ["boost.preset_clean"] = "Masquer barres", ["boost.preset_dark"] = "Filtre sombre",
+            ["perm.title"] = "Autorisations & Anti-Empreinte", ["perm.add_site"] = "Ajouter un site", ["perm.empty"] = "Aucune autorisation enregistrée.",
+            ["kw.title"] = "Raccourcis de recherche", ["kw.desc"] = "Tapez mot-clé + espace + recherche (ex. yt lofi, gh aether).",
+            ["kb.title"] = "Éditeur de raccourcis clavier", ["kb.screenshot"] = "Capture pleine page", ["kb.ai_studio"] = "Studio IA Aether", ["kb.video_controls"] = "Vitesse & Boucle vidéo", ["kb.site_boost"] = "CSS personnalisé", ["kb.command_palette"] = "Palette de commandes", ["kb.clean_copy"] = "Copier l'URL propre",
+            ["prof.title"] = "Gestionnaire de profils", ["prof.active"] = "Actif", ["prof.create"] = "Ouvrir un nouveau profil",
+            ["gest.back"] = "← Précédent", ["gest.forward"] = "→ Suivant", ["gest.close"] = "× Fermer l'onglet", ["gest.top"] = "↑ Haut de page", ["gest.bottom"] = "↓ Bas de page", ["gest.reload"] = "↻ Recharger",
+            ["vid.speed"] = "Vitesse", ["vid.loop"] = "Boucle", ["vid.pip"] = "PiP",
+            ["menu.mute_others"] = "Couper les autres onglets", ["menu.tab_volume"] = "Volume de l'onglet", ["menu.clean_copy"] = "🧹 Copier l'URL propre", ["menu.install_pwa"] = "📱 Installer comme application", ["menu.site_boost"] = "✦ CSS personnalisé (Boost)",
+            ["toast.clean_copied"] = "URL propre copiée ✓", ["toast.pwa_installed"] = "Raccourci d'application créé ✓",
+            ["menu.new_tab"] = "Nouvel onglet", ["set.nav.controls"] = "Raccourcis & Gestes",
+            ["ctx.paste_go"] = "📋 Coller et ouvrir", ["ctx.copy_url"] = "📄 Copier l'adresse", ["ctx.select_all"] = "Tout sélectionner",
+            ["ai.mode_web"] = "🌐 IA en ligne (Sans API)", ["ai.mode_api"] = "⚡ Chat API", ["ai.open_tab"] = "↗ Ouvrir dans un onglet",
+            ["ai.summarize"] = "📄 Résumer la page", ["ai.keypoints"] = "✦ Points clés", ["ai.translate"] = "🌐 Traduire la page", ["ai.analyze"] = "💻 Analyser", ["ai.copy_ctx"] = "📋 Copier le contexte",
+            ["wn.title"] = "Nouveautés", ["wn.badge"] = "NOUVEAUTÉS", ["wn.intro_desc"] = "Découvrez toutes les nouveautés de cette mise à jour en diapositives 3D interactives. Utilisez les flèches, la molette ou cliquez sur les cartes.",
+            ["wn.version_pill"] = "Version", ["wn.features_pill"] = "Nouveautés", ["wn.deck_pill"] = "Présentation 3D", ["wn.highlight_tag"] = "Nouveauté",
+            ["wn.active_pill"] = "Actif et prêt", ["wn.ready_tag"] = "Prêt", ["wn.ready_title"] = "Essayez Aether maintenant",
+            ["wn.ready_desc"] = "Personnalisez tous les nouveaux paramètres et thèmes dans les Paramètres ou parcourez les diapositives 3D d'autres versions.",
+            ["wn.open_settings"] = "Ouvrir les Paramètres →", ["wn.happy_browsing"] = "Bonne navigation", ["wn.prev"] = "Précédent (←)", ["wn.next"] = "Suivant (→)", ["wn.hint"] = "Utilisez ← / → ou la molette",
+            ["sel.translate"] = "Traduire", ["sel.search"] = "Rechercher", ["sel.copy"] = "Copier", ["sel.copied"] = "Copié", ["sel.note"] = "Note", ["sel.highlight"] = "Surligner", ["sel.speak"] = "Lire", ["sel.open"] = "Ouvrir le lien",
         },
         ["ru"] = new()
         {
@@ -607,6 +764,35 @@ public static class LocalizationService
             ["set.lang.title"] = "Язык браузера (Language)",
             ["set.lang.desc"] = "Мгновенно меняет язык интерфейса, меню и настроек",
             ["toast.lang_changed"] = "Язык обновлён: Русский",
+            ["upd.banner_ready"] = "Доступна новая версия Aether.",
+            ["upd.btn_restart"] = "Перезапустить и обновить",
+            ["upd.btn_close"] = "Закрыть",
+            ["upd.toast_title"] = "Обновление готово",
+            ["upd.toast_sub"] = "Можно применить после выхода из полноэкранного режима.",
+            ["upd.preparing"] = "Подготовка обновления в фоновом режиме...",
+            ["upd.btn_preparing"] = "Подготовка...",
+            ["upd.tooltip"] = "Новая версия готова — нажмите для установки",
+            ["btn.add"] = "Добавить", ["btn.save"] = "Сохранить", ["btn.save_apply"] = "Сохранить и применить", ["btn.clear"] = "Очистить", ["btn.reset"] = "Сбросить", ["btn.close"] = "Закрыть",
+            ["ss.title"] = "Студия скриншотов", ["ss.pen"] = "Перо", ["ss.highlight"] = "Маркер", ["ss.rect"] = "Рамка", ["ss.crop"] = "Обрезать", ["ss.undo"] = "Отменить", ["ss.copy"] = "Копировать", ["ss.save"] = "Сохранить PNG", ["ss.copied"] = "Скриншот скопирован в буфер!",
+            ["boost.title"] = "Свой CSS для сайта (Boost)", ["boost.desc"] = "Добавьте постоянный CSS для этого сайта", ["boost.preset_font"] = "Крупный шрифт", ["boost.preset_clean"] = "Скрыть панели", ["boost.preset_dark"] = "Тёмный фильтр",
+            ["perm.title"] = "Разрешения сайтов и Анти-Отпечаток", ["perm.add_site"] = "Добавить сайт", ["perm.empty"] = "Сохранённых разрешений пока нет.",
+            ["kw.title"] = "Ключевые слова поиска", ["kw.desc"] = "Введите слово + пробел + запрос (напр. yt lofi, gh aether).",
+            ["kb.title"] = "Редактор горячих клавиш", ["kb.screenshot"] = "Скриншот всей страницы", ["kb.ai_studio"] = "Aether AI Студия", ["kb.video_controls"] = "Скорость и повтор видео", ["kb.site_boost"] = "Свой CSS сайта", ["kb.command_palette"] = "Палитра команд", ["kb.clean_copy"] = "Копировать чистую ссылку",
+            ["prof.title"] = "Менеджер профилей", ["prof.active"] = "Активный", ["prof.create"] = "Открыть новый профиль",
+            ["gest.back"] = "← Назад", ["gest.forward"] = "→ Вперёд", ["gest.close"] = "× Закрыть вкладку", ["gest.top"] = "↑ Наверх", ["gest.bottom"] = "↓ Вниз", ["gest.reload"] = "↻ Обновить",
+            ["vid.speed"] = "Скорость", ["vid.loop"] = "Повтор", ["vid.pip"] = "PiP",
+            ["menu.mute_others"] = "Заглушить другие вкладки", ["menu.tab_volume"] = "Громкость вкладки", ["menu.clean_copy"] = "🧹 Копировать чистую ссылку", ["menu.install_pwa"] = "📱 Установить как приложение", ["menu.site_boost"] = "✦ Свой CSS сайта (Boost)",
+            ["toast.clean_copied"] = "Чистая ссылка скопирована ✓", ["toast.pwa_installed"] = "Ярлык приложения создан ✓",
+            ["menu.new_tab"] = "Новая вкладка", ["set.nav.controls"] = "Клавиши и жесты",
+            ["ctx.paste_go"] = "📋 Вставить и перейти", ["ctx.copy_url"] = "📄 Копировать адрес", ["ctx.select_all"] = "Выделить всё",
+            ["ai.mode_web"] = "🌐 Онлайн ИИ (Без API)", ["ai.mode_api"] = "⚡ API Чат", ["ai.open_tab"] = "↗ Открыть во вкладке",
+            ["ai.summarize"] = "📄 Кратко о странице", ["ai.keypoints"] = "✦ Главные тезисы", ["ai.translate"] = "🌐 Перевести страницу", ["ai.analyze"] = "💻 Анализ", ["ai.copy_ctx"] = "📋 Копировать текст",
+            ["wn.title"] = "Что нового", ["wn.badge"] = "ЧТО НОВОГО", ["wn.intro_desc"] = "Изучите все новинки этого обновления в интерактивных 3D-слайдах. Используйте стрелки, колесо мыши или клик по карточкам.",
+            ["wn.version_pill"] = "Версия", ["wn.features_pill"] = "Новинок", ["wn.deck_pill"] = "3D-презентация", ["wn.highlight_tag"] = "Новинка",
+            ["wn.active_pill"] = "Активно и готово", ["wn.ready_tag"] = "Готово", ["wn.ready_title"] = "Попробуйте Aether сейчас",
+            ["wn.ready_desc"] = "Настройте все новые функции и темы в Настройках или откройте 3D-слайды прошлых версий.",
+            ["wn.open_settings"] = "Открыть настройки →", ["wn.happy_browsing"] = "Приятного сёрфинга", ["wn.prev"] = "Назад (←)", ["wn.next"] = "Далее (→)", ["wn.hint"] = "Используйте ← / → или колесо мыши",
+            ["sel.translate"] = "Перевести", ["sel.search"] = "Поиск", ["sel.copy"] = "Копировать", ["sel.copied"] = "Скопировано", ["sel.note"] = "Заметка", ["sel.highlight"] = "Выделить", ["sel.speak"] = "Озвучить", ["sel.open"] = "Открыть ссылку",
         }
     };
 }

@@ -342,7 +342,7 @@ public class BrowserTab : Grid
             EnvTasks.TryRemove(Path.GetFullPath(profileDir), out _);
     }
 
-    private static Task<CoreWebView2Environment> GetEnvironmentAsync(string profileDir)
+    public static Task<CoreWebView2Environment> GetEnvironmentAsync(string profileDir)
     {
         var key = Path.GetFullPath(profileDir);
         if (EnvTasks.TryGetValue(key, out var existing) && (existing.IsFaulted || existing.IsCanceled))
@@ -662,6 +662,20 @@ public class BrowserTab : Grid
                     // #6 Cookie Banner Auto-Rejecter
                     if (App.Settings.Data.CookieBannerBlocker)
                         _ = core.ExecuteScriptAsync(PrivacyAndPowerService.CookieBannerBlockerJs);
+
+                    // v2.25.0 Anti-Fingerprinting (Farbling), Mouse Gestures, Site Custom CSS & Tab Volume
+                    if (App.Settings.Data.AntiFingerprintingEnabled &&
+                        !App.Settings.Data.FingerprintAllowlist.Contains(host, StringComparer.OrdinalIgnoreCase))
+                        _ = core.ExecuteScriptAsync(PowerSuiteService.BuildFarblingJs());
+
+                    if (App.Settings.Data.MouseGesturesEnabled)
+                        _ = core.ExecuteScriptAsync(PowerSuiteService.BuildMouseGesturesJs());
+
+                    if (App.Settings.Data.SiteCustomCss.TryGetValue(host, out var boostCss) && !string.IsNullOrWhiteSpace(boostCss))
+                        _ = core.ExecuteScriptAsync(PowerSuiteService.BuildCustomCssInjectionJs(boostCss));
+
+                    if (VolumePercent != 100 && !IsMuted)
+                        _ = core.ExecuteScriptAsync(PowerSuiteService.BuildTabVolumeJs(VolumePercent));
 
                     // #13 Native Chromium Blink Auto Dark Mode (zero CSS invert / negative mode!) + v2.10 Per-Site Profile override
                     bool forceDark = App.Settings.Data.ForceDarkModeGlobal ||
@@ -1267,6 +1281,12 @@ public class BrowserTab : Grid
                 var hoverUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
                 Dispatcher.BeginInvoke(() => LinkHovered?.Invoke(this, hoverUrl));
             }
+            else if (type == "mouse_gesture")
+            {
+                var g = root.TryGetProperty("gesture", out var gp) ? (gp.GetString() ?? "") : "";
+                if (!string.IsNullOrEmpty(g))
+                    Dispatcher.BeginInvoke(() => MouseGestureTriggered?.Invoke(this, g));
+            }
             else if (type == "idm_dom_video")
             {
                 var vUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
@@ -1405,10 +1425,108 @@ public class BrowserTab : Grid
         catch { }
     }
 
+    public System.Windows.Media.Imaging.BitmapSource? CachedThumbnail { get; set; }
+    public event Action<BrowserTab, string>? MouseGestureTriggered;
+
+    public async Task<System.Windows.Media.Imaging.BitmapSource?> CaptureScreenshotAsync(bool fullPage)
+    {
+        var c = SafeCore;
+        if (c == null) return null;
+        try
+        {
+            var payload = fullPage
+                ? "{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true}"
+                : "{\"format\":\"png\",\"fromSurface\":true}";
+            var resJson = await c.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", payload);
+            using var doc = JsonDocument.Parse(resJson);
+            if (!doc.RootElement.TryGetProperty("data", out var dp)) return null;
+            var bytes = Convert.FromBase64String(dp.GetString() ?? "");
+            using var ms = new MemoryStream(bytes);
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    public async Task<(System.Windows.Media.ImageSource? Frame, bool IsLiveVideo)> CaptureLiveHoverFrameAsync()
+    {
+        var c = SafeCore;
+        if (c == null || IsSleeping) return (LastThumbnail, false);
+
+        // 1. Try real-time <video> -> offscreen <canvas> capture (works even on background Visibility.Collapsed tabs!)
+        try
+        {
+            const string js = """
+                (() => {
+                    const vids = Array.from(document.querySelectorAll('video'))
+                        .filter(v => v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0);
+                    if (vids.length === 0) return '';
+                    const v = vids.find(x => !x.paused) || vids.sort((a,b) => (b.videoWidth*b.videoHeight)-(a.videoWidth*a.videoHeight))[0];
+                    const w = 260;
+                    const h = Math.max(80, Math.min(160, Math.round(w * v.videoHeight / v.videoWidth)));
+                    let cv = window.__aetherHoverCv;
+                    if (!cv) { cv = document.createElement('canvas'); window.__aetherHoverCv = cv; }
+                    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+                    const ctx = cv.getContext('2d');
+                    ctx.drawImage(v, 0, 0, w, h);
+                    return cv.toDataURL('image/jpeg', 0.72);
+                })();
+                """;
+            var raw = await c.ExecuteScriptAsync(js);
+            var dataUrl = JsonSerializer.Deserialize<string>(raw ?? "\"\"") ?? "";
+            if (dataUrl.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+            {
+                int comma = dataUrl.IndexOf(',');
+                if (comma > 0)
+                {
+                    var bytes = Convert.FromBase64String(dataUrl[(comma + 1)..]);
+                    using var ms = new MemoryStream(bytes);
+                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    LastThumbnail = bmp;
+                    return (bmp, true);
+                }
+            }
+        }
+        catch { }
+
+        // 2. Fallback to standard WebView2 thumbnail capture (for non-video or DRM/cross-origin video tabs)
+        var fallback = await CaptureThumbnailAsync();
+        return (fallback ?? LastThumbnail, false);
+    }
+
+    public void ApplyCustomCssLive(string css)
+    {
+        var c = SafeCore;
+        if (c != null) _ = c.ExecuteScriptAsync(PowerSuiteService.BuildCustomCssInjectionJs(css));
+    }
+
+    public void ToggleVideoControlOverlay()
+    {
+        var c = SafeCore;
+        if (c != null) _ = c.ExecuteScriptAsync(PowerSuiteService.BuildVideoControlOverlayJs());
+    }
+
     public void Navigate(string input)
     {
         var text = (input ?? "").Trim();
         if (string.IsNullOrEmpty(text)) return;
+
+        if (!text.Contains("://") && PowerSuiteService.TryResolveSearchKeyword(text, out var kwUrl))
+            text = kwUrl;
+
+        if (App.Settings.Data.CleanTrackingUrlsEnabled &&
+            (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            text = PowerSuiteService.CleanTrackingParams(text);
 
         if (!text.Contains("://"))
         {
@@ -3845,15 +3963,14 @@ public class BrowserTab : Grid
 
     private static string BuildSelectionMiniToolbarJs()
     {
-        var (lblTr, lblSearch, lblCopy, lblCopied, lblNote, lblHighlight, lblRead, lblOpenUrl) = LocalizationService.CurrentCode switch
-        {
-            "en" => ("Translate", "Search", "Copy", "Copied", "Note", "Highlight", "Read", "Open Link"),
-            "de" => ("Übersetzen", "Suchen", "Kopieren", "Kopiert", "Notiz", "Markieren", "Vorlesen", "Link öffnen"),
-            "es" => ("Traducir", "Buscar", "Copiar", "Copiado", "Nota", "Resaltar", "Leer", "Abrir enlace"),
-            "fr" => ("Traduire", "Rechercher", "Copier", "Copié", "Note", "Surligner", "Lire", "Ouvrir lien"),
-            "ru" => ("Перевести", "Найти", "Копировать", "Скопировано", "Заметка", "Выделить", "Читать", "Открыть"),
-            _ => ("Çevir", "Ara", "Kopyala", "Kopyalandı", "Not", "Vurgula", "Oku", "Bağlantıyı Aç")
-        };
+        var lblTr = LocalizationService.T("sel.translate");
+        var lblSearch = LocalizationService.T("sel.search");
+        var lblCopy = LocalizationService.T("sel.copy");
+        var lblCopied = LocalizationService.T("sel.copied");
+        var lblNote = LocalizationService.T("sel.note");
+        var lblHighlight = LocalizationService.T("sel.highlight");
+        var lblRead = LocalizationService.T("sel.speak");
+        var lblOpenUrl = LocalizationService.T("sel.open");
         var jLabels = JsonSerializer.Serialize(new
         {
             translate = lblTr,

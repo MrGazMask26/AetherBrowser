@@ -1,0 +1,387 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace AetherV2.Core;
+
+/// <summary>
+/// Aether v2.25.0 Power Suite Core:
+/// - Clean URL Tracking Parameter Stripper (utm_*, fbclid, gclid, si, igsh, etc.)
+/// - Anti-Fingerprinting ("Farbling") per-session noise injection
+/// - Omnibox Search Keywords / Bangs (yt, gh, w, tr, r, g, ddg, maps + custom)
+/// - Mouse Gestures (Right-click + drag HUD)
+/// - Site-Specific Custom CSS ("Arc Boosts")
+/// - Universal Video Speed, A-B Loop &amp; 200% Volume Booster overlay
+/// - PWA / Desktop Web App Shortcut Installer
+/// - Multi-Profile Manager (--profile=name)
+/// </summary>
+public static class PowerSuiteService
+{
+    private static readonly int SessionFarbleSeed = RandomNumberGenerator.GetInt32(1, 999999);
+
+    private static readonly HashSet<string> TrackingParamExact = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid",
+        "igshid", "igsh", "si", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "hsCtaTracking",
+        "ref_src", "ref_url", "spm", "scm", "scid", "vero_id", "oly_enc_id", "oly_anon_id",
+        "mkt_tok", "rb_clickid", "s_cid", "wickedid", "epik", "pp", "feature"
+    };
+
+    public static string CleanTrackingParams(string rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl)) return rawUrl;
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)) return rawUrl;
+        if (uri.Scheme is not ("http" or "https")) return rawUrl;
+        if (string.IsNullOrEmpty(uri.Query) || uri.Query.Length <= 1) return rawUrl;
+
+        var pairs = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        var kept = new List<string>(pairs.Length);
+        bool removedAny = false;
+
+        foreach (var pair in pairs)
+        {
+            int eq = pair.IndexOf('=');
+            var key = eq >= 0 ? pair[..eq] : pair;
+            bool isTracker = key.StartsWith("utm_", StringComparison.OrdinalIgnoreCase)
+                          || key.StartsWith("hsa_", StringComparison.OrdinalIgnoreCase)
+                          || key.StartsWith("mtm_", StringComparison.OrdinalIgnoreCase)
+                          || key.StartsWith("pk_", StringComparison.OrdinalIgnoreCase)
+                          || TrackingParamExact.Contains(key);
+            // Keep YouTube 'si' only if it's not a share tracker — actually YouTube 'si' IS a share tracker; keep 'v', 't', 'list', 'index'.
+            if (isTracker) { removedAny = true; continue; }
+            kept.Add(pair);
+        }
+
+        if (!removedAny) return rawUrl;
+        var ub = new UriBuilder(uri)
+        {
+            Query = kept.Count > 0 ? string.Join("&", kept) : ""
+        };
+        var result = ub.Uri.AbsoluteUri;
+        return result;
+    }
+
+    public static bool TryResolveSearchKeyword(string rawInput, out string resolvedUrl)
+    {
+        resolvedUrl = "";
+        if (string.IsNullOrWhiteSpace(rawInput)) return false;
+        var trimmed = rawInput.Trim();
+        int sp = trimmed.IndexOf(' ');
+        if (sp <= 0 || sp >= trimmed.Length - 1) return false;
+
+        var kw = trimmed[..sp].Trim().TrimStart('!');
+        var query = trimmed[(sp + 1)..].Trim();
+        if (string.IsNullOrEmpty(kw) || string.IsNullOrEmpty(query)) return false;
+
+        var map = App.Settings?.Data?.SearchKeywords;
+        if (map == null || !map.TryGetValue(kw, out var tpl) || string.IsNullOrWhiteSpace(tpl))
+            return false;
+
+        resolvedUrl = tpl.Contains("%s")
+            ? tpl.Replace("%s", Uri.EscapeDataString(query))
+            : tpl + Uri.EscapeDataString(query);
+        return true;
+    }
+
+    public static string BuildFarblingJs()
+    {
+        var seed = SessionFarbleSeed;
+        return $$"""
+            (function() {
+                if (window.__aetherFarble) return;
+                window.__aetherFarble = true;
+                try {
+                    const seed = {{seed}};
+                    const noise = (i) => (((seed * 1664525 + i * 1013904223) >>> 0) % 3) - 1;
+                    // 1. Canvas 2D getImageData & toDataURL deterministic session farbling
+                    const origGetImageData = CanvasRenderingContext2D.prototype.getImageData;
+                    CanvasRenderingContext2D.prototype.getImageData = function(x, y, w, h) {
+                        const img = origGetImageData.apply(this, arguments);
+                        try {
+                            const d = img.data;
+                            const step = Math.max(4, Math.floor(d.length / 64));
+                            for (let i = 0; i < d.length; i += step) {
+                                d[i] = Math.max(0, Math.min(255, d[i] + noise(i)));
+                            }
+                        } catch {}
+                        return img;
+                    };
+                    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+                    HTMLCanvasElement.prototype.toDataURL = function() {
+                        try {
+                            const ctx = this.getContext('2d');
+                            if (ctx && this.width > 0 && this.height > 0 && this.width <= 512 && this.height <= 512) {
+                                const px = origGetImageData.call(ctx, 0, 0, 1, 1);
+                                px.data[0] = Math.max(0, Math.min(255, px.data[0] + noise(7)));
+                                ctx.putImageData(px, 0, 0);
+                            }
+                        } catch {}
+                        return origToDataURL.apply(this, arguments);
+                    };
+                    // 2. AudioBuffer subtle farbling
+                    if (window.AudioBuffer && AudioBuffer.prototype.getChannelData) {
+                        const origChan = AudioBuffer.prototype.getChannelData;
+                        AudioBuffer.prototype.getChannelData = function() {
+                            const buf = origChan.apply(this, arguments);
+                            try {
+                                if (buf && buf.length > 0 && !buf.__af) {
+                                    buf.__af = true;
+                                    buf[0] = buf[0] + noise(13) * 1e-7;
+                                }
+                            } catch {}
+                            return buf;
+                        };
+                    }
+                } catch {}
+            })();
+            """;
+    }
+
+    public static string BuildMouseGesturesJs()
+    {
+        var lblBack = JsonSerializer.Serialize(LocalizationService.T("gest.back"));
+        var lblFwd = JsonSerializer.Serialize(LocalizationService.T("gest.forward"));
+        var lblClose = JsonSerializer.Serialize(LocalizationService.T("gest.close"));
+        var lblTop = JsonSerializer.Serialize(LocalizationService.T("gest.top"));
+        var lblBot = JsonSerializer.Serialize(LocalizationService.T("gest.bottom"));
+        var lblReload = JsonSerializer.Serialize(LocalizationService.T("gest.reload"));
+
+        return $$"""
+            (function() {
+                if (window.__aetherGestures) return;
+                window.__aetherGestures = true;
+                const post = (obj) => { try { window.chrome.webview.postMessage(JSON.stringify(obj)); } catch {} };
+                const labels = {
+                    L: {{lblBack}},
+                    R: {{lblFwd}},
+                    DR: {{lblClose}},
+                    U: {{lblTop}},
+                    D: {{lblBot}},
+                    UD: {{lblReload}}
+                };
+                let down = false, sx = 0, sy = 0, lx = 0, ly = 0, seq = '', suppressMenu = false, hud = null;
+
+                function showHud(text) {
+                    if (!hud) {
+                        hud = document.createElement('div');
+                        hud.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2147483647;background:rgba(15,18,28,0.92);color:#e2e8f0;border:1px solid rgba(56,189,248,0.55);border-radius:12px;padding:10px 18px;font:600 13px/1.2 "Segoe UI",sans-serif;box-shadow:0 12px 32px rgba(0,0,0,0.55);backdrop-filter:blur(10px);pointer-events:none;transition:opacity 120ms;';
+                        document.documentElement.appendChild(hud);
+                    }
+                    hud.textContent = text;
+                    hud.style.opacity = '1';
+                }
+                function hideHud() { if (hud) hud.style.opacity = '0'; }
+
+                document.addEventListener('mousedown', e => {
+                    if (e.button !== 2) return;
+                    down = true; sx = lx = e.clientX; sy = ly = e.clientY; seq = ''; suppressMenu = false;
+                }, true);
+
+                document.addEventListener('mousemove', e => {
+                    if (!down) return;
+                    const dx = e.clientX - lx, dy = e.clientY - ly;
+                    if (Math.hypot(dx, dy) < 28) return;
+                    const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'D' : 'U');
+                    if (seq.length === 0 || seq[seq.length - 1] !== dir) {
+                        if (seq.length < 2) seq += dir;
+                    }
+                    lx = e.clientX; ly = e.clientY;
+                    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 36) {
+                        suppressMenu = true;
+                        showHud(labels[seq] || ('✦ ' + seq));
+                    }
+                }, true);
+
+                document.addEventListener('mouseup', e => {
+                    if (!down || e.button !== 2) return;
+                    down = false; hideHud();
+                    if (suppressMenu && labels[seq]) {
+                        if (seq === 'U') window.scrollTo({ top: 0, behavior: 'smooth' });
+                        else if (seq === 'D') window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+                        else post({ type: 'mouse_gesture', gesture: seq });
+                    }
+                }, true);
+
+                document.addEventListener('contextmenu', e => {
+                    if (suppressMenu) { e.preventDefault(); e.stopPropagation(); suppressMenu = false; }
+                }, true);
+            })();
+            """;
+    }
+
+    public static string BuildCustomCssInjectionJs(string css)
+    {
+        var encoded = JsonSerializer.Serialize(css ?? "");
+        return $$"""
+            (() => {
+                let el = document.getElementById('aether-boost-css');
+                const css = {{encoded}};
+                if (!css) { if (el) el.remove(); return; }
+                if (!el) {
+                    el = document.createElement('style');
+                    el.id = 'aether-boost-css';
+                    (document.head || document.documentElement).appendChild(el);
+                }
+                el.textContent = css;
+            })();
+            """;
+    }
+
+    public static string BuildTabVolumeJs(int percent)
+    {
+        double gain = Math.Clamp(percent, 0, 200) / 100.0;
+        var gStr = gain.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        return $$"""
+            (() => {
+                const g = {{gStr}};
+                const list = document.querySelectorAll('video,audio');
+                for (const m of list) {
+                    if (g <= 1.0) {
+                        m.volume = g;
+                        if (m.__aetherGain) m.__aetherGain.gain.value = 1.0;
+                    } else {
+                        m.volume = 1.0;
+                        try {
+                            if (!m.__aetherCtx) {
+                                const Ctx = window.AudioContext || window.webkitAudioContext;
+                                const ctx = new Ctx();
+                                const src = ctx.createMediaElementSource(m);
+                                const gn = ctx.createGain();
+                                src.connect(gn); gn.connect(ctx.destination);
+                                m.__aetherCtx = ctx; m.__aetherGain = gn;
+                            }
+                            if (m.__aetherCtx.state === 'suspended') m.__aetherCtx.resume();
+                            m.__aetherGain.gain.value = g;
+                        } catch {}
+                    }
+                }
+            })();
+            """;
+    }
+
+    public static string BuildVideoControlOverlayJs()
+    {
+        var lblSpeed = JsonSerializer.Serialize(LocalizationService.T("vid.speed"));
+        var lblLoop = JsonSerializer.Serialize(LocalizationService.T("vid.loop"));
+        var lblPip = JsonSerializer.Serialize(LocalizationService.T("vid.pip"));
+        var lblClose = JsonSerializer.Serialize(LocalizationService.T("btn.close"));
+        return $$"""
+            (() => {
+                const existing = document.getElementById('aether-vid-bar');
+                if (existing) { existing.remove(); return; }
+                const vid = Array.from(document.querySelectorAll('video')).sort((a,b) => (b.clientWidth*b.clientHeight)-(a.clientWidth*a.clientHeight))[0];
+                if (!vid) { alert('Bu sayfada aktif video bulunamadı.'); return; }
+                let loopA = null, loopB = null;
+                if (!vid.__aetherLoopWired) {
+                    vid.__aetherLoopWired = true;
+                    vid.addEventListener('timeupdate', () => {
+                        if (vid.__aetherLoopA != null && vid.__aetherLoopB != null && vid.currentTime >= vid.__aetherLoopB) {
+                            vid.currentTime = vid.__aetherLoopA;
+                        }
+                    });
+                }
+                const bar = document.createElement('div');
+                bar.id = 'aether-vid-bar';
+                bar.style.cssText = 'position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:12px;background:rgba(14,17,26,0.92);color:#e2e8f0;border:1px solid rgba(56,189,248,0.45);box-shadow:0 12px 32px rgba(0,0,0,0.55);backdrop-filter:blur(12px);font:500 12px/1 "Segoe UI",sans-serif;';
+                const mkBtn = (txt, fn) => {
+                    const b = document.createElement('button');
+                    b.textContent = txt;
+                    b.style.cssText = 'background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid rgba(255,255,255,0.12);border-radius:7px;padding:5px 8px;cursor:pointer;font:600 11px/1 "Segoe UI",sans-serif;';
+                    b.onclick = fn;
+                    return b;
+                };
+                const spdLbl = document.createElement('span');
+                spdLbl.textContent = {{lblSpeed}} + ': ' + vid.playbackRate.toFixed(2) + 'x';
+                bar.appendChild(spdLbl);
+                for (const r of [0.5, 1.0, 1.25, 1.5, 2.0, 3.0]) {
+                    bar.appendChild(mkBtn(r + 'x', () => { vid.playbackRate = r; spdLbl.textContent = {{lblSpeed}} + ': ' + r.toFixed(2) + 'x'; }));
+                }
+                const abBtn = mkBtn({{lblLoop}} + ' A', () => {
+                    if (loopA === null) { loopA = vid.currentTime; vid.__aetherLoopA = loopA; abBtn.textContent = {{lblLoop}} + ' B'; }
+                    else if (loopB === null) { loopB = Math.max(loopA + 0.5, vid.currentTime); vid.__aetherLoopB = loopB; abBtn.textContent = {{lblLoop}} + ' ✓'; }
+                    else { loopA = loopB = vid.__aetherLoopA = vid.__aetherLoopB = null; abBtn.textContent = {{lblLoop}} + ' A'; }
+                });
+                bar.appendChild(abBtn);
+                bar.appendChild(mkBtn({{lblPip}}, () => { try { if (document.pictureInPictureElement) document.exitPictureInPicture(); else vid.requestPictureInPicture(); } catch {} }));
+                bar.appendChild(mkBtn('×', () => bar.remove()));
+                document.documentElement.appendChild(bar);
+            })();
+            """;
+    }
+
+    public static (bool Ok, string Message) InstallSiteAsDesktopApp(string url, string title)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                return (false, "Aether.exe bulunamadı.");
+            var safeTitle = string.Concat((string.IsNullOrWhiteSpace(title) ? "Aether Web App" : title).Trim()
+                .Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            if (safeTitle.Length > 48) safeTitle = safeTitle[..48].Trim();
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var lnk = Path.Combine(desktop, $"{safeTitle}.lnk");
+
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return (false, "WScript.Shell başlatılamadı.");
+            var shell = Activator.CreateInstance(shellType)!;
+            var sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, [lnk])!;
+            var scType = sc.GetType();
+            scType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, [exe]);
+            scType.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, [$"--app=\"{url}\" --app-title=\"{safeTitle}\""]);
+            scType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, [Path.GetDirectoryName(exe) ?? ""]);
+            scType.InvokeMember("Description", BindingFlags.SetProperty, null, sc, [$"{safeTitle} (Aether Web App)"]);
+            scType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, [$"{exe},0"]);
+            scType.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+            Marshal.FinalReleaseComObject(sc);
+            Marshal.FinalReleaseComObject(shell);
+            return (true, lnk);
+        }
+        catch (Exception ex) { return (false, ex.Message); }
+    }
+
+    // Multi-Profile Support (--profile=<name>)
+    public static string ActiveProfileName { get; set; } = "Default";
+
+    public static string GetProfilesRoot()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherV2", "profiles");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    public static List<string> ListProfiles()
+    {
+        var list = new List<string> { "Default" };
+        try
+        {
+            foreach (var d in Directory.GetDirectories(GetProfilesRoot()))
+            {
+                var name = Path.GetFileName(d);
+                if (!string.IsNullOrWhiteSpace(name) && !list.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    list.Add(name);
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    public static void LaunchProfile(string profileName)
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+        var clean = string.Concat((profileName ?? "Default").Trim().Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));
+        if (string.IsNullOrWhiteSpace(clean)) clean = "Default";
+        if (!clean.Equals("Default", StringComparison.OrdinalIgnoreCase))
+            Directory.CreateDirectory(Path.Combine(GetProfilesRoot(), clean));
+        Process.Start(new ProcessStartInfo(exe, $"--profile=\"{clean}\"")
+        {
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+            UseShellExecute = true
+        });
+    }
+}

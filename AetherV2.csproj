@@ -12,7 +12,7 @@
     <AssemblyName>Aether</AssemblyName>
     <RootNamespace>AetherV2</RootNamespace>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>2.23.1</Version>
+    <Version>2.27.0</Version>
     <Product>Aether Browser v2</Product>
     <Company>Aether</Company>
     <Description>Aether v2 — Native C# / .NET 9 + Edge WebView2 Desktop Browser</Description>
@@ -21,8 +21,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.0" />
-    <PackageReference Include="LLamaSharp" Version="0.21.0" />
-    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.21.0" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2535,25 +2535,47 @@ public partial class MainWindow
     // ------------------------------------------------------------------
     // #10 Live Tab Hover Thumbnail Preview
     // ------------------------------------------------------------------
+    private CancellationTokenSource? _tabPreviewCts;
+    private BrowserTab? _hoveredPreviewTab;
+
     private async void ShowTabPreview(UIElement target, BrowserTab tab)
     {
         try
         {
+            _tabPreviewCts?.Cancel();
+            _tabPreviewCts = new CancellationTokenSource();
+            var ct = _tabPreviewCts.Token;
+            _hoveredPreviewTab = tab;
+
             TabPreviewTitle.Text = tab.CurrentTitle;
             TabPreviewUrl.Text = tab.CurrentUrl.EndsWith("newtab.html") ? "Aether Hızlı Başlangıç" : tab.CurrentUrl;
             TabPreviewImg.Source = tab.LastThumbnail;
             TabPreviewPopup.PlacementTarget = target;
             TabPreviewPopup.IsOpen = true;
-            if (tab == ActiveTab && !tab.IsSleeping)
+
+            if (tab.IsSleeping) return;
+
+            // Live frame loop while hovering (captures real-time <video> frames even on background tabs!)
+            while (!ct.IsCancellationRequested && TabPreviewPopup.IsOpen && _hoveredPreviewTab == tab && !tab.IsSleeping)
             {
-                var thumb = await tab.CaptureThumbnailAsync();
-                if (TabPreviewPopup.IsOpen && thumb != null) TabPreviewImg.Source = thumb;
+                var (frame, isLiveVideo) = await tab.CaptureLiveHoverFrameAsync();
+                if (ct.IsCancellationRequested || !TabPreviewPopup.IsOpen || _hoveredPreviewTab != tab) break;
+                if (frame != null) TabPreviewImg.Source = frame;
+
+                // Keep streaming live at ~3 FPS if media/video is active; otherwise single fresh capture is enough
+                if (!isLiveVideo && !tab.IsAudible) break;
+                try { await Task.Delay(340, ct); } catch (OperationCanceledException) { break; }
             }
         }
         catch { }
     }
 
-    private void HideTabPreview() => TabPreviewPopup.IsOpen = false;
+    private void HideTabPreview()
+    {
+        _tabPreviewCts?.Cancel();
+        _hoveredPreviewTab = null;
+        TabPreviewPopup.IsOpen = false;
+    }
 
     // ------------------------------------------------------------------
     // #11 Full-Page Screenshot & #19 Offline Archiver (.mhtml / PDF)

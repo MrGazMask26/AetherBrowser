@@ -24,11 +24,57 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.23.1";
+    public const string CurrentReleaseId = "2.27.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.23.1", "2026-12-21", "Aether v2.23.1 — Tam Windows Görev Çubuğu (Taskbar) Entegrasyonu & Jump List", "Güncel",
+        new("2.27.0", "2026-12-22", "Aether v2.27.0 — Yeniden Düzenlenen İnsansı Ayarlar Stüdyosu & %100 16 Dil Eşitliği", "Güncel",
+        [
+            "Sistematik & İnsansı Ayarlar Kategorizasyonu: Ayarlar 4 net grup / 10 düzenli kategoriye ayrıldı; 'Kısayollar ve Hareketler' ayrı bölüm oldu, arama kısayolları (yt/gh/w/tr), çoklu profil yöneticisi ve site izinleri doğrudan Ayarlar'a eklendi.",
+            "%100 16 Dil Tamamlama: Yeni Sekme (RTL + 16 dil), Online AI Stüdyosu butonları, adres çubuğu sağ tık menüsü ve eksik 'menu.new_tab' çevirileri tüm dillerde tamamlandı."
+        ]),
+        new("2.26.0", "2026-12-22", "Aether v2.26.0 — 16 Dünya Dili & Tam Çok Dilli 3D Yenilikler Slaytları", "Önceki",
+        [
+            "16 Dünya Dili Desteği: Türkçe, English, Deutsch, Español, Français, Русский, Português, Italiano, 中文 (简体), 日本語, 한국어, العربية (RTL), हिन्दी, Nederlands, Polski ve Українська dilleri tüm arayüz, menüler, seçim çubuğu, güncelleme bildirimi ve Ayarlar'a eklendi.",
+            "3D Yenilikler Slaytları Tam Dil Uyumu: aether://whatsnew 3D slayt sunumu artık seçili tarayıcı dilini anında takip eder, tüm başlık/buton/etiketler seçili dilde açılır ve sürüm notu metinleri yerel önbellekli otomatik çeviriyle tüm 16 dilde görüntülenir; Ayarlar'da dil değiştirildiğinde açık slayt sekmeleri de anında güncellenir."
+        ]),
+        new("2.25.2", "2026-12-22", "Aether v2.25.2 — Canlı Medya Sekme Önizlemesi (Arka Plan Video Akışı)", "Önceki",
+        [
+            "Canlı Medya Sekme Önizlemesi: Video/medya oynatan bir sekmenin üzerine imleci getirdiğinizde artık eski sabit ekran görüntüsü yerine gerçek zamanlı canlı video karesi (~3 FPS) gösterilir — sekme arka planda olsa bile çalışır, imleci çektiğinizde 0 CPU/GPU ile anında durur."
+        ]),
+        new("2.25.1", "2026-12-22", "Aether v2.25.1 — Ayarlar Sekmesi Kaydırma & Konum Koruma Düzeltmesi", "Önceki",
+        [
+            "Ayarlar Sekmesinde Konum Kaybı Giderildi: Ayarlar sayfasında bir seçenek, liste, tema veya dil değiştirildiğinde artık sayfa başa dönmez; RefreshSettingsTabPreservingStateAsync ile hem bulunduğunuz kategori hem de tam piksel kaydırma konumunuz (scrollTop) anında korunur."
+        ]),
+        new("2.25.0", "2026-12-22", "Aether v2.25.0 — Power Suite (Tam Sayfa Ekran Görüntüsü, Anti-Fingerprinting, Fare Hareketleri, PWA, Boosts & Çoklu Profil)", "Önceki",
+        [
+            "Gelişmiş Ekran Görüntüsü Stüdyosu (Ctrl+Shift+S): Tam kaydırmalı sayfa yakalama, bölge kırpma, kalem/vurgulayıcı/kutu çizimi, geri alma, panoya kopyalama ve PNG kaydetme.",
+            "Gizlilik Kalkanı Paketi: Oturum bazlı Anti-Fingerprinting (Canvas/Audio Farbling), otomatik takip linki temizleyici (utm_*, fbclid, gclid, si) + 'Temiz Bağlantı Kopyala' (Ctrl+Shift+C) ve Merkezi Site İzinleri Yöneticisi.",
+            "Üretkenlik & Kişiselleştirme: Adres çubuğu arama kısayolları (yt, gh, w, tr, r, g, ddg, maps), Fare Hareketleri (sağ tık + sürükle HUD), Site Özel CSS (Arc Boosts • Ctrl+Shift+B), Sekme Sesi (%25–%200) + 'Diğer Sekmeleri Sustur', Masaüstü Uygulaması Kur (PWA), Çoklu Profil, Klavye Kısayolları Düzenleyici ve Evrensel Video Hız/A-B Döngü Çubuğu (Ctrl+Shift+G).",
+            "Güncelleme Bildirimi 6 Dil Düzeltmesi: Üst güncelleme çubuğu, 'Güncelle' butonu ve tam ekran güncelleme bildirimi artık TR/EN/DE/ES/FR/RU dil değişimlerinde anında güncellenir."
+        ]),
+        new("2.24.0", "2026-12-22", "Aether v2.24.0 — Yenilenen Online AI Stüdyosu & Hafif Mimari (Gömülü AI Kaldırıldı)", "Önceki",
+        [
+            "Gömülü LLamaSharp Tamamen Kaldırıldı: Ağır yerel CPU motoru ve LLamaSharp bağımlılıkları projeden tamamen temizlendi — kurulum boyutu ve bellek kullanımı ciddi oranda küçüldü.",
+            "7 Online AI Servisi Tek Estetik Stüdyoda (API'siz): ChatGPT, Google Gemini, Claude, DeepSeek, Perplexity, Grok ve Microsoft Copilot şık sol kenar çubuğundan tek tıkla açılır; Aether oturumunuzu paylaşır, OAuth giriş pencerelerini sorunsuz destekler ve 'Sayfayı Özetle / Ana Noktalar / Türkçeye Çevir / Analiz Et' butonlarıyla açık sekmeyi doğrudan sohbet kutusuna aktarır.",
+            "İsteğe Bağlı API Sohbet Stüdyosu: Üstteki '⚡ API Sohbet' sekmesinden Gemini, Groq, OpenAI/OpenRouter veya Ollama ile şifreli sohbet geçmişi, kod kartları ve persona desteğiyle sohbet edebilirsiniz."
+        ]),
+        new("2.23.4", "2026-12-22", "Aether v2.23.4 — Gömülü Qwen 2.5 Hız Optimizasyonu (5x–10x Daha Hızlı İlk Yanıt)", "Önceki",
+        [
+            "5x–10x Daha Hızlı İlk Yanıt: Normal sohbette her mesajla birlikte 5.500 karakterlik web sayfası gönderimi kapatıldı (hızlı özet/çeviri butonları otomatik dahil eder) ve yerel CPU modu için kompakt sistem istemi (~40 token) eklendi.",
+            "Optimize CPU Çekirdek & Ön-Yükleme: LLamaSharp üretim iş parçacıkları fiziksel çekirdeklere (Threads = çekirdek/2, BatchThreads = tüm çekirdekler), bağlam 2048'e ve bellek haritalama (UseMemorymap) moduna ayarlandı; pencere açılırken hazır model arka planda önceden belleğe yüklenir."
+        ]),
+        new("2.23.3", "2026-12-22", "Aether v2.23.3 — Gömülü Qwen 2.5 7B İndirme Linki & Büyük Model Zaman Aşımı Düzeltmesi", "Önceki",
+        [
+            "Qwen 2.5 7B Tek Dosya GGUF Düzeltmesi: Resmi repoda 2 parçaya bölündüğü için 404 veren Qwen 2.5 7B linki tek parçalı bartowski/Qwen2.5-7B-Instruct-GGUF (4.46 GB, HTTP 200 doğrulandı) kaynağına geçirildi ve indirme zaman aşımı 90 dakikaya çıkarıldı."
+        ]),
+        new("2.23.2", "2026-12-22", "Aether v2.23.2 — %100 API'siz Yapay Zeka Stüdyosu (Gömülü 5 Model + Özel .gguf + Web AI)", "Önceki",
+        [
+            "Gömülü API'siz Yerel AI (Otomatik İndirmeli): Artık 5 hazır Qwen 2.5 GGUF modeli (0.5B Ultra Hızlı 490 MB, 1.5B, 3B, Coder 3B, 7B) ve bilgisayardaki herhangi bir yerel .gguf dosyasını seçme desteği var; ilk mesajda model otomatik inip yanıt üretir.",
+            "Yerleşik Web AI Stüdyosu (API'siz & İndirmesiz): ChatGPT, Google Gemini, Claude, DeepSeek ve Perplexity doğrudan Aether oturumunuzla AI Stüdyosu içinde çalışır; '📄 Sayfayı Özete Gönder' ve '🌐 Sayfayı Çevir' butonları aktif sayfa metnini tek tıkla sohbete aktarır.",
+            "Tamamen API'siz Varsayılan Deneyim: Gömülü AI, Web AI, Ollama ve Çeviri motorlarının tamamı hiçbir API anahtarı gerektirmeden çalışır (API anahtarlı sağlayıcılar isteğe bağlı olarak korunur)."
+        ]),
+        new("2.23.1", "2026-12-21", "Aether v2.23.1 — Tam Windows Görev Çubuğu (Taskbar) Entegrasyonu & Jump List", "Önceki",
         [
             "Görev Çubuğuna Sabitleme & Sıfır Çift İkon: Pencereye System.AppUserModel.ID, RelaunchCommand, RelaunchDisplayName ve RelaunchIcon özellikleri ile Windows Uygulama kaydı (HKCU\\Software\\Classes\\Applications\\Aether.exe) eklendi — görev çubuğuna sabitlendiğinde çift ikon oluşmaz.",
             "Sağ Tık Jump List Menüsü: Görev çubuğundaki Aether simgesine sağ tıkladığınızda Yeni Sekme, Yeni Pencere, Yeni Gizli Pencere, Aether AI Stüdyosu ve Ayarlar tek tıkla açılır.",
@@ -463,43 +509,63 @@ public static class WhatsNewPageGenerator
         var rel = ReleaseHistory.FirstOrDefault(r => !string.IsNullOrWhiteSpace(version) && r.Version.Equals(version, StringComparison.OrdinalIgnoreCase))
                   ?? ReleaseHistory[0];
 
+        var langCode = LocalizationService.CurrentCode;
+        var htmlDir = LocalizationService.IsRtlLanguage(langCode) ? "rtl" : "ltr";
+        var wnTitle = LocalizationService.T("wn.title");
+        var wnBadge = LocalizationService.T("wn.badge");
+        var wnIntroDesc = LocalizationService.T("wn.intro_desc");
+        var wnVerPill = LocalizationService.T("wn.version_pill");
+        var wnFeatPill = LocalizationService.T("wn.features_pill");
+        var wnDeckPill = LocalizationService.T("wn.deck_pill");
+        var wnHlTag = LocalizationService.T("wn.highlight_tag");
+        var wnActPill = LocalizationService.T("wn.active_pill");
+        var wnReadyTag = LocalizationService.T("wn.ready_tag");
+        var wnReadyTitle = LocalizationService.T("wn.ready_title");
+        var wnReadyDesc = LocalizationService.T("wn.ready_desc");
+        var wnOpenSet = LocalizationService.T("wn.open_settings");
+        var wnHappy = LocalizationService.T("wn.happy_browsing");
+        var wnPrev = LocalizationService.T("wn.prev");
+        var wnNext = LocalizationService.T("wn.next");
+        var wnHint = LocalizationService.T("wn.hint");
+
         // Dynamically build 3D slides from the selected release's highlights!
-        var slideEntries = new List<(string Tag, string Title, string Desc, string[] Pills, bool IsFinal)>
+        var slideEntries = new List<(string Tag, string Title, string Desc, string[] Pills, bool IsFinal, bool TranslateBody)>
         {
-            ($"{rel.Date} • {rel.Tag}", $"Aether v{rel.Version} — {rel.Title}",
-             "Bu güncelleme ile gelen tüm yenilikleri 3 boyutlu slaytlar halinde keşfet. Ok tuşları, fare tekerleği veya yan kartlara tıklayarak ilerleyebilirsin.",
-             [$"Sürüm v{rel.Version}", $"{rel.Highlights.Length} Yeni Özellik", "3D Etkileşimli Sunum"], false)
+            ($"{rel.Date} • v{rel.Version}", $"Aether v{rel.Version} — {rel.Title}",
+             wnIntroDesc,
+             [$"{wnVerPill} v{rel.Version}", $"{rel.Highlights.Length} {wnFeatPill}", wnDeckPill], false, false)
         };
 
         for (int i = 0; i < rel.Highlights.Length; i++)
         {
             var h = rel.Highlights[i];
             int colon = h.IndexOf(':');
-            string hTitle = colon > 3 && colon < 64 ? h[..colon].Trim() : $"Yenilik #{i + 1}";
+            string hTitle = colon > 3 && colon < 64 ? h[..colon].Trim() : $"{wnHlTag} #{i + 1}";
             string hDesc = colon > 3 && colon < 64 ? h[(colon + 1)..].Trim() : h;
-            slideEntries.Add(($"v{rel.Version} Yeniliği", hTitle, hDesc, [$"v{rel.Version}", "Aktif & Hazır"], false));
+            slideEntries.Add(($"v{rel.Version} {wnHlTag}", hTitle, hDesc, [$"v{rel.Version}", wnActPill], false, true));
         }
 
-        slideEntries.Add(("Hazırsın", "Aether'ı Şimdi Deneyimle",
-            "Tüm yeni ayarları ve renk şemalarını Ayarlar Stüdyosu'ndan özelleştirebilir, Sürüm Geçmişi sekmesinden diğer sürümlerin 3D slaytlarını da açabilirsin.",
-            ["aether://settings", "aether://whatsnew", $"v{rel.Version}"], true));
+        slideEntries.Add((wnReadyTag, wnReadyTitle, wnReadyDesc,
+            ["aether://settings", "aether://whatsnew", $"v{rel.Version}"], true, false));
 
         var slidesHtmlSb = new StringBuilder();
         int totalSlides = slideEntries.Count;
         for (int i = 0; i < totalSlides; i++)
         {
-            var (tag, title, desc, pills, isFinal) = slideEntries[i];
+            var (tag, title, desc, pills, isFinal, trBody) = slideEntries[i];
             var numStr = $"{i + 1:D2} / {totalSlides:D2}";
             var pillsHtml = string.Join("", pills.Select(p => $"<span class='pill'>{System.Net.WebUtility.HtmlEncode(p)}</span>"));
             var footHtml = isFinal
-                ? "<button class='cta' onclick='openSettings()'>Ayarlar Stüdyosu'nu Aç →</button><span style='font-size:12px;color:var(--muted);'>İyi gezinmeler</span>"
+                ? $"<button class='cta' onclick='openSettings()'>{System.Net.WebUtility.HtmlEncode(wnOpenSet)}</button><span style='font-size:12px;color:var(--muted);'>{System.Net.WebUtility.HtmlEncode(wnHappy)}</span>"
                 : $"<span style='font-size:12px;color:var(--muted);'>Aether v{System.Net.WebUtility.HtmlEncode(rel.Version)}</span>";
+            var trAttrTitle = (i == 0 || trBody) ? " data-tr='1'" : "";
+            var trAttrDesc = trBody ? " data-tr='1'" : "";
             slidesHtmlSb.AppendLine($"""
       <article class="slide" data-idx="{i}">
         <div class="slide-top"><span class="slide-num">{numStr}</span><span class="slide-tag">{System.Net.WebUtility.HtmlEncode(tag)}</span></div>
         <div class="slide-body">
-          <h1 class="slide-title">{System.Net.WebUtility.HtmlEncode(title)}</h1>
-          <p class="slide-desc">{System.Net.WebUtility.HtmlEncode(desc)}</p>
+          <h1 class="slide-title"{trAttrTitle}>{System.Net.WebUtility.HtmlEncode(title)}</h1>
+          <p class="slide-desc"{trAttrDesc}>{System.Net.WebUtility.HtmlEncode(desc)}</p>
           <div class="pills">{pillsHtml}</div>
         </div>
         <div class="slide-foot">{footHtml}</div>
@@ -512,10 +578,10 @@ public static class WhatsNewPageGenerator
 
         var html = $$"""
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="{{langCode}}" dir="{{htmlDir}}">
 <head>
 <meta charset="utf-8"/>
-<title>Aether v{{rel.Version}} — Yenilikler</title>
+<title>Aether v{{rel.Version}} — {{System.Net.WebUtility.HtmlEncode(wnTitle)}}</title>
 <style>
   :root {
     --bg: {{t.Bg}};
@@ -624,7 +690,7 @@ public static class WhatsNewPageGenerator
 <body>
   <header>
     <div style="display:flex;align-items:center;gap:12px;">
-      <div class="badge">AETHER v{{rel.Version}} • YENİLİKLER</div>
+      <div class="badge">AETHER v{{rel.Version}} • {{System.Net.WebUtility.HtmlEncode(wnBadge)}}</div>
       <select onchange="openVersion(this.value)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 10px;font-size:12px;outline:none;cursor:pointer;">
         {{verOptionsHtml}}
       </select>
@@ -639,11 +705,11 @@ public static class WhatsNewPageGenerator
   </div>
 
   <footer>
-    <button class="nav-btn" onclick="step(-1)" title="Önceki (←)">‹</button>
+    <button class="nav-btn" onclick="step(-1)" title="{{System.Net.WebUtility.HtmlEncode(wnPrev)}}">‹</button>
     <div class="dots" id="dots"></div>
-    <button class="nav-btn" onclick="step(1)" title="Sonraki (→)">›</button>
+    <button class="nav-btn" onclick="step(1)" title="{{System.Net.WebUtility.HtmlEncode(wnNext)}}">›</button>
   </footer>
-  <div class="hint">← / → veya fare tekerleği ile slaytları çevir</div>
+  <div class="hint">{{System.Net.WebUtility.HtmlEncode(wnHint)}}</div>
 
   <script>
     const slides = Array.from(document.querySelectorAll('.slide'));
@@ -714,6 +780,36 @@ public static class WhatsNewPageGenerator
     }
 
     go(0);
+
+    // Auto-translate Turkish release notes into any of the 16 selected languages (cached in localStorage!)
+    (async function translateSlidesIfNeeded() {
+      const targetLang = '{{langCode}}';
+      if (!targetLang || targetLang === 'tr') return;
+      const cacheKey = 'aether_wn_tr_{{rel.Version}}_' + targetLang;
+      const els = Array.from(document.querySelectorAll('[data-tr="1"]'));
+      if (els.length === 0) return;
+      try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        if (Array.isArray(cached) && cached.length === els.length) {
+          els.forEach((el, i) => { if (cached[i]) el.textContent = cached[i]; });
+          return;
+        }
+      } catch(_) {}
+      try {
+        const sep = '\n###AETHER###\n';
+        const joined = els.map(e => e.textContent).join(sep);
+        const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=tr&tl=' + encodeURIComponent(targetLang) + '&dt=t&q=' + encodeURIComponent(joined);
+        const resp = await fetch(url);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const full = (data && data[0]) ? data[0].map(p => p[0] || '').join('') : '';
+        const parts = full.split(/\s*###\s*AETHER\s*###\s*/i);
+        if (parts.length === els.length) {
+          els.forEach((el, i) => { if (parts[i] && parts[i].trim()) el.textContent = parts[i].trim(); });
+          try { localStorage.setItem(cacheKey, JSON.stringify(parts.map(x => x.trim()))); } catch(_) {}
+        }
+      } catch(_) {}
+    })();
   </script>
 </body>
 </html>

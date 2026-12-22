@@ -196,7 +196,7 @@ public partial class MainWindow : Window
 
         // Omnibox Context Menu with "Yapıştır ve Git" (Paste & Go)
         var urlCtx = new ContextMenu();
-        var mPasteGo = new MenuItem { Header = "📋 Yapıştır ve Git" };
+        var mPasteGo = new MenuItem { Header = LocalizationService.T("ctx.paste_go") };
         mPasteGo.Click += (_, _) =>
         {
             if (Clipboard.ContainsText())
@@ -205,11 +205,13 @@ public partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(txt)) { ActiveTab?.Navigate(txt); UnfocusUrlBar(); }
             }
         };
-        var mCopyUrl = new MenuItem { Header = "📄 Adresi Kopyala" };
+        var mCopyUrl = new MenuItem { Header = LocalizationService.T("ctx.copy_url") };
         mCopyUrl.Click += (_, _) => { if (!string.IsNullOrEmpty(UrlBox.Text)) Clipboard.SetText(UrlBox.Text); };
-        var mSelAll = new MenuItem { Header = "Tümünü Seç" };
+        var mCleanCopy = new MenuItem { Header = LocalizationService.T("menu.clean_copy") };
+        mCleanCopy.Click += (_, _) => CopyCleanActiveUrl();
+        var mSelAll = new MenuItem { Header = LocalizationService.T("ctx.select_all") };
         mSelAll.Click += (_, _) => { UrlBox.Focus(); UrlBox.SelectAll(); };
-        urlCtx.Items.Add(mPasteGo); urlCtx.Items.Add(mCopyUrl); urlCtx.Items.Add(new Separator()); urlCtx.Items.Add(mSelAll);
+        urlCtx.Items.Add(mPasteGo); urlCtx.Items.Add(mCopyUrl); urlCtx.Items.Add(mCleanCopy); urlCtx.Items.Add(new Separator()); urlCtx.Items.Add(mSelAll);
         UrlBox.ContextMenu = urlCtx;
 
         // User-controlled Live Update Watcher (checks source changes every 2.5s; never force-restarts!)
@@ -828,6 +830,7 @@ public partial class MainWindow : Window
         tab.NativeDownloadStarted += OnTabNativeDownloadStarted;
         tab.SettingsActionReceived += OnTabSettingsAction;
         tab.PeekLinkRequested += OnTabPeekLinkRequested;
+        tab.MouseGestureTriggered += OnTabMouseGesture;
         tab.TranslationStateChanged += OnTabTranslationStateChanged;
         tab.SelectionActionRequested += OnTabSelectionActionRequested;
         tab.LoginSubmitted += OnTabLoginSubmitted;
@@ -855,6 +858,7 @@ public partial class MainWindow : Window
         tab.NativeDownloadStarted -= OnTabNativeDownloadStarted;
         tab.SettingsActionReceived -= OnTabSettingsAction;
         tab.PeekLinkRequested -= OnTabPeekLinkRequested;
+        tab.MouseGestureTriggered -= OnTabMouseGesture;
         tab.TranslationStateChanged -= OnTabTranslationStateChanged;
         tab.SelectionActionRequested -= OnTabSelectionActionRequested;
         tab.LoginSubmitted -= OnTabLoginSubmitted;
@@ -1206,6 +1210,8 @@ public partial class MainWindow : Window
         if (index < 0 || index >= _tabs.Count) return;
         HideTabPreview();
         var prevTab = ActiveTab;
+        if (prevTab != null && prevTab != _tabs[index] && !prevTab.IsSleeping)
+            _ = prevTab.CaptureThumbnailAsync();
         if (prevTab != null && prevTab != _tabs[index] && (_isWebFullscreen || prevTab.IsHtmlFullscreen))
             ExitWebFullscreenIfActive(prevTab);
 
@@ -1307,6 +1313,7 @@ public partial class MainWindow : Window
             LocalizationService.LocalizeWpfTree(TranslatePopup.Child);
             LocalizationService.LocalizeWpfTree(SavePasswordPopup.Child);
             LocalizationService.LocalizeWpfTree(FocusBlockPopup.Child);
+            LocalizationService.LocalizeWpfTree(FullscreenUpdateToastPopup.Child);
 
             MinBtn.ToolTip = LocalizationService.T("tip.min");
             MaxBtn.ToolTip = LocalizationService.T("tip.max");
@@ -1329,7 +1336,13 @@ public partial class MainWindow : Window
             AddTabBtn.ToolTip = LocalizationService.T("tip.addtab");
             TabSearchBtn.ToolTip = LocalizationService.T("tip.tabsearch");
 
-            UpdatePillBtn.Content = LocalizationService.T("btn.update");
+            UpdatePillBtn.Content = _isUpdating ? LocalizationService.T("upd.btn_preparing") : LocalizationService.T("btn.update");
+            UpdatePillBtn.ToolTip = LocalizationService.T("upd.tooltip");
+            UpdateBannerText.Text = _isUpdating ? LocalizationService.T("upd.preparing") : LocalizationService.T("upd.banner_ready");
+            UpdateRestartBtn.Content = LocalizationService.T("upd.btn_restart");
+            UpdateDismissBtn.Content = LocalizationService.T("upd.btn_close");
+            FsUpdateToastTitle.Text = LocalizationService.T("upd.toast_title");
+            FsUpdateToastSub.Text = LocalizationService.T("upd.toast_sub");
             IdmVideoBadgeBtn.Content = LocalizationService.T("btn.idm_download");
             InstallStoreExtBtn.Content = LocalizationService.T("btn.install_ext");
             SplitTabTitleLbl.Text = LocalizationService.T("lbl.splitview");
@@ -2598,6 +2611,34 @@ public partial class MainWindow : Window
         var mMute = new MenuItem { Header = tab.IsMuted ? LocalizationService.T("menu.unmute_tab") : LocalizationService.T("menu.mute_tab") };
         mMute.Click += (_, _) => { tab.SetVolume(tab.VolumePercent, !tab.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); };
         m.Items.Add(mMute);
+
+        var mMuteOthers = new MenuItem { Header = LocalizationService.T("menu.mute_others") };
+        mMuteOthers.Click += (_, _) =>
+        {
+            foreach (var other in _tabs)
+                if (other != tab) other.SetVolume(other.VolumePercent, true);
+            RebuildTabStrips();
+            UpdateVolumeButton();
+        };
+        m.Items.Add(mMuteOthers);
+
+        var mVol = new MenuItem { Header = $"{LocalizationService.T("menu.tab_volume")} ({tab.VolumePercent}%)" };
+        foreach (var pct in new[] { 25, 50, 100, 150, 200 })
+        {
+            var vp = pct;
+            var mi = new MenuItem { Header = $"{vp}%{(tab.VolumePercent == vp ? " ✓" : "")}" };
+            mi.Click += (_, _) => { tab.SetVolume(vp, false); _ = tab.SafeCore?.ExecuteScriptAsync(PowerSuiteService.BuildTabVolumeJs(vp)); UpdateVolumeButton(); };
+            mVol.Items.Add(mi);
+        }
+        m.Items.Add(mVol);
+
+        var mBoost = new MenuItem { Header = LocalizationService.T("menu.site_boost") };
+        mBoost.Click += (_, _) => OpenSiteBoostCss(tab);
+        m.Items.Add(mBoost);
+
+        var mPwa = new MenuItem { Header = LocalizationService.T("menu.install_pwa") };
+        mPwa.Click += (_, _) => InstallActiveSiteAsApp(tab);
+        m.Items.Add(mPwa);
 
         var mSplit = new MenuItem { Header = LocalizationService.T("menu.split_view") };
         mSplit.Click += (_, _) => OpenInSplitView(tab.CurrentUrl);
@@ -6240,6 +6281,35 @@ public partial class MainWindow : Window
         AddNewTab(settingsUri, switchTo: true);
     }
 
+    private async Task RefreshSettingsTabPreservingStateAsync(BrowserTab? targetTab, string? extraQuery = null)
+    {
+        var t = targetTab ?? ActiveTab;
+        if (t == null) return;
+        string sec = "";
+        int scrollY = 0;
+        try
+        {
+            if (t.SafeCore != null)
+            {
+                var raw = await t.SafeCore.ExecuteScriptAsync("window.__getSettingsViewState ? window.__getSettingsViewState() : ''");
+                var unescaped = JsonSerializer.Deserialize<string>(raw ?? "\"\"") ?? "";
+                if (!string.IsNullOrWhiteSpace(unescaped))
+                {
+                    using var doc = JsonDocument.Parse(unescaped);
+                    if (doc.RootElement.TryGetProperty("sec", out var sp)) sec = sp.GetString() ?? "";
+                    if (doc.RootElement.TryGetProperty("y", out var yp)) scrollY = yp.GetInt32();
+                }
+            }
+        }
+        catch { }
+
+        var baseUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings);
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var q = string.IsNullOrWhiteSpace(extraQuery) ? $"t={ts}" : $"{extraQuery}&t={ts}";
+        var hash = string.IsNullOrWhiteSpace(sec) ? "" : $"#sec={Uri.EscapeDataString(sec)}&y={scrollY}";
+        t.Navigate($"{baseUri}?{q}{hash}");
+    }
+
     private async void OnTabSettingsAction(BrowserTab tab, string rawJson)
     {
         try
@@ -6377,8 +6447,10 @@ public partial class MainWindow : Window
                     case "cookieBannerBlocker": d.CookieBannerBlocker = val.GetBoolean(); break;
                     case "sponsorBlockEnabled": d.SponsorBlockEnabled = val.GetBoolean(); break;
                     case "autoGameModeEnabled": d.AutoGameModeEnabled = val.GetBoolean(); break;
-                    case "stripTrackingParams": d.StripTrackingParams = val.GetBoolean(); break;
-                    case "antiFingerprint": d.AntiFingerprint = val.GetBoolean(); break;
+                    case "stripTrackingParams": d.StripTrackingParams = val.GetBoolean(); d.CleanTrackingUrlsEnabled = d.StripTrackingParams; break;
+                    case "antiFingerprint": d.AntiFingerprint = val.GetBoolean(); d.AntiFingerprintingEnabled = d.AntiFingerprint; break;
+                    case "mouseGesturesEnabled": d.MouseGesturesEnabled = val.GetBoolean(); break;
+                    case "tabHoverPreviewEnabled": d.TabHoverPreviewEnabled = val.GetBoolean(); d.ShowTabHoverPreview = d.TabHoverPreviewEnabled; break;
                     case "offerSavePasswords": d.OfferSavePasswords = val.GetBoolean(); break;
                     case "blockAutoplay": d.BlockAutoplay = val.GetBoolean(); break;
                     case "forceDarkModeGlobal":
@@ -6498,7 +6570,7 @@ public partial class MainWindow : Window
                 }
                 App.Settings.Save();
                 SleepIdleTabs();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "add_never_sleep_domain")
             {
@@ -6510,7 +6582,7 @@ public partial class MainWindow : Window
                     App.Settings.Data.NeverSleepDomains.Add(rawDom);
                     App.Settings.Save();
                 }
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "remove_never_sleep_domain")
             {
@@ -6545,7 +6617,7 @@ public partial class MainWindow : Window
                 App.Settings.Save();
                 ShieldsService.LoadCachedLists();
                 UpdateShieldsButton();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "sync_ublock")
             {
@@ -6553,7 +6625,7 @@ public partial class MainWindow : Window
                 await ContentFilterEngine.SyncBraveScriptletsAsync(App.Settings.ProfileDir, force: true);
                 foreach (var tabItem in _tabs) _ = tabItem.RefreshContentFilterScriptAsync();
                 UpdateShieldsButton();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
                 MessageBox.Show(report.Summary, "🛡 Aether Kalkan Listeleri");
             }
             else if (action == "clear_browsing_data")
@@ -6639,7 +6711,7 @@ public partial class MainWindow : Window
                     App.Settings.Save();
                     RefreshOpenNewTabs();
                     if (root.TryGetProperty("fromSettings", out var fs) && fs.GetBoolean())
-                        ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                        _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "sd_remove")
@@ -6652,7 +6724,7 @@ public partial class MainWindow : Window
                     App.Settings.Save();
                     RefreshOpenNewTabs();
                     if (root.TryGetProperty("fromSettings", out var fs) && fs.GetBoolean())
-                        ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                        _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "sd_move")
@@ -6669,7 +6741,7 @@ public partial class MainWindow : Window
                     list.Insert(target, item);
                     App.Settings.Save();
                     RefreshOpenNewTabs();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "wp_add")
@@ -6686,7 +6758,7 @@ public partial class MainWindow : Window
                     App.Settings.Data.WebPanels.Add(new WebPanelItem { Name = rawName, Icon = string.IsNullOrWhiteSpace(rawIcon) ? "🌐" : rawIcon, Url = rawUrl, MobileMode = mob, ZoomPercent = 100 });
                     App.Settings.Save();
                     foreach (var w in App.OpenWindows) w.RebuildWebPanelSwitcher();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "wp_remove")
@@ -6696,7 +6768,7 @@ public partial class MainWindow : Window
                 {
                     DeleteWebPanel(idx);
                     foreach (var w in App.OpenWindows) if (w != this) w.RebuildWebPanelSwitcher();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "wp_move")
@@ -6705,7 +6777,7 @@ public partial class MainWindow : Window
                 int delta = root.TryGetProperty("delta", out var dp) && dp.TryGetInt32(out var dv) ? dv : 0;
                 MoveWebPanel(idx, delta);
                 foreach (var w in App.OpenWindows) if (w != this) w.RebuildWebPanelSwitcher();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "wp_toggle_mobile")
             {
@@ -6718,7 +6790,7 @@ public partial class MainWindow : Window
                     if (_webPanelTabs.TryGetValue(item.Url, out var wpTab))
                         wpTab.SetMobileUserAgent(item.MobileMode, reloadIfReady: true);
                     UpdateWebPanelToolbarState();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "add_wallpaper_item")
@@ -6743,7 +6815,7 @@ public partial class MainWindow : Window
                     App.Settings.Data.ActiveWallpaperId = item.Id;
                     App.Settings.Save();
                     RefreshOpenNewTabs();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "scan_wallpaper_engine")
@@ -6760,7 +6832,7 @@ public partial class MainWindow : Window
                 }
                 App.Settings.Save();
                 if (added > 0)
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 MessageBox.Show(
                     found.Count == 0
                         ? "Bilgisayarda Steam Wallpaper Engine atölye klasörü (431960) veya uyumlu Video/Web duvar kağıdı bulunamadı.\nİstersen 'Video / HTML / Resim Ekle' ile herhangi bir yerel sahne ekleyebilirsin."
@@ -6781,7 +6853,7 @@ public partial class MainWindow : Window
                 if (App.Settings.Data.ActiveWallpaperId == id) App.Settings.Data.ActiveWallpaperId = "";
                 App.Settings.Save();
                 RefreshOpenNewTabs();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "cycle_wallpaper_next")
             {
@@ -6848,7 +6920,23 @@ public partial class MainWindow : Window
             {
                 App.Settings.Data.CustomShortcuts.Clear();
                 App.Settings.Save();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
+            }
+            else if (action == "open_search_keywords")
+            {
+                new SearchKeywordsWindow { Owner = this }.ShowDialog();
+            }
+            else if (action == "open_site_permissions")
+            {
+                OpenSitePermissionsManager();
+            }
+            else if (action == "open_keybindings_editor")
+            {
+                new KeybindingsEditorWindow { Owner = this }.ShowDialog();
+            }
+            else if (action == "open_profile_switcher")
+            {
+                new ProfileSwitcherWindow { Owner = this }.ShowDialog();
             }
             else if (action == "open_whatsnew")
             {
@@ -6886,7 +6974,6 @@ public partial class MainWindow : Window
                 App.Settings.Save();
                 App.Settings.WriteSpeedDialHtml();
                 var settingsUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings);
-                var bustUri = $"{settingsUri}?lang={LocalizationService.CurrentCode}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
                 foreach (var w in App.OpenWindows.ToList())
                 {
                     w.ApplyUiLanguage();
@@ -6894,14 +6981,16 @@ public partial class MainWindow : Window
                     foreach (var t in w._tabs.ToList())
                     {
                         if (t.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
-                            t.Navigate(bustUri);
+                            _ = w.RefreshSettingsTabPreservingStateAsync(t, $"lang={LocalizationService.CurrentCode}");
+                        else if (t.CurrentUrl.Contains("whatsnew", StringComparison.OrdinalIgnoreCase))
+                            t.Navigate($"{WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings)}?lang={LocalizationService.CurrentCode}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
                     }
                 }
                 ShowQuickToast(LocalizationService.T("toast.lang_changed"));
             }
             else if (action == "open_settings_page")
             {
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "add_keyword_engine")
             {
@@ -6914,7 +7003,7 @@ public partial class MainWindow : Window
                     App.Settings.Data.KeywordSearchEngines.RemoveAll(k => k.Keyword.Equals(kw, StringComparison.OrdinalIgnoreCase));
                     App.Settings.Data.KeywordSearchEngines.Add(new KeywordEngineItem { Keyword = kw, Name = string.IsNullOrWhiteSpace(name) ? kw : name, UrlTemplate = tpl });
                     App.Settings.Save();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "remove_keyword_engine")
@@ -6937,7 +7026,7 @@ public partial class MainWindow : Window
                     App.Settings.Save();
                     App.Settings.WriteSpeedDialHtml();
                     RefreshOpenNewTabs();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "pick_wallpaper_file")
@@ -6954,7 +7043,7 @@ public partial class MainWindow : Window
                     App.Settings.Save();
                     App.Settings.WriteSpeedDialHtml();
                     RefreshOpenNewTabs();
-                    ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                    _ = RefreshSettingsTabPreservingStateAsync(tab);
                 }
             }
             else if (action == "export_style_profile")
@@ -7014,7 +7103,7 @@ public partial class MainWindow : Window
                         App.Settings.Save();
                         App.ApplyTheme(cfg.Theme);
                         ApplyAestheticPreferences();
-                        ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                        _ = RefreshSettingsTabPreservingStateAsync(tab);
                         App.ActivityLog.Log("SYS", "SUCCESS", $"Stil profili içe aktarıldı: {dlg.FileName}");
                     }
                     catch (Exception ex) { MessageBox.Show($"Profil okunamadı: {ex.Message}", "Stil Profili"); }
@@ -7045,7 +7134,7 @@ public partial class MainWindow : Window
                 RefreshOpenNewTabs();
                 App.ApplyTheme(name);
                 ApplyAestheticPreferences();
-                ActiveTab?.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "create_custom_theme")
             {
@@ -7065,7 +7154,7 @@ public partial class MainWindow : Window
                 App.Settings.Save();
                 App.ApplyTheme(name);
                 ApplyAestheticPreferences();
-                tab.Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _ = RefreshSettingsTabPreservingStateAsync(tab);
             }
             else if (action == "export_theme")
             {
@@ -7370,7 +7459,16 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("📝", "Notlar & Çevrimdışı Okuma Listesi", "Markdown notlar + arşivlenmiş sayfalar", "action", () => OpenNotes_Click(this, new RoutedEventArgs())));
         items.Add(new PaletteItem("📦", "Chrome/Brave İçe Aktar & E2EE Yedekle", "Yer imi aktar + şifreli .aetherbackup", "action", OpenImportAndBackup));
         items.Add(new PaletteItem("📡", "RSS / Atom Haber & Manga Takipçisi", "Canlı akış okuyucu", "action", () => OpenRss_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("🤖", "İsteğe Bağlı Yerel AI Yardımcı (Ollama)", "Sayfayı yerel AI ile özetle", "action", () => OpenAi_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("✦", "Aether AI Stüdyosu (ChatGPT / Gemini / Claude / DeepSeek)", "Online AI servisleri ve sayfa özeti", "action", () => OpenAi_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("📸", LocalizationService.T("ss.title") + " (Full-Page)", "Tam sayfa ekran görüntüsü, kırp ve çiz (Ctrl+Shift+S)", "action", () => _ = OpenScreenshotStudioAsync(fullPage: true)));
+        items.Add(new PaletteItem("✦", LocalizationService.T("boost.title"), "Aktif site için kalıcı özel CSS (Ctrl+Shift+B)", "action", () => { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); }));
+        items.Add(new PaletteItem("🛡", LocalizationService.T("perm.title"), "Kamera, mikrofon, konum ve parmak izi koruması", "action", OpenSitePermissionsManager));
+        items.Add(new PaletteItem("⚡", LocalizationService.T("kw.title"), "yt / gh / w / tr adres çubuğu arama kısayolları", "action", () => new SearchKeywordsWindow { Owner = this }.ShowDialog()));
+        items.Add(new PaletteItem("⌨", LocalizationService.T("kb.title"), "Tarayıcı klavye kısayollarını özelleştir", "action", () => new KeybindingsEditorWindow { Owner = this }.ShowDialog()));
+        items.Add(new PaletteItem("👤", LocalizationService.T("prof.title"), "İş / Kişisel / Misafir profil değiştir", "action", () => new ProfileSwitcherWindow { Owner = this }.ShowDialog()));
+        items.Add(new PaletteItem("🎬", LocalizationService.T("kb.video_controls"), "0.5x–3x hız, A-B döngü ve PiP çubuğu", "action", () => ActiveTab?.ToggleVideoControlOverlay()));
+        items.Add(new PaletteItem("📱", LocalizationService.T("menu.install_pwa"), "Aktif siteyi masaüstü uygulaması olarak kur", "action", () => { if (ActiveTab != null) InstallActiveSiteAsApp(ActiveTab); }));
+        items.Add(new PaletteItem("🧹", LocalizationService.T("menu.clean_copy"), "UTM/fbclid olmadan temiz link kopyala (Ctrl+Shift+C)", "action", CopyCleanActiveUrl));
         items.Add(new PaletteItem("🧊", "Oturumu Paket Olarak Dondur", "Açık sekmeleri isimle arşivle", "action", SaveNamedSessionSnapshot));
         items.Add(new PaletteItem("◈", "Okuyucu Modu (F9)", "Sayfayı reklamsız, temiz makale düzenine çevir", "action", () => { if (ActiveTab != null) _ = ActiveTab.ToggleReaderModeAsync(); }));
         items.Add(new PaletteItem("◈", "Sekme & Kapatılan Sekme Ara (Ctrl+Shift+A)", "Açık ve son kapatılan 25 sekmede anında ara", "action", OpenTabAndClosedSearchDialog));
@@ -8340,6 +8438,10 @@ public partial class MainWindow : Window
             if (key == Key.Y) { Translate_Click(this, dummyArgs); return true; }
             if (key == Key.L) { LockBrowser(); return true; }
             if (key == Key.O) { OpenAi_Click(this, dummyArgs); return true; }
+            if (key == Key.S) { _ = OpenScreenshotStudioAsync(fullPage: true); return true; }
+            if (key == Key.B) { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true; }
+            if (key == Key.C) { CopyCleanActiveUrl(); return true; }
+            if (key == Key.G) { ActiveTab?.ToggleVideoControlOverlay(); return true; }
             if (key == Key.V) { OpenClipboardHistory(); return true; }
             if (key == Key.F) { _ = CaptureActiveVideoFrameAsync(); return true; }
             if (key == Key.R) { ActiveTab?.HardReload(); return true; }
@@ -8535,8 +8637,8 @@ public partial class MainWindow : Window
         var stageDir = Path.Combine(src, "bin", "UpdateStage");
 
         _isUpdating = true;
-        UpdateBannerText.Text = "Güncelleme arka planda hazırlanıyor (gezinmeye devam edebilirsin)...";
-        UpdatePillBtn.Content = "Hazırlanıyor...";
+        UpdateBannerText.Text = LocalizationService.T("upd.preparing");
+        UpdatePillBtn.Content = LocalizationService.T("upd.btn_preparing");
         UpdatePillBtn.IsEnabled = false;
 
         try
@@ -8573,8 +8675,8 @@ public partial class MainWindow : Window
             if (!ok)
             {
                 _isUpdating = false;
-                UpdateBannerText.Text = "Aether için yeni bir sürüm hazır.";
-                UpdatePillBtn.Content = "Güncelle";
+                UpdateBannerText.Text = LocalizationService.T("upd.banner_ready");
+                UpdatePillBtn.Content = LocalizationService.T("btn.update");
                 UpdatePillBtn.IsEnabled = true;
                 MessageBox.Show($"Güncelleme derlenemedi:\n{errText}", "Güncelleme Hatası");
                 return;
@@ -8607,8 +8709,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             _isUpdating = false;
-            UpdateBannerText.Text = "Aether için yeni bir sürüm hazır.";
-            UpdatePillBtn.Content = "Güncelle";
+            UpdateBannerText.Text = LocalizationService.T("upd.banner_ready");
+            UpdatePillBtn.Content = LocalizationService.T("btn.update");
             UpdatePillBtn.IsEnabled = true;
             MessageBox.Show($"Güncelleme başlatılamadı: {ex.Message}", "Güncelleme Hatası");
         }
@@ -8689,8 +8791,73 @@ public partial class MainWindow : Window
                 case "settings": OpenSettingsTab(); return true;
                 case "toggle_sidebar": SidebarToggleBtn_Click(sender, e); return true;
                 case "sleep_bg_tabs": SleepAllBackgroundTabs(); return true;
+                case "screenshot": _ = OpenScreenshotStudioAsync(fullPage: true); return true;
+                case "ai_studio": OpenAi_Click(this, new RoutedEventArgs()); return true;
+                case "video_controls": ActiveTab?.ToggleVideoControlOverlay(); return true;
+                case "site_boost": if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true;
+                case "clean_copy": CopyCleanActiveUrl(); return true;
             }
         }
         return false;
+    }
+
+    // ── v2.25.0 Power Suite Handlers ──────────────────────────────────────────
+    private void OnTabMouseGesture(BrowserTab tab, string gesture)
+    {
+        if (tab != ActiveTab) return;
+        switch (gesture)
+        {
+            case "L": tab.GoBack(); break;
+            case "R": tab.GoForward(); break;
+            case "DR":
+                int idx = _tabs.IndexOf(tab);
+                if (idx >= 0) CloseTab(idx);
+                break;
+            case "UD": tab.Reload(); break;
+        }
+    }
+
+    private void CopyCleanActiveUrl()
+    {
+        var raw = ActiveTab?.CurrentUrl;
+        if (string.IsNullOrWhiteSpace(raw)) raw = UrlBox.Text;
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        var clean = PowerSuiteService.CleanTrackingParams(raw);
+        try
+        {
+            Clipboard.SetText(clean);
+            ShowQuickToast(LocalizationService.T("toast.clean_copied"));
+        }
+        catch { }
+    }
+
+    private async Task OpenScreenshotStudioAsync(bool fullPage)
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        var bmp = await tab.CaptureScreenshotAsync(fullPage);
+        if (bmp == null) return;
+        new ScreenshotStudioWindow(bmp, tab.CurrentTitle) { Owner = this }.Show();
+    }
+
+    private void OpenSiteBoostCss(BrowserTab tab)
+    {
+        if (!Uri.TryCreate(tab.CurrentUrl, UriKind.Absolute, out var u) || string.IsNullOrWhiteSpace(u.Host)) return;
+        new SiteBoostCssWindow(u.Host, css => tab.ApplyCustomCssLive(css)) { Owner = this }.ShowDialog();
+    }
+
+    private void OpenSitePermissionsManager()
+    {
+        string? host = null;
+        if (ActiveTab != null && Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u))
+            host = u.Host;
+        new SitePermissionsManagerWindow(host) { Owner = this }.ShowDialog();
+    }
+
+    private void InstallActiveSiteAsApp(BrowserTab tab)
+    {
+        if (string.IsNullOrWhiteSpace(tab.CurrentUrl) || !tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+        var (ok, msg) = PowerSuiteService.InstallSiteAsDesktopApp(tab.CurrentUrl, tab.CurrentTitle);
+        ShowQuickToast(ok ? LocalizationService.T("toast.pwa_installed") : $"⚠ {msg}");
     }
 }

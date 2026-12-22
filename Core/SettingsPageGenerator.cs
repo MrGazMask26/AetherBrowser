@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -31,6 +31,7 @@ public static class SettingsPageGenerator
             tabCloseBehavior = d.TabCloseBehavior,
             tabAccentLine = d.TabAccentLine,
             showTabHoverPreview = d.ShowTabHoverPreview,
+            mouseGesturesEnabled = d.MouseGesturesEnabled,
             verticalTabsWidth = d.VerticalTabsWidth,
             autoHideTopChrome = d.AutoHideTopChrome,
             defaultPageZoom = d.DefaultPageZoom,
@@ -199,7 +200,7 @@ public static class SettingsPageGenerator
 
         var html = $$"""
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="{{LocalizationService.CurrentCode}}" dir="{{(LocalizationService.IsRtlLanguage() ? "rtl" : "ltr")}}">
 <head>
 <meta charset="utf-8"/>
 <title>{{WebUtility.HtmlEncode(LocalizationService.T("set.title"))}}</title>
@@ -456,8 +457,9 @@ public static class SettingsPageGenerator
     <button class="nav-btn" data-sec="atmosphere" onclick="showTab('atmosphere', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.atmosphere"))}}</button>
     <button class="nav-btn" data-sec="newtab" onclick="showTab('newtab', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.newtab"))}}</button>
 
-    <div class="nav-group-lbl">Gezinme &amp; Medya</div>
+    <div class="nav-group-lbl">Gezinme, Kısayollar &amp; Medya</div>
     <button class="nav-btn" data-sec="startup" onclick="showTab('startup', this)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.startup"))}}</button>
+    <button class="nav-btn" data-sec="controls" onclick="showTab('controls', this)"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.controls"))}}</button>
     <button class="nav-btn" data-sec="media" onclick="showTab('media', this)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.media"))}}</button>
 
     <div class="nav-group-lbl">Güvenlik &amp; Gizlilik</div>
@@ -499,7 +501,7 @@ public static class SettingsPageGenerator
             <b>{{WebUtility.HtmlEncode(LocalizationService.T("set.lang.title"))}}</b>
             <span>{{WebUtility.HtmlEncode(LocalizationService.T("set.lang.desc"))}}</span>
           </div>
-          <select id="uiLangSelect" onchange="send('set_ui_language', { value: this.value })" style="min-width:210px;">
+          <select id="uiLangSelect" onchange="send('set_ui_language', { value: this.value })" style="min-width:230px;">
             <option value="auto">Otomatik / Auto (Windows)</option>
             <option value="tr">Türkçe (Turkish)</option>
             <option value="en">English</option>
@@ -507,6 +509,16 @@ public static class SettingsPageGenerator
             <option value="es">Español (Spanish)</option>
             <option value="fr">Français (French)</option>
             <option value="ru">Русский (Russian)</option>
+            <option value="pt">Português (Portuguese)</option>
+            <option value="it">Italiano (Italian)</option>
+            <option value="zh">中文 (简体 • Chinese)</option>
+            <option value="ja">日本語 (Japanese)</option>
+            <option value="ko">한국어 (Korean)</option>
+            <option value="ar">العربية (Arabic)</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+            <option value="nl">Nederlands (Dutch)</option>
+            <option value="pl">Polski (Polish)</option>
+            <option value="uk">Українська (Ukrainian)</option>
           </select>
         </div>
       </div>
@@ -729,9 +741,19 @@ public static class SettingsPageGenerator
         <div class="row"><div class="row-info"><b>🔊 Ses / Hız / EQ Butonu</b></div><div id="tgShowVol" class="toggle" onclick="toggleBool('showVolumeBtn', this)"></div></div>
         <div class="row"><div class="row-info"><b>📥 Medya Merkezi Butonu</b></div><div id="tgShowMediaPanel" class="toggle" onclick="toggleBool('showMediaPanelBtn', this)"></div></div>
       </div>
+    </section>
+
+    <!-- 2B. SHORTCUTS & MOUSE GESTURES -->
+    <section id="sec-controls" class="section">
+      <div class="sec-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.controls"))}}</div>
+      <div class="sec-sub">Sağ tık fare hareketlerini, klavye kısayollarını ve hızlı gezinme kontrollerini tek yerden yönetin.</div>
 
       <div class="card">
         <h3>Sağ Tık Fare Hareketleri (Mouse Gestures)</h3>
+        <div class="row">
+          <div class="row-info"><b>Fare Hareketlerini Etkinleştir</b><span>Sağ tık basılı tutup sürükleyerek geri/ileri/kapat/yenile yapın</span></div>
+          <div id="tgMouseGestures" class="toggle" onclick="toggleBool('mouseGesturesEnabled', this)"></div>
+        </div>
         <div class="row"><div class="row-info"><b>← Sola Çekme</b></div><div class="seg-row" id="gestLeftSeg"></div></div>
         <div class="row"><div class="row-info"><b>→ Sağa Çekme</b></div><div class="seg-row" id="gestRightSeg"></div></div>
         <div class="row"><div class="row-info"><b>↓ Aşağı Çekme</b></div><div class="seg-row" id="gestDownSeg"></div></div>
@@ -739,10 +761,13 @@ public static class SettingsPageGenerator
       </div>
 
       <div class="card">
-        <h3>Görsel Klavye Kısayolu (Hotkey) Kaydedicisi</h3>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <span style="color:var(--muted);font-size:12px;">Herhangi bir kısayol kutusuna tıkla ve istediğin tuş kombinasyonuna (örn: Alt+T, Ctrl+Shift+Q, F2) bas.</span>
-          <button class="action-btn" onclick="send('reset_custom_shortcuts')">Varsayılanlara Sıfırla</button>
+        <h3>Klavye Kısayolları</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <span style="color:var(--muted);font-size:12px;">Herhangi bir kısayol kutusuna tıklayıp tuş kombinasyonuna basın veya gelişmiş düzenleyiciyi açın.</span>
+          <div style="display:flex;gap:6px;">
+            <button class="action-btn primary" onclick="send('open_keybindings_editor')">⌨ Gelişmiş Kısayollar</button>
+            <button class="action-btn" onclick="send('reset_custom_shortcuts')">Varsayılanlara Sıfırla</button>
+          </div>
         </div>
         <div id="hotkeyRecorderBox"></div>
       </div>
@@ -944,12 +969,20 @@ public static class SettingsPageGenerator
       </div>
 
       <div class="card">
-        <h3>Varsayılan Arama Motoru</h3>
-        <div class="seg-row" id="engineSeg"></div>
+        <h3>Varsayılan Arama Motoru &amp; Hızlı Kısayollar</h3>
+        <div class="seg-row" id="engineSeg" style="margin-bottom:10px;"></div>
+        <div class="row">
+          <div class="row-info"><b>Arama Kısayolları (yt, gh, w, tr, maps)</b><span>Adres çubuğunda kısayol + boşluk ile doğrudan site içi arama yapın</span></div>
+          <button class="action-btn" onclick="send('open_search_keywords')">⚡ Kısayolları Yönet</button>
+        </div>
       </div>
 
       <div class="card">
-        <h3>Windows Varsayılan Tarayıcı</h3>
+        <h3>Çoklu Profil &amp; Windows Varsayılan Tarayıcı</h3>
+        <div class="row">
+          <div class="row-info"><b>Tarayıcı Profilleri (İş / Kişisel / Misafir)</b><span>Ayrı yer imi, geçmiş ve ayarlara sahip profiller oluşturun veya geçiş yapın</span></div>
+          <button class="action-btn" onclick="send('open_profile_switcher')">👤 Profilleri Yönet</button>
+        </div>
         <div class="row">
           <div class="row-info"><b>Aether v2'yi Varsayılan Tarayıcı Yap</b><span>Windows HTTP/HTTPS bağlantılarını Aether v2 ile açar</span></div>
           <button class="action-btn primary" onclick="send('register_default_browser')">Varsayılan Yap</button>
@@ -1051,6 +1084,7 @@ public static class SettingsPageGenerator
         <div class="row">
           <div class="row-info"><b>Güç Araçları &amp; Stüdyolar</b><span>Eklentiler, Şifre Kasası, UserScript, İçe Aktarma &amp; E2EE Bulut Sync</span></div>
           <div class="seg-row">
+            <button class="action-btn" onclick="send('open_site_permissions')">🛡 Site İzinleri &amp; Parmak İzi</button>
             <button class="action-btn" onclick="send('open_extensions')">🧩 Eklentiler</button>
             <button class="action-btn" onclick="send('open_vault')">🔐 Şifre Kasası</button>
             <button class="action-btn" onclick="send('open_userscripts')">📜 UserScripts</button>
@@ -1533,7 +1567,7 @@ public static class SettingsPageGenerator
     ['tgEcoMode', 'ecoMode'], ['tgAutoSuspend', 'autoSuspendBackgroundTabs'], ['tgSuspendMin', 'suspendOnMinimize'], ['tgAutoGameMode', 'autoGameModeEnabled'],
     ['tgBackFwd', 'showBackForwardBtns'], ['tgReload', 'showReloadBtn'],
     ['tgTransBtn', 'showTranslateBtn'], ['tgStarBtn', 'showStarBtn'], ['tgWsBtn', 'showWorkspaceBtn'],
-    ['tgHoverPrev', 'showTabHoverPreview'], ['tgAutoHideTop', 'autoHideTopChrome'],
+    ['tgHoverPrev', 'showTabHoverPreview'], ['tgAutoHideTop', 'autoHideTopChrome'], ['tgMouseGestures', 'mouseGesturesEnabled'],
     ['tgSlimSb', 'customSlimScrollbar'], ['tgSelBar', 'selectionMiniToolbar'],
     ['tgAutoPip', 'autoPipOnTabSwitch'], ['tgHoverZoom', 'hoverZoomEnabled'],
     ['tgClkSec', 'newTabClockSeconds'], ['tgClkDate', 'newTabShowDate'], ['tgTileFav', 'newTabUseFavicons'], ['tgParallax', 'newTabParallax'],
@@ -2141,8 +2175,13 @@ public static class SettingsPageGenerator
     });
   })();
 
-  // Live Cross-Section Settings Search (Turkish-aware normalization + Ctrl+F hook)
+  // Live Cross-Section Settings Search + Exact Section & Scroll Position Preservation
   let _lastActiveTabId = 'appearance';
+  const _mainScroller = document.querySelector('main');
+  window.__getSettingsViewState = function() {
+    const y = Math.round((_mainScroller && _mainScroller.scrollTop > 0) ? _mainScroller.scrollTop : (window.scrollY || document.documentElement.scrollTop || 0));
+    return JSON.stringify({ sec: _lastActiveTabId || 'appearance', y });
+  };
   const _origShowTab = typeof showTab === 'function' ? showTab : null;
   if (_origShowTab) {
     window.showTab = function(id, btn) {
@@ -2156,13 +2195,33 @@ public static class SettingsPageGenerator
       _origShowTab(id, btn);
     };
     try {
-      const savedSec = sessionStorage.getItem('aether_settings_sec');
+      const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+      const savedSec = hashParams.get('sec') || sessionStorage.getItem('aether_settings_sec');
+      const savedY = parseInt(hashParams.get('y') || sessionStorage.getItem('aether_settings_y') || '0', 10) || 0;
       if (savedSec && savedSec !== 'appearance') {
         const savedBtn = document.querySelector(`.nav-btn[data-sec="${savedSec}"]`);
         if (savedBtn) window.showTab(savedSec, savedBtn);
       }
+      if (savedY > 0) {
+        requestAnimationFrame(() => {
+          if (_mainScroller) _mainScroller.scrollTop = savedY;
+          window.scrollTo(0, savedY);
+          setTimeout(() => {
+            if (_mainScroller) _mainScroller.scrollTop = savedY;
+            window.scrollTo(0, savedY);
+          }, 60);
+        });
+      }
     } catch(_) {}
   }
+  const _saveScrollPos = () => {
+    try {
+      const y = Math.round((_mainScroller && _mainScroller.scrollTop > 0) ? _mainScroller.scrollTop : (window.scrollY || 0));
+      sessionStorage.setItem('aether_settings_y', String(y));
+    } catch(_) {}
+  };
+  if (_mainScroller) _mainScroller.addEventListener('scroll', _saveScrollPos, { passive: true });
+  window.addEventListener('scroll', _saveScrollPos, { passive: true });
   function normTr(s) {
     return (s || '').toLowerCase()
       .replace(/ı/g, 'i').replace(/İ/g, 'i').replace(/ş/g, 's')
@@ -2260,6 +2319,55 @@ public static class SettingsPageGenerator
     STATE.gitHubUpdateRepo = val;
     send('save_and_check_github_update', { value: val });
   };
+
+  // Auto-translate Settings UI into any of the 10 extended world languages (pt/it/zh/ja/ko/ar/hi/nl/pl/uk) with localStorage cache
+  (async function translateExtendedWorldLanguage() {
+    const lang = (document.documentElement.lang || 'tr').toLowerCase();
+    if (['tr','en','de','es','fr','ru'].includes(lang)) return;
+    const cacheKey = 'aether_set_world_' + lang + '_v1';
+    let dict = {};
+    try { dict = JSON.parse(localStorage.getItem(cacheKey) || '{}') || {}; } catch(_) { dict = {}; }
+    const nodes = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      const p = n.parentElement;
+      if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE' || p.closest('#uiLangSelect')) continue;
+      const t = (n.nodeValue || '').trim();
+      if (t.length < 2 || /^[\d\s.%+\-×•◈✦⚙]+$/.test(t)) continue;
+      nodes.push({ node: n, orig: t });
+    }
+    const missing = [];
+    const seen = new Set();
+    for (const item of nodes) {
+      if (dict[item.orig]) item.node.nodeValue = item.node.nodeValue.replace(item.orig, dict[item.orig]);
+      else if (!seen.has(item.orig)) { seen.add(item.orig); missing.push(item.orig); }
+    }
+    if (missing.length === 0) return;
+    const batchSize = 40;
+    for (let i = 0; i < missing.length; i += batchSize) {
+      const chunk = missing.slice(i, i + batchSize);
+      try {
+        const sep = '\n@@@\n';
+        const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(lang) + '&dt=t&q=' + encodeURIComponent(chunk.join(sep));
+        const r = await fetch(url);
+        if (!r.ok) break;
+        const j = await r.json();
+        const full = (j && j[0]) ? j[0].map(x => x[0] || '').join('') : '';
+        const parts = full.split(/\s*@@@\s*/);
+        if (parts.length === chunk.length) {
+          for (let k = 0; k < chunk.length; k++) {
+            const tr = (parts[k] || '').trim();
+            if (tr) dict[chunk[k]] = tr;
+          }
+          for (const item of nodes) {
+            if (dict[item.orig]) item.node.nodeValue = item.node.nodeValue.replace(item.orig, dict[item.orig]);
+          }
+        }
+      } catch(_) { break; }
+    }
+    try { localStorage.setItem(cacheKey, JSON.stringify(dict)); } catch(_) {}
+  })();
 </script>
 </body>
 </html>

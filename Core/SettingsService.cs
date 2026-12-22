@@ -382,12 +382,12 @@ public class SettingsData
         new() { Name = "Odak Modu (Compact + Karanlık + RAM Temizle)", Actions = ["compact_on", "sleep_bg"] },
         new() { Name = "Araştırma Düzeni (Split View + Notlar)", Actions = ["split_view", "open_notes"] },
     ];
-    public string AiProvider { get; set; } = "embedded"; // embedded | gemini | groq | openai_compat | ollama
+    public string AiProvider { get; set; } = "web_ai"; // web_ai | gemini | groq | openai_compat | ollama
     public string AiEndpoint { get; set; } = "http://localhost:11434/api/generate";
-    public string AiModel { get; set; } = "qwen2.5-3b"; // qwen2.5-3b | qwen2.5-1.5b | gemini-2.5-flash | llama-3.3-70b-versatile
+    public string AiModel { get; set; } = "gemini-2.5-flash";
     public string AiApiKey { get; set; } = "";
     public string AiSystemPrompt { get; set; } = "";
-    public string AiEmbeddedModel { get; set; } = "qwen2.5-3b";
+    public string AiWebService { get; set; } = "chatgpt"; // chatgpt | gemini | claude | deepseek | perplexity | grok | copilot
     public string AiGeminiKey { get; set; } = "";
     public string AiGroqKey { get; set; } = "";
     public string AiCustomKey { get; set; } = "";
@@ -403,6 +403,26 @@ public class SettingsData
     public bool AutoSuspendBackgroundTabs { get; set; } = true;
     public bool SuspendOnMinimize { get; set; } = true;
     public string GpuPreference { get; set; } = "low_power"; // auto | low_power (Intel Iris Xe) | no_gpu
+
+    // v2.25.0 Power Suite: Anti-Fingerprinting, Clean URLs, Mouse Gestures, Search Keywords, Site CSS Boosts, Keybindings, Hover Preview
+    public bool AntiFingerprintingEnabled { get; set; } = true;
+    public List<string> FingerprintAllowlist { get; set; } = [];
+    public bool CleanTrackingUrlsEnabled { get; set; } = true;
+    public bool MouseGesturesEnabled { get; set; } = true;
+    public bool TabHoverPreviewEnabled { get; set; } = true;
+    public Dictionary<string, string> SearchKeywords { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["yt"] = "https://www.youtube.com/results?search_query=%s",
+        ["gh"] = "https://github.com/search?q=%s",
+        ["w"] = "https://tr.wikipedia.org/wiki/Special:Search?search=%s",
+        ["tr"] = "https://translate.google.com/?sl=auto&tl=tr&text=%s&op=translate",
+        ["r"] = "https://www.reddit.com/search/?q=%s",
+        ["g"] = "https://www.google.com/search?q=%s",
+        ["ddg"] = "https://duckduckgo.com/?q=%s",
+        ["maps"] = "https://www.google.com/maps/search/%s"
+    };
+    public Dictionary<string, string> SiteCustomCss { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> CustomKeybindings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public string DownloadsDir { get; set; } = "";
     public string DirVideos { get; set; } = "";
@@ -554,7 +574,10 @@ public class SettingsService
     public SettingsService()
     {
         var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        ProfileDir = Path.Combine(localApp, "AetherV2", "profile_data");
+        var profName = PowerSuiteService.ActiveProfileName;
+        ProfileDir = string.IsNullOrWhiteSpace(profName) || profName.Equals("Default", StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(localApp, "AetherV2", "profile_data")
+            : Path.Combine(localApp, "AetherV2", "profiles", profName);
         WebView2ProfileDir = Path.Combine(ProfileDir, "webview2_profile");
         SettingsPath = Path.Combine(ProfileDir, "settings.json");
         SessionPath = Path.Combine(ProfileDir, "session.json");
@@ -1975,7 +1998,7 @@ public class SettingsService
 
         var html = $$"""
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="{{LocalizationService.CurrentCode}}" dir="{{(LocalizationService.IsRtlLanguage() ? "rtl" : "ltr")}}">
 <head>
 <meta charset="utf-8"/>
 <title>{{brand}} — Hızlı Başlangıç</title>
@@ -2444,6 +2467,49 @@ public class SettingsService
       }
     }
   </script>
+<script>
+(async function translateNewTabWorldLang() {
+  const lang = (document.documentElement.lang || 'tr').toLowerCase();
+  if (lang === 'tr') return;
+  const cacheKey = 'aether_nt_world_' + lang + '_v1';
+  let dict = {};
+  try { dict = JSON.parse(localStorage.getItem(cacheKey) || '{}') || {}; } catch(_) { dict = {}; }
+  const nodes = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = walker.nextNode())) {
+    const p = n.parentElement;
+    if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE' || p.tagName === 'INPUT' || p.tagName === 'TEXTAREA') continue;
+    const t = (n.nodeValue || '').trim();
+    if (t.length < 2 || /^[\d\s:%+\-×•◈✦⚙/]+$/.test(t)) continue;
+    nodes.push({ node: n, orig: t });
+  }
+  const missing = [];
+  const seen = new Set();
+  for (const item of nodes) {
+    if (dict[item.orig]) item.node.nodeValue = item.node.nodeValue.replace(item.orig, dict[item.orig]);
+    else if (!seen.has(item.orig)) { seen.add(item.orig); missing.push(item.orig); }
+  }
+  if (missing.length === 0) return;
+  for (let i = 0; i < missing.length; i += 35) {
+    const chunk = missing.slice(i, i + 35);
+    try {
+      const sep = '\n@@@\n';
+      const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' + encodeURIComponent(lang) + '&dt=t&q=' + encodeURIComponent(chunk.join(sep));
+      const r = await fetch(url);
+      if (!r.ok) break;
+      const j = await r.json();
+      const full = (j && j[0]) ? j[0].map(x => x[0] || '').join('') : '';
+      const parts = full.split(/\s*@@@\s*/);
+      if (parts.length === chunk.length) {
+        for (let k = 0; k < chunk.length; k++) { const tr = (parts[k] || '').trim(); if (tr) dict[chunk[k]] = tr; }
+        for (const item of nodes) { if (dict[item.orig]) item.node.nodeValue = item.node.nodeValue.replace(item.orig, dict[item.orig]); }
+      }
+    } catch(_) { break; }
+  }
+  try { localStorage.setItem(cacheKey, JSON.stringify(dict)); } catch(_) {}
+})();
+</script>
 </body>
 </html>
 """;

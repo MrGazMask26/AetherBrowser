@@ -19,7 +19,7 @@ public partial class App : Application
     public static ClipboardHistoryService ClipboardHistory { get; private set; } = null!;
     public static List<MainWindow> OpenWindows { get; } = [];
 
-    private const string PipeName = "AetherV2_SingleInstance_Pipe";
+    private static string GetPipeName() => $"AetherV2_SingleInstance_Pipe_{PowerSuiteService.ActiveProfileName}";
     private CancellationTokenSource? _pipeCts;
     private static readonly object CrashLogLock = new();
     private const long MaxCrashLogBytes = 512 * 1024;
@@ -93,10 +93,28 @@ public partial class App : Application
         string? cliUrl = null;
         string? cliBookPath = null;
         string? cliAction = null;
+        string? cliAppUrl = null;
+        string? cliAppTitle = null;
         bool launchStandaloneReader = false;
         bool startPrivate = false;
         foreach (var arg in e.Args)
         {
+            if (arg.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase))
+            {
+                var p = arg[10..].Trim().Trim('"');
+                if (!string.IsNullOrWhiteSpace(p)) PowerSuiteService.ActiveProfileName = p;
+                continue;
+            }
+            if (arg.StartsWith("--app=", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAppUrl = arg[6..].Trim().Trim('"');
+                continue;
+            }
+            if (arg.StartsWith("--app-title=", StringComparison.OrdinalIgnoreCase))
+            {
+                cliAppTitle = arg[12..].Trim().Trim('"');
+                continue;
+            }
             if (arg.Equals("--reader", StringComparison.OrdinalIgnoreCase) ||
                 arg.Equals("--book-reader", StringComparison.OrdinalIgnoreCase))
             {
@@ -164,7 +182,7 @@ public partial class App : Application
             }
         }
 
-        if (!launchStandaloneReader && string.IsNullOrEmpty(cliBookPath))
+        if (!launchStandaloneReader && string.IsNullOrEmpty(cliBookPath) && string.IsNullOrEmpty(cliAppUrl))
         {
             string forwardPayload = !string.IsNullOrEmpty(cliAction)
                 ? cliAction
@@ -205,6 +223,13 @@ public partial class App : Application
             ? startupMode.Theme
             : Settings.Data.Theme;
         ApplyTheme(startupTheme);
+
+        if (!string.IsNullOrWhiteSpace(cliAppUrl))
+        {
+            var appWin = new WebAppWindow(cliAppUrl, cliAppTitle ?? "Aether Web App");
+            appWin.Show();
+            return;
+        }
 
         if (launchStandaloneReader || !string.IsNullOrEmpty(cliBookPath))
         {
@@ -265,7 +290,7 @@ public partial class App : Application
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+            using var client = new NamedPipeClientStream(".", GetPipeName(), PipeDirection.Out);
             client.Connect(250);
             var bytes = Encoding.UTF8.GetBytes(url);
             client.Write(bytes, 0, bytes.Length);
@@ -324,7 +349,7 @@ public partial class App : Application
             {
                 try
                 {
-                    using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    using var server = new NamedPipeServerStream(GetPipeName(), PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                     await server.WaitForConnectionAsync(ct);
                     using var reader = new StreamReader(server, Encoding.UTF8);
                     var payload = (await reader.ReadToEndAsync(ct)).Trim();
