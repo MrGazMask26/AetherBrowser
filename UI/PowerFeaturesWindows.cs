@@ -579,7 +579,7 @@ public class KeybindingsEditorWindow : Window
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
             var tb = new TextBox
             {
-                Text = App.Settings.Data.CustomKeybindings.TryGetValue(id, out var saved) && !string.IsNullOrWhiteSpace(saved) ? saved : def,
+                Text = App.Settings.Data.CustomShortcuts.TryGetValue(id, out var saved) && !string.IsNullOrWhiteSpace(saved) ? saved : def,
                 Width = 170, Height = 30, Padding = new Thickness(8, 5, 8, 5),
                 Background = new SolidColorBrush(Color.FromRgb(10, 12, 18)), Foreground = Brushes.White, CaretBrush = Brushes.White,
                 IsReadOnly = true, Cursor = Cursors.Hand
@@ -607,14 +607,14 @@ public class KeybindingsEditorWindow : Window
         var reset = new Button { Content = LocalizationService.T("btn.reset"), Height = 30, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 8, 0), Background = new SolidColorBrush(Color.FromRgb(32, 37, 48)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Cursor = Cursors.Hand };
         reset.Click += (_, _) =>
         {
-            App.Settings.Data.CustomKeybindings.Clear();
+            App.Settings.Data.CustomShortcuts.Clear();
             App.Settings.Save();
             foreach (var (id, _, def) in Actions) boxes[id].Text = def;
         };
         var save = new Button { Content = LocalizationService.T("btn.save"), Height = 30, Padding = new Thickness(16, 0, 16, 0), Background = new SolidColorBrush(Color.FromRgb(56, 109, 189)), Foreground = Brushes.White, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand };
         save.Click += (_, _) =>
         {
-            foreach (var kv in boxes) App.Settings.Data.CustomKeybindings[kv.Key] = kv.Value.Text.Trim();
+            foreach (var kv in boxes) App.Settings.Data.CustomShortcuts[kv.Key] = kv.Value.Text.Trim();
             App.Settings.Save();
             Close();
         };

@@ -12,7 +12,7 @@
     <AssemblyName>Aether</AssemblyName>
     <RootNamespace>AetherV2</RootNamespace>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>2.27.0</Version>
+    <Version>2.28.2</Version>
     <Product>Aether Browser v2</Product>
     <Company>Aether</Company>
     <Description>Aether v2 — Native C# / .NET 9 + Edge WebView2 Desktop Browser</Description>

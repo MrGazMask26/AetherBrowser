@@ -24,11 +24,26 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.27.0";
+    public const string CurrentReleaseId = "2.28.2";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.27.0", "2026-12-22", "Aether v2.27.0 — Yeniden Düzenlenen İnsansı Ayarlar Stüdyosu & %100 16 Dil Eşitliği", "Güncel",
+        new("2.28.2", "2026-12-22", "Aether v2.28.2 — Tam 24 Klavye Kısayolu Listesi & Ayarlar Tam Hata Ayıklaması", "Güncel",
+        [
+            "Tüm 24 Tarayıcı Kısayolu Artık Ayarlar'da: Kısayollar ve Hareketler bölümünde sadece 9 kısayol yerine Aether'in 24 kısayolunun tamamı (AI Stüdyosu, Ekran Görüntüsü, Site CSS Boost, Video Hız/Döngü, Temiz Kopyala, Medya Merkezi, Pano Geçmişi, Tarayıcı Kilidi, Okuma Modu, DevTools vb.) görüntülenip özelleştirilebilir.",
+            "Tek Kısayol Deposu & 10 Kategori Tam Doğrulama: Ayarlar'daki kısayol kaydedici ile Gelişmiş Kısayol penceresi aynı CustomShortcuts deposunda birleştirildi; 10 kategorinin tamamında 105 ayar anahtarı, 176 DOM ID, 60 geçiş anahtarı ve JS sözdizimi 0 hatayla doğrulandı."
+        ]),
+        new("2.28.1", "2026-12-22", "Aether v2.28.1 — Brave Tarzı Sade, Mat & Hatasız Ayarlar Arayüzü", "Önceki",
+        [
+            "Brave Tarzı Sade Sol Menü & Mat Karanlık Tasarım: Gürültülü grup başlıkları, parlama efektleri ve iç kaydırma çubuğu kaldırıldı; sol kenarda 3px aktif vurgu çizgili temiz satırlar, ince ayraç ve altta sürüm bilgisiyle gerçek tarayıcı ayarları görünümü getirildi.",
+            "Görsel Hata Düzeltmeleri: Ortadaki hatalı kaydırma çubuğu pencere kenarına alındı, Windows açılır menülerdeki (select) beyaz-üstüne-beyaz okuma hatası color-scheme: dark ile giderildi ve satır taşmaları düzeltildi."
+        ]),
+        new("2.28.0", "2026-12-22", "Aether v2.28.0 — Sıfırdan Tasarlanan Fresh & İnsansı Ayarlar Stüdyosu", "Önceki",
+        [
+            "Tamamen Yenilenen Modern Ayarlar Tasarımı: Buzlu cam 272px sol navigasyon, ortalanmış ferah 900px içerik sütunu, yumuşak ortam ışığı, 16px yuvarlatılmış yükseltilmiş kartlar ve etkileşimli satır vurgusuyla modern masaüstü tarayıcı ayarları deneyimi.",
+            "Dokunsal Yeni Kontroller: Yaylı 44×24px akıcı geçiş anahtarları, modern hap düğmeler, yapışkan buzlu cam arama çubuğu ve Arapça (RTL) tam ayna desteği."
+        ]),
+        new("2.27.0", "2026-12-22", "Aether v2.27.0 — Yeniden Düzenlenen İnsansı Ayarlar Stüdyosu & %100 16 Dil Eşitliği", "Önceki",
         [
             "Sistematik & İnsansı Ayarlar Kategorizasyonu: Ayarlar 4 net grup / 10 düzenli kategoriye ayrıldı; 'Kısayollar ve Hareketler' ayrı bölüm oldu, arama kısayolları (yt/gh/w/tr), çoklu profil yöneticisi ve site izinleri doğrudan Ayarlar'a eklendi.",
             "%100 16 Dil Tamamlama: Yeni Sekme (RTL + 16 dil), Online AI Stüdyosu butonları, adres çubuğu sağ tık menüsü ve eksik 'menu.new_tab' çevirileri tüm dillerde tamamlandı."

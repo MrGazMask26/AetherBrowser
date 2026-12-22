@@ -8785,6 +8785,8 @@ public partial class MainWindow : Window
                 case "new_tab": AddNewTab(App.Settings.WriteSpeedDialHtml(), true); return true;
                 case "close_tab": CloseTab(_activeIndex); return true;
                 case "reopen_tab": ReopenLastClosedTab(); return true;
+                case "new_private": new MainWindow(initialUrl: null, isPrivate: true).Show(); return true;
+                case "tab_search": OpenCommandPalette(); return true;
                 case "translate": Translate_Click(sender, e); return true;
                 case "book_reader": new BookReaderV2Window { Owner = this }.Show(); return true;
                 case "command_palette": OpenCommandPalette(); return true;
@@ -8796,6 +8798,14 @@ public partial class MainWindow : Window
                 case "video_controls": ActiveTab?.ToggleVideoControlOverlay(); return true;
                 case "site_boost": if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true;
                 case "clean_copy": CopyCleanActiveUrl(); return true;
+                case "media_center": MediaPanelBtn_Click(this, new RoutedEventArgs()); return true;
+                case "clipboard_history": OpenClipboardHistory(); return true;
+                case "reader_mode": ReaderModeBtn_Click(this, new RoutedEventArgs()); return true;
+                case "lock_browser": LockBrowser(); return true;
+                case "clear_data": _ = ClearAllBrowsingDataAsync(); return true;
+                case "find_in_page": OpenFindBar(); return true;
+                case "history": OpenHistoryWindow(); return true;
+                case "devtools": ActiveTab?.OpenDevTools(); return true;
             }
         }
         return false;

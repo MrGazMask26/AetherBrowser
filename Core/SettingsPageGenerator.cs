@@ -206,273 +206,406 @@ public static class SettingsPageGenerator
 <title>{{WebUtility.HtmlEncode(LocalizationService.T("set.title"))}}</title>
 <style>
   :root {
-    --bg: {{t.Bg}};
-    --surface: {{t.Surface}};
-    --card: {{t.Card}};
-    --border: {{t.Border}};
+    color-scheme: dark;
+    --bg: #17171a;
+    --surface: #1d1e23;
+    --card: #222329;
+    --border: rgba(255,255,255,.08);
     --acc1: {{acc1}};
     --acc2: {{t.Accent2}};
     --accBright: {{accBright}};
-    --text: #eceff4;
-    --muted: #8a93a2;
-    --font: "{{WebUtility.HtmlEncode(d.FontFamily)}}", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --text: #eceef2;
+    --muted: #989ea8;
+    --font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
+  html, body {
     background: var(--bg);
     color: var(--text);
     font-family: var(--font);
     min-height: 100vh;
-    display: flex;
-    overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
+    line-height: 1.45;
   }
+  body {
+    display: flex;
+    align-items: flex-start;
+  }
+
+  /* ── Brave-Style Clean Matte Left Sidebar ── */
   aside {
-    width: 248px; flex-shrink: 0;
+    width: 256px;
+    flex-shrink: 0;
     background: var(--surface);
-    border-right: 1px solid rgba(255,255,255,.07);
-    padding: 20px 12px;
-    position: sticky; top: 0; height: 100vh;
-    display: flex; flex-direction: column; gap: 2px;
+    border-inline-end: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    user-select: none;
   }
   .logo {
-    display: flex; align-items: center; gap: 10px; padding: 4px 10px 16px;
-    border-bottom: 1px solid rgba(255,255,255,.07); margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 20px 22px 22px;
   }
   .logo-badge {
-    width: 30px; height: 30px; border-radius: 8px;
-    background: var(--card); border: 1px solid rgba(255,255,255,.10);
-    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; color: var(--text);
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--acc1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 13px;
+    color: #fff;
+    flex-shrink: 0;
   }
-  .logo h1 { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
-  .logo small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+  .logo h1 { font-size: 19px; font-weight: 600; letter-spacing: -.015em; color: #fff; }
+  .logo small { display: none; }
+
+  .nav-sep {
+    height: 1px;
+    background: var(--border);
+    margin: 10px 0;
+    flex-shrink: 0;
+  }
 
   .nav-btn {
     position: relative;
-    display: flex; align-items: center; gap: 10px;
-    padding: 8px 11px; border-radius: 7px; border: 1px solid transparent;
-    background: transparent; color: var(--muted); font-size: 13px; font-weight: 500;
-    cursor: pointer; text-align: left; transition: background .12s, color .12s; font-family: inherit;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    height: 40px;
+    padding: 0 22px;
+    border: none;
+    background: transparent;
+    color: #dadde4;
+    font-size: 13.5px;
+    font-weight: 400;
+    cursor: pointer;
+    text-align: start;
+    font-family: inherit;
+    transition: background .12s, color .12s;
+    flex-shrink: 0;
   }
-  .nav-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; opacity: .78; }
-  .nav-btn:hover { background: rgba(255,255,255,.05); color: #fff; }
+  .nav-btn svg {
+    width: 17px;
+    height: 17px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+    opacity: .78;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,.045); color: #fff; }
   .nav-btn.active {
-    background: rgba(255,255,255,.08);
-    color: #fff;
+    color: var(--accBright);
+    font-weight: 500;
+    background: transparent;
   }
   .nav-btn.active svg { opacity: 1; color: var(--accBright); }
   .nav-btn.active::before {
-    content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2.5px;
-    border-radius: 2px; background: var(--accBright);
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accBright);
   }
-  .sidebar-footer {
-    margin-top: auto; padding: 10px 12px; border-radius: 8px;
-    background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.06);
-    font-size: 11.5px; color: var(--muted); line-height: 1.6; font-variant-numeric: tabular-nums;
-  }
-  .sidebar-footer b { color: var(--text); font-weight: 600; }
 
+  .sidebar-about {
+    margin-top: auto;
+    border-top: 1px solid var(--border);
+    padding: 14px 22px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    cursor: pointer;
+    background: transparent;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    color: var(--text);
+    text-align: start;
+    font-family: inherit;
+    transition: background .12s;
+  }
+  .sidebar-about:hover { background: rgba(255,255,255,.045); }
+  .sidebar-about .ab-title { font-size: 13.5px; font-weight: 500; color: #eceef2; }
+  .sidebar-about .ab-ver { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+  .sidebar-stats-hidden { display: none; }
+
+  /* ── Clean Full-Window-Scroll Content Area (Centered 720px Brave Column) ── */
   main {
-    flex: 1; padding: 30px 44px 72px; max-width: 980px;
+    flex: 1;
+    min-width: 0;
+    padding: 24px 40px 80px;
   }
-  .section { display: none; animation: fade .14s ease; }
+  .settings-search-bar,
+  .search-empty,
+  .section {
+    max-width: 720px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .section { display: none; }
   .section.active { display: block; }
-  @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-  .sec-title { font-size: 20px; font-weight: 600; margin-bottom: 4px; letter-spacing: -.02em; }
-  .sec-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 22px; }
+  .sec-title {
+    font-size: 20px;
+    font-weight: 600;
+    color: #fff;
+    margin: 6px 0 4px;
+    letter-spacing: -.015em;
+  }
+  .sec-sub {
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 18px;
+    line-height: 1.5;
+  }
 
+  /* ── Clean Matte Brave Settings Cards ── */
   .card {
     background: var(--surface);
-    border: 1px solid rgba(255,255,255,.07);
-    border-radius: 10px; padding: 18px 20px; margin-bottom: 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
   }
-  .card h3 { font-size: 13px; font-weight: 600; color: #d8dee9; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
-
-  .theme-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(154px, 1fr)); gap: 10px;
-  }
-  .theme-card {
-    border-radius: 9px; padding: 10px; cursor: pointer;
-    border: 1.5px solid rgba(255,255,255,.08); transition: transform .14s, border-color .14s;
-    position: relative;
-  }
-  .theme-card:hover { transform: translateY(-1px); border-color: rgba(255,255,255,.20); }
-  .theme-card.active { border-color: var(--accBright); }
-  .mini-win {
-    height: 42px; border-radius: 6px; overflow: hidden; margin-bottom: 8px;
-    border: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column;
-  }
-  .mini-top { height: 13px; display: flex; align-items: center; gap: 4px; padding: 0 6px; }
-  .mini-dot { width: 4.5px; height: 4.5px; border-radius: 50%; }
-  .mini-bar { flex: 1; display: flex; align-items: center; padding: 0 6px; gap: 5px; }
-  .mini-pill { height: 6px; border-radius: 3px; flex: 1; }
-  .theme-name { font-size: 11.5px; font-weight: 600; text-align: center; }
-
-  .swatch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
-  .swatch {
-    width: 28px; height: 28px; border-radius: 50%; cursor: pointer;
-    border: 2px solid transparent; transition: transform .12s;
-    display: flex; align-items: center; justify-content: center; font-size: 12px;
-  }
-  .swatch:hover { transform: scale(1.08); }
-  .swatch.active { border-color: #fff; }
-
-  .seg-row { display: flex; flex-wrap: wrap; gap: 6px; }
-  .seg-btn {
-    padding: 7px 12px; border-radius: 7px; border: 1px solid rgba(255,255,255,.08);
-    background: var(--card); color: #cbd5e1; font-size: 12px; font-weight: 500;
-    cursor: pointer; transition: background .12s, border-color .12s, color .12s; font-family: inherit;
-  }
-  .seg-btn:hover { border-color: rgba(255,255,255,.20); color: #fff; }
-  .seg-btn.active {
-    background: var(--acc1);
-    border-color: var(--acc1); color: #fff;
+  .card h3 {
+    font-size: 13px;
+    font-weight: 600;
+    color: #b4bac6;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .row {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.06);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+    flex-wrap: wrap;
   }
-  .row:last-child { border-bottom: none; padding-bottom: 0; }
-  .row:first-child { padding-top: 0; }
-  .row-info b { display: block; font-size: 13px; font-weight: 500; color: var(--text); }
-  .row-info span { font-size: 12px; color: var(--muted); }
+  .row:last-child { border-bottom: none; padding-bottom: 2px; }
+  .row:first-of-type { padding-top: 4px; }
+  .row-info { flex: 1; min-width: 200px; }
+  .row-info b { display: block; font-size: 13.5px; font-weight: 500; color: #eceef2; }
+  .row-info span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
 
+  /* ── Theme Cards ── */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+  }
+  .theme-card {
+    border-radius: 9px;
+    padding: 9px;
+    cursor: pointer;
+    border: 1.5px solid rgba(255,255,255,.08);
+    transition: border-color .14s;
+    position: relative;
+  }
+  .theme-card:hover { border-color: rgba(255,255,255,.25); }
+  .theme-card.active { border-color: var(--accBright); }
+  .mini-win {
+    height: 40px; border-radius: 6px; overflow: hidden; margin-bottom: 7px;
+    border: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column;
+  }
+  .mini-top { height: 12px; display: flex; align-items: center; gap: 4px; padding: 0 6px; }
+  .mini-dot { width: 4.5px; height: 4.5px; border-radius: 50%; }
+  .mini-bar { flex: 1; display: flex; align-items: center; padding: 0 6px; gap: 5px; }
+  .mini-pill { height: 6px; border-radius: 3px; flex: 1; }
+  .theme-name { font-size: 11.5px; font-weight: 500; text-align: center; }
+
+  .swatch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+  .swatch {
+    width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: transform .12s;
+    display: flex; align-items: center; justify-content: center; font-size: 12px;
+  }
+  .swatch:hover { transform: scale(1.1); }
+  .swatch.active { border-color: #fff; }
+
+  /* ── Clean Flat Segmented Buttons ── */
+  .seg-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg-btn {
+    padding: 6px 12px;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,.1);
+    background: var(--card);
+    color: #d4d8e1;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .seg-btn:hover { border-color: rgba(255,255,255,.24); color: #fff; }
+  .seg-btn.active { background: var(--acc1); border-color: var(--acc1); color: #fff; }
+
+  /* ── Clean Brave-Style Flat Toggle ── */
   .toggle {
-    width: 38px; height: 22px; border-radius: 999px; background: var(--card);
-    border: 1px solid rgba(255,255,255,.12); position: relative; cursor: pointer; flex-shrink: 0;
-    transition: background .16s, border-color .16s;
+    width: 38px;
+    height: 20px;
+    border-radius: 999px;
+    background: #3a3d46;
+    border: none;
+    position: relative;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background .16s ease;
   }
   .toggle::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-    border-radius: 50%; background: #94a3b8; transition: transform .16s, background .16s;
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #e5e7eb;
+    transition: transform .16s ease, background .16s ease;
   }
-  .toggle.on { background: var(--acc1); border-color: transparent; }
-  .toggle.on::after { transform: translateX(16px); background: #fff; }
+  .toggle.on { background: var(--acc1); }
+  .toggle.on::after { transform: translateX(18px); background: #fff; }
 
-  input[type="text"], select {
-    background: var(--bg); color: #fff; border: 1px solid rgba(255,255,255,.10);
-    border-radius: 7px; padding: 7px 11px; font-size: 12.5px; font-family: inherit; outline: none;
+  /* ── Dark-Safe Inputs, Selects & Buttons ── */
+  input[type="text"], input[type="password"], input[type="email"], input[type="number"], select, textarea {
+    background: #141519;
+    color: #eceef2;
+    border: 1px solid rgba(255,255,255,.14);
+    border-radius: 7px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    font-family: inherit;
+    outline: none;
   }
-  input[type="text"]:focus, select:focus { border-color: rgba(255,255,255,.28); }
+  select option { background: #1d1e23; color: #eceef2; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accBright); }
+  input[type="range"] { accent-color: var(--accBright); cursor: pointer; }
+
   .action-btn {
-    padding: 7px 13px; border-radius: 7px; border: 1px solid rgba(255,255,255,.10);
-    background: var(--card); color: #e2e8f0; font-size: 12px; font-weight: 500;
-    cursor: pointer; transition: background .12s, border-color .12s; font-family: inherit;
+    padding: 7px 13px;
+    border-radius: 7px;
+    border: 1px solid rgba(255,255,255,.12);
+    background: var(--card);
+    color: #e2e5ec;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background .12s, border-color .12s;
   }
-  .action-btn:hover { border-color: rgba(255,255,255,.22); background: rgba(255,255,255,.08); color: #fff; }
+  .action-btn:hover { background: #2c2e36; border-color: rgba(255,255,255,.22); color: #fff; }
   .action-btn.primary { background: var(--acc1); border-color: transparent; color: #fff; font-weight: 600; }
   .action-btn.primary:hover { filter: brightness(1.08); }
-  .action-btn.danger { background: rgba(153, 27, 27, .35); border-color: rgba(239, 68, 68, .45); color: #fecaca; }
+  .action-btn.danger { background: rgba(185, 28, 28, .25); border-color: rgba(239, 68, 68, .45); color: #fecaca; }
 
   .chip-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .chip {
     display: inline-flex; align-items: center; gap: 7px;
-    background: var(--card); border: 1px solid rgba(255,255,255,.08);
+    background: var(--card); border: 1px solid var(--border);
     padding: 5px 10px; border-radius: 6px; font-size: 12px;
   }
-  .chip button { background: none; border: none; color: #f87171; cursor: pointer; font-weight: 600; }
+  .chip button { background: none; border: none; color: #f87171; cursor: pointer; font-weight: 700; }
 
   .toast {
-    position: fixed; bottom: 20px; right: 24px;
-    background: var(--card); border: 1px solid rgba(255,255,255,.14);
-    color: #fff; padding: 9px 15px; border-radius: 8px; font-size: 12px; font-weight: 500;
-    box-shadow: 0 10px 28px rgba(0,0,0,.42); opacity: 0; pointer-events: none; transition: opacity .18s;
+    position: fixed; bottom: 20px; inset-inline-end: 24px;
+    background: #23252c; border: 1px solid rgba(255,255,255,.14);
+    color: #fff; padding: 9px 15px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45); opacity: 0; pointer-events: none; transition: opacity .18s;
   }
   .toast.show { opacity: 1; }
 
+  /* ── Clean Brave-Style Top Search Bar ── */
   .settings-search-bar {
-    position: sticky; top: 0; z-index: 30;
-    background: var(--bg); padding: 0 0 18px; margin: -6px 0 6px;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--bg);
+    padding: 0 0 16px;
   }
   .settings-search-wrap {
-    display: flex; align-items: center; gap: 10px;
-    background: var(--surface); border: 1px solid rgba(255,255,255,.11);
-    border-radius: 12px; padding: 9px 14px;
-    transition: border-color .15s, box-shadow .15s;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 9px 16px;
+    transition: border-color .14s;
   }
-  .settings-search-wrap:focus-within {
-    border-color: var(--accBright);
-    box-shadow: 0 0 0 3px rgba(143,149,247,.16);
-  }
+  .settings-search-wrap:focus-within { border-color: var(--accBright); }
   .settings-search-wrap input {
-    flex: 1; background: transparent; border: none; outline: none;
+    flex: 1; background: transparent; border: none; outline: none; padding: 0;
     color: var(--text); font-size: 13.5px; font-family: inherit;
   }
   .settings-search-wrap input::placeholder { color: var(--muted); }
-  .search-meta {
-    font-size: 11.5px; color: var(--accBright); font-weight: 600; white-space: nowrap;
-  }
+  .search-meta { font-size: 11.5px; color: var(--accBright); font-weight: 600; white-space: nowrap; }
   .search-clear-btn {
-    display: none; background: rgba(255,255,255,.08); border: none; color: #e2e8f0;
-    border-radius: 6px; padding: 3px 8px; font-size: 11.5px; cursor: pointer; font-family: inherit;
+    display: none; background: rgba(255,255,255,.08); border: none; color: #e2e5ec;
+    border-radius: 999px; padding: 3px 9px; font-size: 11.5px; cursor: pointer; font-family: inherit;
   }
-  .search-clear-btn:hover { background: rgba(255,255,255,.16); }
   .search-hit-row {
-    background: rgba(143,149,247,.07);
-    border-left: 2.5px solid var(--accBright);
-    padding-left: 10px !important;
-    border-radius: 6px;
+    background: rgba(143,149,247,.08);
+    border-inline-start: 2.5px solid var(--accBright);
+    padding-inline-start: 10px !important;
   }
   .search-empty {
-    display: none; text-align: center; padding: 48px 20px; color: var(--muted);
-    background: var(--surface); border: 1px solid rgba(255,255,255,.07); border-radius: 12px;
+    display: none; text-align: center; padding: 44px 20px; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   }
-  .nav-group-lbl {
-    font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-    color: var(--muted); opacity: .78; padding: 12px 10px 4px; user-select: none;
-  }
-  .nav-group-lbl:first-of-type { padding-top: 2px; }
-  .subcat-bar {
-    display: flex; flex-wrap: wrap; gap: 6px; margin: -8px 0 18px;
-  }
-  .subcat-pill {
-    padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
-    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09);
-    color: #cbd5e1; cursor: pointer; transition: background .12s, border-color .12s, color .12s;
-    font-family: inherit;
-  }
-  .subcat-pill:hover {
-    background: rgba(143,149,247,.16); border-color: var(--accBright); color: #fff;
-  }
-  .card.jump-flash {
-    border-color: var(--accBright) !important;
-    box-shadow: 0 0 0 2px rgba(143,149,247,.28);
-    transition: box-shadow .3s ease, border-color .3s ease;
-  }
+
+  .subcat-bar { display: none; }
+  .card.jump-flash { border-color: var(--accBright) !important; }
 </style>
 </head>
 <body>
   <aside>
     <div class="logo">
       <div class="logo-badge">A</div>
-      <div>
-        <h1>Aether</h1>
-        <small>Ayarlar ve Stüdyo</small>
-      </div>
+      <h1>{{WebUtility.HtmlEncode(LocalizationService.T("set.title"))}}</h1>
     </div>
-    <div class="nav-group-lbl">Tasarım &amp; Kişiselleştirme</div>
-    <button class="nav-btn active" data-sec="appearance" onclick="showTab('appearance', this)"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.appearance"))}}</button>
+
+    <button class="nav-btn active" data-sec="startup" onclick="showTab('startup', this)"><svg viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.startup"))}}</button>
+    <button class="nav-btn" data-sec="appearance" onclick="showTab('appearance', this)"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.appearance"))}}</button>
     <button class="nav-btn" data-sec="atmosphere" onclick="showTab('atmosphere', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.atmosphere"))}}</button>
     <button class="nav-btn" data-sec="newtab" onclick="showTab('newtab', this)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.newtab"))}}</button>
-
-    <div class="nav-group-lbl">Gezinme, Kısayollar &amp; Medya</div>
-    <button class="nav-btn" data-sec="startup" onclick="showTab('startup', this)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.startup"))}}</button>
-    <button class="nav-btn" data-sec="controls" onclick="showTab('controls', this)"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.controls"))}}</button>
-    <button class="nav-btn" data-sec="media" onclick="showTab('media', this)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.media"))}}</button>
-
-    <div class="nav-group-lbl">Güvenlik &amp; Gizlilik</div>
     <button class="nav-btn" data-sec="shields" onclick="showTab('shields', this)"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.shields"))}}</button>
     <button class="nav-btn" data-sec="privacy" onclick="showTab('privacy', this)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.privacy"))}}</button>
 
-    <div class="nav-group-lbl">Sistem &amp; Performans</div>
-    <button class="nav-btn" data-sec="perf" onclick="showTab('perf', this)"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.perf"))}}</button>
-    <button class="nav-btn" data-sec="changelog" onclick="showTab('changelog', this)"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.changelog"))}}</button>
-    <div class="sidebar-footer">
-      <b id="statAds">0</b> <span>reklam engellendi</span><br/>
-      <b id="statRules">0</b> <span>filtre kuralı aktif</span>
-    </div>
+    <div class="nav-sep"></div>
+
+    <button class="nav-btn" data-sec="controls" onclick="showTab('controls', this)"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M7 16h10"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.controls"))}}</button>
+    <button class="nav-btn" data-sec="media" onclick="showTab('media', this)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.media"))}}</button>
+    <button class="nav-btn" data-sec="perf" onclick="showTab('perf', this)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.perf"))}}</button>
+
+    <button class="sidebar-about" data-sec="changelog" onclick="showTab('changelog', this)">
+      <div class="logo-badge" style="width:24px;height:24px;font-size:12px;">A</div>
+      <div>
+        <div class="ab-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.changelog"))}}</div>
+        <div class="ab-ver">v{{WhatsNewPageGenerator.CurrentReleaseId}}</div>
+      </div>
+    </button>
+    <div class="sidebar-stats-hidden"><b id="statAds">0</b><b id="statRules">0</b></div>
   </aside>
 
   <main>
@@ -491,7 +624,7 @@ public static class SettingsPageGenerator
     </div>
 
     <!-- 1. APPEARANCE -->
-    <section id="sec-appearance" class="section active">
+    <section id="sec-appearance" class="section">
       <div class="sec-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.appearance"))}}</div>
       <div class="sec-sub">Tarayıcının dilini, renklerini, ikon dilini, sekme düzenini ve araç çubuğunu anında canlı olarak şekillendir.</div>
 
@@ -952,7 +1085,7 @@ public static class SettingsPageGenerator
     </section>
 
     <!-- 3. STARTUP & SEARCH -->
-    <section id="sec-startup" class="section">
+    <section id="sec-startup" class="section active">
       <div class="sec-title">Başlangıç &amp; Arama Motoru</div>
       <div class="sec-sub">Tarayıcı açıldığında ne olacağını ve varsayılan arama motorunuzu belirleyin.</div>
 
@@ -1411,9 +1544,10 @@ public static class SettingsPageGenerator
 
   function showTab(id, btn) {
     document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById('sec-' + id).classList.add('active');
-    btn.classList.add('active');
+    document.querySelectorAll('.nav-btn, .sidebar-about').forEach(b => b.classList.remove('active'));
+    const sec = document.getElementById('sec-' + id);
+    if (sec) sec.classList.add('active');
+    if (btn) btn.classList.add('active');
   }
 
   function applyLocalCss() {
@@ -1421,14 +1555,10 @@ public static class SettingsPageGenerator
     const acc1 = STATE.customAccent || t.Accent1;
     const accBright = STATE.customAccent || t.AccentBright;
     const r = document.documentElement.style;
-    r.setProperty('--bg', t.Bg);
-    r.setProperty('--surface', t.Surface);
-    r.setProperty('--card', t.Card);
-    r.setProperty('--border', t.Border);
     r.setProperty('--acc1', acc1);
     r.setProperty('--acc2', t.Accent2);
     r.setProperty('--accBright', accBright);
-    r.setProperty('--font', `"${STATE.fontFamily}", "Segoe UI", system-ui, sans-serif`);
+    r.setProperty('--font', `"${STATE.fontFamily}", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif`);
   }
 
   function toggleBool(key, el) {
@@ -1904,16 +2034,31 @@ public static class SettingsPageGenerator
   }
   renderWallpaperLibrary();
 
-  // Visual Hotkey Recorder
+  // Visual Hotkey Recorder — Complete list of all 24 Aether browser shortcuts
   const HOTKEY_DEFS = [
     ['new_tab', 'Yeni Sekme Aç', 'Ctrl+T'],
     ['close_tab', 'Aktif Sekmeyi Kapat', 'Ctrl+W'],
     ['reopen_tab', 'Kapatılan Sekmeyi Geri Aç', 'Ctrl+Shift+T'],
-    ['translate', 'Yerleşik Çevirmeni Aç', 'Ctrl+Shift+Y'],
-    ['book_reader', 'Book Reader V2 Aç', 'Ctrl+Shift+R'],
-    ['command_palette', 'Komut Paletini Aç', 'Ctrl+K'],
+    ['new_private', 'Yeni Gizli Pencere Aç', 'Ctrl+Shift+N'],
+    ['tab_search', 'Hızlı Sekme Arama', 'Ctrl+Shift+A'],
+    ['command_palette', 'Hızlı Komut Paleti', 'Ctrl+K'],
     ['settings', 'Ayarlar Stüdyosu', 'Ctrl+,'],
+    ['ai_studio', 'Aether AI Stüdyosu (Online AI)', 'Ctrl+Shift+O'],
+    ['screenshot', 'Tam Sayfa Ekran Görüntüsü Stüdyosu', 'Ctrl+Shift+S'],
+    ['site_boost', 'Site Özel CSS (Arc Boost)', 'Ctrl+Shift+B'],
+    ['video_controls', 'Video Hız & A-B Döngü Çubuğu', 'Ctrl+Shift+G'],
+    ['clean_copy', 'Temiz Bağlantı Kopyala (UTM Yok)', 'Ctrl+Shift+C'],
+    ['translate', 'Yerleşik Çevirmeni Aç', 'Ctrl+Shift+Y'],
+    ['media_center', 'Medya & İndirme Merkezi', 'Ctrl+Shift+M'],
+    ['clipboard_history', 'Pano Geçmişi', 'Ctrl+Shift+V'],
+    ['book_reader', 'Book Reader V2 Aç', 'Ctrl+Shift+R'],
+    ['reader_mode', 'Okuma Modu (Reader Mode)', 'F9'],
     ['toggle_sidebar', 'Kenar Çubuğunu Aç / Kapat', 'Ctrl+Shift+E'],
+    ['lock_browser', 'Tarayıcı Kilidi (Tam Ekran)', 'Ctrl+Shift+L'],
+    ['clear_data', 'Tarama Verilerini Temizle', 'Ctrl+Shift+Delete'],
+    ['find_in_page', 'Sayfada Ara', 'Ctrl+F'],
+    ['history', 'Tarama Geçmişi', 'Ctrl+H'],
+    ['devtools', 'Geliştirici Araçları (DevTools)', 'F12'],
     ['sleep_bg_tabs', 'Arka Plan Sekmelerini Uyut (RAM)', 'Atanmamış'],
   ];
   const hkBox = document.getElementById('hotkeyRecorderBox');
@@ -2175,8 +2320,8 @@ public static class SettingsPageGenerator
     });
   })();
 
-  // Live Cross-Section Settings Search + Exact Section & Scroll Position Preservation
-  let _lastActiveTabId = 'appearance';
+  // Also make sure default active section matches first nav item (startup) if no saved section
+  let _lastActiveTabId = 'startup';
   const _mainScroller = document.querySelector('main');
   window.__getSettingsViewState = function() {
     const y = Math.round((_mainScroller && _mainScroller.scrollTop > 0) ? _mainScroller.scrollTop : (window.scrollY || document.documentElement.scrollTop || 0));
@@ -2198,8 +2343,8 @@ public static class SettingsPageGenerator
       const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
       const savedSec = hashParams.get('sec') || sessionStorage.getItem('aether_settings_sec');
       const savedY = parseInt(hashParams.get('y') || sessionStorage.getItem('aether_settings_y') || '0', 10) || 0;
-      if (savedSec && savedSec !== 'appearance') {
-        const savedBtn = document.querySelector(`.nav-btn[data-sec="${savedSec}"]`);
+      if (savedSec && savedSec !== 'startup') {
+        const savedBtn = document.querySelector(`[data-sec="${savedSec}"]`);
         if (savedBtn) window.showTab(savedSec, savedBtn);
       }
       if (savedY > 0) {
