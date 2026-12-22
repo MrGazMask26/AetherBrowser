@@ -473,52 +473,7 @@ public class BrowserTab : Grid
             try { s.IsGeneralAutofillEnabled = false; } catch { }
             try { s.IsPasswordAutosaveEnabled = false; } catch { }
 
-            // Standard Browser SSL Certificate Error handler ("Advanced -> Proceed" with per-session memory)
-            core.ServerCertificateErrorDetected += (_, args) =>
-            {
-                try
-                {
-                    var host = Uri.TryCreate(args.RequestUri, UriKind.Absolute, out var cu) ? cu.Host : args.RequestUri;
-                    if (!string.IsNullOrEmpty(host) && _sessionAllowedCertHosts.ContainsKey(host))
-                    {
-                        args.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
-                        return;
-                    }
-                    var deferral = args.GetDeferral();
-                    _ = Dispatcher.BeginInvoke(() =>
-                    {
-                        try
-                        {
-                            var msg = $"Bu sitenin SSL güvenlik sertifikası doğrulanamadı:\n\n" +
-                                      $"Site: {host}\n" +
-                                      $"Hata: {args.ErrorStatus}\n\n" +
-                                      $"Yerel sunucu, modem arayüzü veya güvendiğiniz bir site ise devam edebilirsiniz.\n" +
-                                      $"Riski kabul edip bu oturum boyunca devam etmek istiyor musunuz?";
-                            var res = MessageBox.Show(
-                                msg,
-                                "⚠ Güvenli Olmayan Bağlantı (SSL Sertifika Hatası)",
-                                MessageBoxButton.YesNo,
-                                MessageBoxImage.Warning,
-                                MessageBoxResult.No);
-                            if (res == MessageBoxResult.Yes)
-                            {
-                                if (!string.IsNullOrEmpty(host)) _sessionAllowedCertHosts[host] = 1;
-                                args.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
-                            }
-                            else
-                            {
-                                args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
-                            }
-                        }
-                        catch
-                        {
-                            try { args.Action = CoreWebView2ServerCertificateErrorAction.Cancel; } catch { }
-                        }
-                        finally { deferral.Complete(); }
-                    });
-                }
-                catch { }
-            };
+            // Use native Chromium/WebView2 SSL handling (silent for broken 3rd-party subresources, clean in-tab interstitial for main pages)
 
             // Standard Browser HTTP Basic Authentication dialog (router/intranet/protected endpoints)
             core.BasicAuthenticationRequested += (_, args) =>

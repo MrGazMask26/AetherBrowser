@@ -24,11 +24,15 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.28.2";
+    public const string CurrentReleaseId = "2.28.3";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.28.2", "2026-12-22", "Aether v2.28.2 — Tam 24 Klavye Kısayolu Listesi & Ayarlar Tam Hata Ayıklaması", "Güncel",
+        new("2.28.3", "2026-12-22", "Aether v2.28.3 — Sürekli Açılan SSL Uyarı Penceresi (Popup Spam) Düzeltmesi", "Güncel",
+        [
+            "SSL Uyarı Penceresi Kaldırıldı (Eski Sorunsuz Davranış): 3. parti görsel/CDN/script alt kaynaklarında bile sürekli açılan engelleyici Windows SSL uyarı penceresi kaldırıldı; tarayıcı artık Chrome/Brave gibi doğal Chromium SSL davranışını (alt kaynaklarda sessiz, yalnızca ana sayfada sekme içi uyarı) kullanır."
+        ]),
+        new("2.28.2", "2026-12-22", "Aether v2.28.2 — Tam 24 Klavye Kısayolu Listesi & Ayarlar Tam Hata Ayıklaması", "Önceki",
         [
             "Tüm 24 Tarayıcı Kısayolu Artık Ayarlar'da: Kısayollar ve Hareketler bölümünde sadece 9 kısayol yerine Aether'in 24 kısayolunun tamamı (AI Stüdyosu, Ekran Görüntüsü, Site CSS Boost, Video Hız/Döngü, Temiz Kopyala, Medya Merkezi, Pano Geçmişi, Tarayıcı Kilidi, Okuma Modu, DevTools vb.) görüntülenip özelleştirilebilir.",
             "Tek Kısayol Deposu & 10 Kategori Tam Doğrulama: Ayarlar'daki kısayol kaydedici ile Gelişmiş Kısayol penceresi aynı CustomShortcuts deposunda birleştirildi; 10 kategorinin tamamında 105 ayar anahtarı, 176 DOM ID, 60 geçiş anahtarı ve JS sözdizimi 0 hatayla doğrulandı."
