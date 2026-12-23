@@ -24,11 +24,15 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.30.1";
+    public const string CurrentReleaseId = "2.30.2";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.30.1", "2026-12-23", "Aether v2.30.1 — Acil Başlangıç Çökmesi (MutedBrush) & Tek-Örnek IPC Düzeltmesi", "Güncel",
+        new("2.30.2", "2026-12-23", "Aether v2.30.2 — Görev Çubuğu Kırmızı/Turuncu Yanıp Sönme & Odak Çalma Düzeltmesi", "Güncel",
+        [
+            "Görev Çubuğu Yanıp Sönme (Flash) Düzeltmesi: Alt pencere veya Ctrl+Tab HUD arka plandayken kapandığında başka bir uygulamadayken MainWindow.Activate() çağrılması engellendi; Aether artık başka uygulamalar açıkken görev çubuğunda kırmızı/turuncu yanıp sönmez ve odak çalmaz."
+        ]),
+        new("2.30.1", "2026-12-23", "Aether v2.30.1 — Acil Başlangıç Çökmesi (MutedBrush) & Tek-Örnek IPC Düzeltmesi", "Önceki",
         [
             "Başlangıç Çökmesi Giderildi: Karanlık Sayfa Zorlama butonundaki eksik 'MutedBrush' kaynak çağrısı güvenli TryFindResource + varsayılan fırça ile düzeltildi; tarayıcı artık her açılışta sorunsuz başlar.",
             "Tek-Örnek (Single-Instance) Güvenliği: Arka planda penceresiz kalan bir oturuma açılış sinyali gelirse yeni pencere otomatik oluşturulur."

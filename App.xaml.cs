@@ -82,8 +82,10 @@ public partial class App : Application
                 {
                     if (sender is not Window closingWin) return;
                     if (closingWin is CommandPaletteWindow cp && cp.ClosedByDeactivate) return;
+                    if (closingWin is TabSwitcherWindow) return;
                     var owner = closingWin.Owner;
-                    if (owner != null && owner.IsVisible && owner.WindowState != WindowState.Minimized)
+                    if (owner != null && owner.IsVisible && owner.WindowState != WindowState.Minimized &&
+                        (closingWin.IsActive || Win11Dwm.IsWindowForeground(closingWin) || Win11Dwm.IsWindowForeground(owner)))
                     {
                         try { owner.Activate(); } catch { }
                     }
