@@ -24,11 +24,16 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.28.3";
+    public const string CurrentReleaseId = "2.29.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.28.3", "2026-12-22", "Aether v2.28.3 — Sürekli Açılan SSL Uyarı Penceresi (Popup Spam) Düzeltmesi", "Güncel",
+        new("2.29.0", "2026-12-23", "Aether v2.29.0 — Yenilikçi Görsel MRU Ctrl+Tab Sekme Değiştirici HUD", "Güncel",
+        [
+            "Görsel MRU (Son Kullanılanlar) Ctrl+Tab Sekme Değiştirici: Ctrl+Tab ve Ctrl+Shift+Tab artık tarayıcı üzerinde süzülen şık karanlık HUD kartlarıyla açılır; hızlı bir Ctrl+Tab dokunuşu son iki sekme arasında anında geçiş yapar, Ctrl basılı tutulurken tüm sekmeleri canlı önizleme kartlarıyla gezebilirsiniz.",
+            "Canlı Video Karesi & Satır İçi Kontroller: Seçili sekme kartında canlı önizleme / arka plan video karesi yenilenir; değiştiriciden çıkmadan W/Del ile sekme kapatabilir, M ile sesi susturabilir, A ile Tüm Çalışma Alanları'na geçebilir, S ile MRU/Sekme Sırası değiştirebilir, 1-9 ile anında atlayabilir veya fare tekerleği/tıklama ile seçim yapabilirsiniz."
+        ]),
+        new("2.28.3", "2026-12-22", "Aether v2.28.3 — Sürekli Açılan SSL Uyarı Penceresi (Popup Spam) Düzeltmesi", "Önceki",
         [
             "SSL Uyarı Penceresi Kaldırıldı (Eski Sorunsuz Davranış): 3. parti görsel/CDN/script alt kaynaklarında bile sürekli açılan engelleyici Windows SSL uyarı penceresi kaldırıldı; tarayıcı artık Chrome/Brave gibi doğal Chromium SSL davranışını (alt kaynaklarda sessiz, yalnızca ana sayfada sekme içi uyarı) kullanır."
         ]),

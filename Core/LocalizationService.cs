@@ -267,6 +267,7 @@ public static partial class LocalizationService
             ["wn.ready_desc"] = "Tüm yeni ayarları ve renk şemalarını Ayarlar Stüdyosu'ndan özelleştirebilir, Sürüm Geçmişi sekmesinden diğer sürümlerin 3D slaytlarını da açabilirsin.",
             ["wn.open_settings"] = "Ayarlar Stüdyosu'nu Aç →", ["wn.happy_browsing"] = "İyi gezinmeler", ["wn.prev"] = "Önceki (←)", ["wn.next"] = "Sonraki (→)", ["wn.hint"] = "← / → veya fare tekerleği ile slaytları çevir",
             ["sel.translate"] = "Çevir", ["sel.search"] = "Ara", ["sel.copy"] = "Kopyala", ["sel.copied"] = "Kopyalandı", ["sel.note"] = "Not", ["sel.highlight"] = "Vurgula", ["sel.speak"] = "Sesli Oku", ["sel.open"] = "Bağlantıyı Aç",
+            ["ts.title"] = "Sekme Değiştirici", ["ts.scope_ws"] = "Bu Çalışma Alanı", ["ts.scope_all"] = "Tüm Alanlar", ["ts.order_mru"] = "Son Kullanılan", ["ts.order_linear"] = "Sekme Sırası", ["ts.sleeping"] = "Uyuyor", ["ts.hints"] = "Tab / ←→ Gez • W Kapat • M Sustur • 1-9 Atla • Esc İptal",
         },
         ["en"] = new()
         {
@@ -373,6 +374,7 @@ public static partial class LocalizationService
             ["wn.ready_desc"] = "Customize all new settings and themes in Settings Studio, or browse 3D slide decks for previous versions.",
             ["wn.open_settings"] = "Open Settings Studio →", ["wn.happy_browsing"] = "Happy browsing", ["wn.prev"] = "Previous (←)", ["wn.next"] = "Next (→)", ["wn.hint"] = "Use ← / → or mouse wheel to flip slides",
             ["sel.translate"] = "Translate", ["sel.search"] = "Search", ["sel.copy"] = "Copy", ["sel.copied"] = "Copied", ["sel.note"] = "Note", ["sel.highlight"] = "Highlight", ["sel.speak"] = "Read Aloud", ["sel.open"] = "Open Link",
+            ["ts.title"] = "Tab Switcher", ["ts.scope_ws"] = "This Workspace", ["ts.scope_all"] = "All Workspaces", ["ts.order_mru"] = "Recent (MRU)", ["ts.order_linear"] = "Tab Order", ["ts.sleeping"] = "Sleeping", ["ts.hints"] = "Tab / ←→ Cycle • W Close • M Mute • 1-9 Jump • Esc Cancel",
         },
         ["de"] = new()
         {
@@ -478,6 +480,7 @@ public static partial class LocalizationService
             ["wn.ready_desc"] = "Passe alle neuen Einstellungen und Themes im Einstellungs-Studio an oder öffne 3D-Folien früherer Versionen.",
             ["wn.open_settings"] = "Einstellungen öffnen →", ["wn.happy_browsing"] = "Viel Spaß beim Surfen", ["wn.prev"] = "Zurück (←)", ["wn.next"] = "Weiter (→)", ["wn.hint"] = "← / → oder Mausrad zum Blättern",
             ["sel.translate"] = "Übersetzen", ["sel.search"] = "Suchen", ["sel.copy"] = "Kopieren", ["sel.copied"] = "Kopiert", ["sel.note"] = "Notiz", ["sel.highlight"] = "Markieren", ["sel.speak"] = "Vorlesen", ["sel.open"] = "Link öffnen",
+            ["ts.title"] = "Tab-Umschalter", ["ts.scope_ws"] = "Dieser Bereich", ["ts.scope_all"] = "Alle Bereiche", ["ts.order_mru"] = "Zuletzt genutzt", ["ts.order_linear"] = "Tab-Reihenfolge", ["ts.sleeping"] = "Schläft", ["ts.hints"] = "Tab / ←→ Wechseln • W Schließen • M Stumm • 1-9 Sprung • Esc Abbruch",
         },
         ["es"] = new()
         {
@@ -583,6 +586,7 @@ public static partial class LocalizationService
             ["wn.ready_desc"] = "Personaliza todos los nuevos ajustes y temas en Configuración o explora las diapositivas 3D de otras versiones.",
             ["wn.open_settings"] = "Abrir Configuración →", ["wn.happy_browsing"] = "Feliz navegación", ["wn.prev"] = "Anterior (←)", ["wn.next"] = "Siguiente (→)", ["wn.hint"] = "Usa ← / → o la rueda del ratón",
             ["sel.translate"] = "Traducir", ["sel.search"] = "Buscar", ["sel.copy"] = "Copiar", ["sel.copied"] = "Copiado", ["sel.note"] = "Nota", ["sel.highlight"] = "Resaltar", ["sel.speak"] = "Leer", ["sel.open"] = "Abrir enlace",
+            ["ts.title"] = "Selector de Pestañas", ["ts.scope_ws"] = "Este espacio", ["ts.scope_all"] = "Todos los espacios", ["ts.order_mru"] = "Recientes", ["ts.order_linear"] = "Orden de pestañas", ["ts.sleeping"] = "En reposo", ["ts.hints"] = "Tab / ←→ Cambiar • W Cerrar • M Silenciar • 1-9 Ir • Esc Cancelar",
         },
         ["fr"] = new()
         {
@@ -688,6 +692,7 @@ public static partial class LocalizationService
             ["wn.ready_desc"] = "Personnalisez tous les nouveaux paramètres et thèmes dans les Paramètres ou parcourez les diapositives 3D d'autres versions.",
             ["wn.open_settings"] = "Ouvrir les Paramètres →", ["wn.happy_browsing"] = "Bonne navigation", ["wn.prev"] = "Précédent (←)", ["wn.next"] = "Suivant (→)", ["wn.hint"] = "Utilisez ← / → ou la molette",
             ["sel.translate"] = "Traduire", ["sel.search"] = "Rechercher", ["sel.copy"] = "Copier", ["sel.copied"] = "Copié", ["sel.note"] = "Note", ["sel.highlight"] = "Surligner", ["sel.speak"] = "Lire", ["sel.open"] = "Ouvrir le lien",
+            ["ts.title"] = "Sélecteur d'onglets", ["ts.scope_ws"] = "Cet espace", ["ts.scope_all"] = "Tous les espaces", ["ts.order_mru"] = "Récents", ["ts.order_linear"] = "Ordre des onglets", ["ts.sleeping"] = "En veille", ["ts.hints"] = "Tab / ←→ Naviguer • W Fermer • M Muet • 1-9 Aller • Esc Annuler",
         },
         ["ru"] = new()
         {
@@ -793,6 +798,7 @@ public static partial class LocalizationService
             ["wn.ready_desc"] = "Настройте все новые функции и темы в Настройках или откройте 3D-слайды прошлых версий.",
             ["wn.open_settings"] = "Открыть настройки →", ["wn.happy_browsing"] = "Приятного сёрфинга", ["wn.prev"] = "Назад (←)", ["wn.next"] = "Далее (→)", ["wn.hint"] = "Используйте ← / → или колесо мыши",
             ["sel.translate"] = "Перевести", ["sel.search"] = "Поиск", ["sel.copy"] = "Копировать", ["sel.copied"] = "Скопировано", ["sel.note"] = "Заметка", ["sel.highlight"] = "Выделить", ["sel.speak"] = "Озвучить", ["sel.open"] = "Открыть ссылку",
+            ["ts.title"] = "Переключатель вкладок", ["ts.scope_ws"] = "Текущая область", ["ts.scope_all"] = "Все области", ["ts.order_mru"] = "Недавние", ["ts.order_linear"] = "По порядку", ["ts.sleeping"] = "Спит", ["ts.hints"] = "Tab / ←→ Выбор • W Закрыть • M Звук • 1-9 Переход • Esc Отмена",
         }
     };
 }

@@ -42,6 +42,7 @@ public static class Win11Dwm
     private static extern short GetAsyncKeyState(int vKey);
 
     public static bool IsLeftMouseButtonDown() => (GetAsyncKeyState(0x01) & 0x8000) != 0;
+    public static bool IsCtrlKeyDown() => (GetAsyncKeyState(0x11) & 0x8000) != 0;
 
     /// <summary>Applies native Windows 11 dark titlebar and rounded corners to any WPF Window.</summary>
     public static void ApplyDarkTitleBar(Window window)

@@ -1405,6 +1405,8 @@ public partial class MainWindow : Window
         ScheduleSessionSave();
     }
 
+    private TabSwitcherWindow? _tabSwitcher;
+
     private void CycleWorkspaceTab(int delta)
     {
         var wsIndices = new List<int>();
@@ -1415,6 +1417,85 @@ public partial class MainWindow : Window
         if (curPos < 0) curPos = 0;
         int nextPos = (curPos + delta + wsIndices.Count) % wsIndices.Count;
         SwitchToTab(wsIndices[nextPos]);
+    }
+
+    private void OpenOrStepTabSwitcher(int delta)
+    {
+        if (_tabs.Count <= 1) return;
+
+        if (_tabSwitcher != null && _tabSwitcher.IsVisible)
+        {
+            _tabSwitcher.Step(delta);
+            return;
+        }
+
+        // Refresh active tab thumbnail in background if missing
+        var cur = ActiveTab;
+        if (cur != null && !cur.IsSleeping && cur.LastThumbnail == null)
+            _ = cur.CaptureThumbnailAsync();
+
+        HideTabPreview();
+        OmniboxPopup.IsOpen = false;
+
+        _tabSwitcher = new TabSwitcherWindow(
+            owner: this,
+            getTabs: GetSwitcherTabs,
+            getWorkspaceName: ResolveWorkspaceDisplayName,
+            onCommitTab: tab =>
+            {
+                int idx = _tabs.IndexOf(tab);
+                if (idx >= 0) SwitchToTab(idx);
+            },
+            onCloseTab: tab =>
+            {
+                int idx = _tabs.IndexOf(tab);
+                if (idx >= 0) CloseTab(idx);
+            },
+            onToggleMute: tab =>
+            {
+                tab.SetVolume(tab.VolumePercent == 0 ? 100 : tab.VolumePercent, !tab.IsMuted);
+                RebuildTabStrips();
+                if (tab == ActiveTab) UpdateVolumeButton();
+            },
+            onClosedCallback: () => _tabSwitcher = null,
+            initialStep: delta);
+
+        _tabSwitcher.Show();
+    }
+
+    private IReadOnlyList<BrowserTab> GetSwitcherTabs(bool allWorkspaces, bool mruOrder)
+    {
+        var list = allWorkspaces
+            ? _tabs.ToList()
+            : _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId).ToList();
+
+        // If current workspace only has 1 tab, automatically fall back to all tabs so Ctrl+Tab is always useful
+        if (!allWorkspaces && list.Count <= 1 && _tabs.Count > 1)
+            list = _tabs.ToList();
+
+        var active = ActiveTab;
+        if (mruOrder)
+        {
+            return list
+                .OrderBy(t => ReferenceEquals(t, active) ? 0 : 1)
+                .ThenByDescending(t => t.LastActiveUtc)
+                .ToList();
+        }
+
+        // Linear tab-strip order rotated so ActiveTab is at index 0
+        if (active != null)
+        {
+            int pos = list.IndexOf(active);
+            if (pos > 0)
+                return list.Skip(pos).Concat(list.Take(pos)).ToList();
+        }
+        return list;
+    }
+
+    private static string ResolveWorkspaceDisplayName(string workspaceId)
+    {
+        var wsDef = App.Settings.Data.Workspaces.FirstOrDefault(w => w.Id == workspaceId);
+        return wsDef != null ? LocalizationService.TranslateBuiltInName(wsDef.Name) : "";
     }
 
     private void SwitchWorkspaceTabSlot(int slotZeroBased, bool lastSlot = false)
@@ -7781,6 +7862,15 @@ public partial class MainWindow : Window
         QuickToastPopup.IsOpen = false;
         IdmVideoBadgePopup.IsOpen = false;
         HideFullscreenUpdateToast();
+        if (_tabSwitcher != null && _tabSwitcher.IsVisible)
+        {
+            var sw = _tabSwitcher;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (sw.IsVisible && !sw.IsActive && !IsActive)
+                    sw.Cancel();
+            }, DispatcherPriority.Background);
+        }
         if (!_isBrowserLocked) return;
         Dispatcher.BeginInvoke(() =>
         {
@@ -8330,13 +8420,21 @@ public partial class MainWindow : Window
         const int WM_KEYDOWN = 0x0100;
         const int WM_SYSKEYDOWN = 0x0104;
         if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return;
-        if (!IsVisible || !Win11Dwm.IsWindowForeground(this)) return;
+
+        bool switcherOpen = _tabSwitcher != null && _tabSwitcher.IsVisible;
+        bool isOurForeground = Win11Dwm.IsWindowForeground(this) || (switcherOpen && Win11Dwm.IsWindowForeground(_tabSwitcher!));
+        if (!IsVisible || !isOurForeground) return;
 
         _inPreprocessKey = true;
         try
         {
             var key = KeyInterop.KeyFromVirtualKey((int)msg.wParam);
             var mod = Keyboard.Modifiers;
+            if (switcherOpen && _tabSwitcher != null && _tabSwitcher.HandleExternalKey(key, mod))
+            {
+                handled = true;
+                return;
+            }
             if (TryHandleBrowserShortcut(mod, key))
                 handled = true;
         }
@@ -8402,7 +8500,8 @@ public partial class MainWindow : Window
             if (key == Key.P) { ActiveTab?.PrintPage(); return true; }
             if (key == Key.S) { if (ActiveTab != null) _ = ActiveTab.SavePageAsync(); return true; }
             if (key == Key.U && ActiveTab?.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) == true) { AddNewTab("view-source:" + ActiveTab.CurrentUrl, true); return true; }
-            if (key is Key.Tab or Key.PageDown) { CycleWorkspaceTab(+1); return true; }
+            if (key == Key.Tab) { OpenOrStepTabSwitcher(+1); return true; }
+            if (key == Key.PageDown) { CycleWorkspaceTab(+1); return true; }
             if (key == Key.PageUp) { CycleWorkspaceTab(-1); return true; }
             if (key >= Key.D1 && key <= Key.D8) { SwitchWorkspaceTabSlot((int)(key - Key.D1)); return true; }
             if (key >= Key.NumPad1 && key <= Key.NumPad8) { SwitchWorkspaceTabSlot((int)(key - Key.NumPad1)); return true; }
@@ -8417,7 +8516,7 @@ public partial class MainWindow : Window
         if (mod == (ModifierKeys.Control | ModifierKeys.Shift))
         {
             if (key == Key.T) { ReopenLastClosedTab(); return true; }
-            if (key == Key.Tab) { CycleWorkspaceTab(-1); return true; }
+            if (key == Key.Tab) { OpenOrStepTabSwitcher(-1); return true; }
             if (key == Key.D) { DuplicateTab(ActiveTab); return true; }
             if (key == Key.N) { new MainWindow(isPrivate: true).Show(); return true; }
             if (key == Key.A) { OpenTabAndClosedSearchDialog(); return true; }
