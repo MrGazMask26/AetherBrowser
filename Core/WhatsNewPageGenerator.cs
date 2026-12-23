@@ -24,11 +24,20 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.29.0";
+    public const string CurrentReleaseId = "2.29.2";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.29.0", "2026-12-23", "Aether v2.29.0 — Yenilikçi Görsel MRU Ctrl+Tab Sekme Değiştirici HUD", "Güncel",
+        new("2.29.2", "2026-12-23", "Aether v2.29.2 — Görsel İndirirken Çift Konum Seçme Penceresi Düzeltmesi", "Güncel",
+        [
+            "Çift 'Farklı Kaydet' Penceresi Giderildi: Arama motorlarında (Google Görseller, Bing vb.) sağ tık → 'Resmi farklı kaydet...' ile indirirken WebView2'nin kendi konum penceresinden sonra Aether'in ikinci kez konum sorması düzeltildi; seçtiğiniz konum tek seferde korunur ve indirilir."
+        ]),
+        new("2.29.1", "2026-12-23", "Aether v2.29.1 — Kısayol Çakışma Düzeltmesi, Çoklu Monitör Ctrl+Tab HUD & 16 Dil Tamamlama", "Önceki",
+        [
+            "Kısayol Çakışmaları & Ölü Kod Temizlendi: Ctrl+Shift+B (Yer İmleri Çubuğu) ile çakışan Site Özel CSS (Arc Boost) kısayolu Ctrl+Alt+B'ye alındı; çift Ctrl+Shift+C tanımı tekleştirildi ve Ayarlar kısayol listesine Görsel MRU Ctrl+Tab HUD ile Yer İmleri Çubuğu eklendi.",
+            "Çoklu Monitör & 16 Dil Ctrl+Tab HUD: İkincil monitörlerde tam ekran konumlandırması DPI uyumlu hale getirildi, Arapça (RTL) akış desteği eklendi ve kalan 10 dünya dilinde (PT, IT, ZH, JA, KO, AR, HI, NL, PL, UK) tüm HUD metinleri tamamlandı."
+        ]),
+        new("2.29.0", "2026-12-23", "Aether v2.29.0 — Yenilikçi Görsel MRU Ctrl+Tab Sekme Değiştirici HUD", "Önceki",
         [
             "Görsel MRU (Son Kullanılanlar) Ctrl+Tab Sekme Değiştirici: Ctrl+Tab ve Ctrl+Shift+Tab artık tarayıcı üzerinde süzülen şık karanlık HUD kartlarıyla açılır; hızlı bir Ctrl+Tab dokunuşu son iki sekme arasında anında geçiş yapar, Ctrl basılı tutulurken tüm sekmeleri canlı önizleme kartlarıyla gezebilirsiniz.",
             "Canlı Video Karesi & Satır İçi Kontroller: Seçili sekme kartında canlı önizleme / arka plan video karesi yenilenir; değiştiriciden çıkmadan W/Del ile sekme kapatabilir, M ile sesi susturabilir, A ile Tüm Çalışma Alanları'na geçebilir, S ile MRU/Sekme Sırası değiştirebilir, 1-9 ile anında atlayabilir veya fare tekerleği/tıklama ile seçim yapabilirsiniz."

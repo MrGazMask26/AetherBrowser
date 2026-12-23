@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -116,6 +116,22 @@ public static class ShieldsService
     {
         FilterCacheDir = cacheDir;
         Directory.CreateDirectory(cacheDir);
+
+        try
+        {
+            if (Directory.GetFiles(cacheDir, "*.txt").Length == 0)
+            {
+                var v1Cache = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    ".gemini", "antigravity", "scratch", "media_browser", "profile_data", "ublock_filters");
+                if (Directory.Exists(v1Cache))
+                {
+                    foreach (var f in Directory.GetFiles(v1Cache, "*.txt"))
+                        File.Copy(f, Path.Combine(cacheDir, Path.GetFileName(f)), overwrite: true);
+                }
+            }
+        }
+        catch { }
 
         // Auto-clean stale legacy non-uBlock filter cache files (EasyList, EasyPrivacy, Peter Lowe, AdGuard TR)
         try

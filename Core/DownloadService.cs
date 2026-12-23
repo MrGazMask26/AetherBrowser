@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -179,7 +179,18 @@ public class DownloadService
 
     private void Log(string level, string msg) => LogEmitted?.Invoke(level, msg);
 
-    private static void UiPost(Action action) { try { var d = Application.Current?.Dispatcher; if (d == null || d.HasShutdownStarted) return; if (d.CheckAccess()) action(); else _ = d.BeginInvoke(action); } catch { } }
+    /// <summary>Non-blocking, shutdown-safe UI post (background download threads must never block on the UI thread or throw during app exit).</summary>
+    private static void UiPost(Action action)
+    {
+        try
+        {
+            var d = Application.Current?.Dispatcher;
+            if (d == null || d.HasShutdownStarted) return;
+            if (d.CheckAccess()) action();
+            else _ = d.BeginInvoke(action);
+        }
+        catch { }
+    }
 
     public static string CategorizeByExtension(string? fileNameOrUrl)
     {
@@ -244,6 +255,10 @@ public class DownloadService
             "Microsoft", "WinGet", "Links", exeName);
         if (File.Exists(winget)) return winget;
 
+        var v1Venv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".gemini", "antigravity", "scratch", "media_browser", ".venv", "Scripts", exeName);
+        if (File.Exists(v1Venv)) return v1Venv;
+
         return null;
     }
 
@@ -251,6 +266,9 @@ public class DownloadService
     {
         var exe = FindTool("yt-dlp.exe");
         if (exe != null) return (exe, "");
+        var v1Py = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".gemini", "antigravity", "scratch", "media_browser", ".venv", "Scripts", "python.exe");
+        if (File.Exists(v1Py)) return (v1Py, "-m yt_dlp");
         return null;
     }
 

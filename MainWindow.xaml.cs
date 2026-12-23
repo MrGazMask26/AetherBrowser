@@ -7854,6 +7854,7 @@ public partial class MainWindow : Window
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
     {
+        BrowserTab.NotifyHostWindowDeactivated();
         _focusWasInUrlBox = UrlBox != null && UrlBox.IsKeyboardFocusWithin;
         OmniboxPopup.IsOpen = false;
         HoverUrlPopup.IsOpen = false;
@@ -8520,17 +8521,7 @@ public partial class MainWindow : Window
             if (key == Key.D) { DuplicateTab(ActiveTab); return true; }
             if (key == Key.N) { new MainWindow(isPrivate: true).Show(); return true; }
             if (key == Key.A) { OpenTabAndClosedSearchDialog(); return true; }
-            if (key == Key.C)
-            {
-                var u = ActiveTab?.CurrentUrl ?? "";
-                if (!string.IsNullOrWhiteSpace(u) && u.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                {
-                    var clean = PrivacyAndPowerService.StripTrackingParameters(u);
-                    try { Clipboard.SetText(clean); } catch { }
-                    ShowQuickToast("Temiz bağlantı kopyalandı");
-                }
-                return true;
-            }
+            if (key == Key.C) { CopyCleanActiveUrl(); return true; }
             if (key == Key.B) { App.Settings.Data.ShowBookmarksBar = !App.Settings.Data.ShowBookmarksBar; App.Settings.Save(); ApplyAestheticPreferences(); return true; }
             if (key == Key.E) { SidebarToggleBtn_Click(this, dummyArgs); return true; }
             if (key == Key.M) { MediaPanelBtn_Click(this, dummyArgs); return true; }
@@ -8538,8 +8529,6 @@ public partial class MainWindow : Window
             if (key == Key.L) { LockBrowser(); return true; }
             if (key == Key.O) { OpenAi_Click(this, dummyArgs); return true; }
             if (key == Key.S) { _ = OpenScreenshotStudioAsync(fullPage: true); return true; }
-            if (key == Key.B) { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true; }
-            if (key == Key.C) { CopyCleanActiveUrl(); return true; }
             if (key == Key.G) { ActiveTab?.ToggleVideoControlOverlay(); return true; }
             if (key == Key.V) { OpenClipboardHistory(); return true; }
             if (key == Key.F) { _ = CaptureActiveVideoFrameAsync(); return true; }
@@ -8558,6 +8547,7 @@ public partial class MainWindow : Window
         if (mod == (ModifierKeys.Control | ModifierKeys.Alt))
         {
             if (key == Key.C) { ToggleCompactMode(); return true; }
+            if (key == Key.B) { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true; }
             return false;
         }
 
@@ -8896,6 +8886,8 @@ public partial class MainWindow : Window
                 case "ai_studio": OpenAi_Click(this, new RoutedEventArgs()); return true;
                 case "video_controls": ActiveTab?.ToggleVideoControlOverlay(); return true;
                 case "site_boost": if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true;
+                case "toggle_bookmarks_bar": App.Settings.Data.ShowBookmarksBar = !App.Settings.Data.ShowBookmarksBar; App.Settings.Save(); ApplyAestheticPreferences(); return true;
+                case "tab_switcher": OpenOrStepTabSwitcher(+1); return true;
                 case "clean_copy": CopyCleanActiveUrl(); return true;
                 case "media_center": MediaPanelBtn_Click(this, new RoutedEventArgs()); return true;
                 case "clipboard_history": OpenClipboardHistory(); return true;

@@ -78,6 +78,7 @@ public sealed class TabSwitcherWindow : Window
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.WidthAndHeight;
         Topmost = false;
+        FlowDirection = LocalizationService.CurrentCode == "ar" ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
         double maxW = Math.Clamp((owner.ActualWidth > 200 ? owner.ActualWidth : 1200) - 96, 520, 1140);
 
@@ -325,8 +326,20 @@ public sealed class TabSwitcherWindow : Window
     {
         if (Owner == null) return;
         UpdateLayout();
-        double ownerLeft = Owner.WindowState == WindowState.Maximized ? 0 : Owner.Left;
-        double ownerTop = Owner.WindowState == WindowState.Maximized ? 0 : Owner.Top;
+        double ownerLeft = Owner.Left;
+        double ownerTop = Owner.Top;
+        try
+        {
+            var topLeftPx = Owner.PointToScreen(new Point(0, 0));
+            var src = PresentationSource.FromVisual(Owner);
+            if (src?.CompositionTarget != null)
+            {
+                var topLeftDip = src.CompositionTarget.TransformFromDevice.Transform(topLeftPx);
+                ownerLeft = topLeftDip.X;
+                ownerTop = topLeftDip.Y;
+            }
+        }
+        catch { }
         double ownerW = Owner.ActualWidth;
         double ownerH = Owner.ActualHeight;
         Left = ownerLeft + Math.Max(0, (ownerW - ActualWidth) / 2.0);

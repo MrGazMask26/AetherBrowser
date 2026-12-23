@@ -158,6 +158,20 @@ public class BrowserTab : Grid
     }
     public DateTime LastActiveUtc { get; set; } = DateTime.MinValue;
 
+    private static long _lastSaveAsContextMenuTick;
+    private static long _saveAsModalDeactivatedTick;
+
+    /// <summary>
+    /// Called from MainWindow.OnWindowDeactivated to detect when Chromium's native
+    /// "Save image/link/page as..." Win32 dialog takes focus right after a context menu.
+    /// </summary>
+    public static void NotifyHostWindowDeactivated()
+    {
+        long now = Environment.TickCount64;
+        if (_lastSaveAsContextMenuTick > 0 && (now - _lastSaveAsContextMenuTick) < 15_000)
+            _saveAsModalDeactivatedTick = now;
+    }
+
     public int BlockedAdsOnPage { get; private set; }
     public int BlockedPopupsOnPage { get; private set; }
     public List<string> BlockedItemsLog { get; } = [];
@@ -730,11 +744,39 @@ public class BrowserTab : Grid
             {
                 try
                 {
-                    var rawName = Path.GetFileName(args.ResultFilePath ?? "");
+                    var origPath = args.ResultFilePath ?? "";
+                    var rawName = Path.GetFileName(origPath);
                     foreach (var ch in Path.GetInvalidFileNameChars()) rawName = rawName.Replace(ch, '_');
                     var fileName = string.IsNullOrWhiteSpace(rawName) ? "dosya" : rawName;
                     var targetDir = App.Settings.ResolveDownloadDirForFile(fileName);
                     Directory.CreateDirectory(targetDir);
+
+                    // Detect if Chromium ALREADY showed its native "Save image/link/video as..." dialog:
+                    // 1) User selected a directory different from WebView2's default download folder, OR
+                    // 2) Context menu with a built-in Save-As command was opened and a native modal dialog took focus.
+                    string? origDir = Path.GetDirectoryName(origPath);
+                    string defaultWvDir = "";
+                    try { defaultWvDir = core.Profile?.DefaultDownloadFolderPath ?? ""; } catch { }
+                    bool dirDiffersFromDefault = !string.IsNullOrWhiteSpace(origDir)
+                        && !string.IsNullOrWhiteSpace(defaultWvDir)
+                        && !string.Equals(
+                            Path.TrimEndingDirectorySeparator(origDir),
+                            Path.TrimEndingDirectorySeparator(defaultWvDir),
+                            StringComparison.OrdinalIgnoreCase);
+
+                    long nowTick = Environment.TickCount64;
+                    bool returnedFromNativeSaveAs = _saveAsModalDeactivatedTick > 0
+                        && (nowTick - _saveAsModalDeactivatedTick) < 120_000;
+
+                    if (dirDiffersFromDefault || returnedFromNativeSaveAs)
+                    {
+                        _lastSaveAsContextMenuTick = 0;
+                        _saveAsModalDeactivatedTick = 0;
+                        args.Handled = true;
+                        var chosenOp = args.DownloadOperation;
+                        Dispatcher.BeginInvoke(() => NativeDownloadStarted?.Invoke(this, chosenOp));
+                        return;
+                    }
 
                     if (App.Settings.Data.AskDownloadLocation)
                     {
@@ -3167,6 +3209,21 @@ public class BrowserTab : Grid
         {
             var menu = args.MenuItems;
             var t = args.ContextMenuTarget;
+
+            // Track if Chromium's built-in "Save image/link/media as..." item is present
+            // so DownloadStarting does not open a duplicate SaveFileDialog after Chromium's native one.
+            _saveAsModalDeactivatedTick = 0;
+            bool hasBuiltInSaveAs = false;
+            foreach (var mi in menu)
+            {
+                if (mi.CommandId != 0 && !string.IsNullOrEmpty(mi.Name)
+                    && mi.Name.Contains("save", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasBuiltInSaveAs = true;
+                    break;
+                }
+            }
+            _lastSaveAsContextMenuTick = hasBuiltInSaveAs ? Environment.TickCount64 : 0;
 
             CoreWebView2ContextMenuItem MakeCmd(string label, Action onClick)
             {
