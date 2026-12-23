@@ -3850,6 +3850,7 @@ public partial class MainWindow : Window
 
     private void UpdateStarButton()
     {
+        UpdateForceDarkButtonVisual();
         var u = ActiveTab?.CurrentUrl ?? "";
         bool saved = u.StartsWith("http") && App.Settings.IsBookmarked(u);
         if (App.Settings.Data.IconStyle == "fluent")
@@ -4645,6 +4646,76 @@ public partial class MainWindow : Window
                                 : payload.Contains(".webp", StringComparison.OrdinalIgnoreCase) ? ".webp"
                                 : payload.Contains(".gif", StringComparison.OrdinalIgnoreCase) ? ".gif" : ".jpg";
                         _downloads.StartDirectFileDownload(payload, $"Gorsel_{DateTime.Now:HHmmss}", "Görsel", tab.CurrentUrl, App.Settings.Data.DownloadsDir);
+                    }
+                    break;
+                case "maps_clean_snap":
+                case "maps_clean_edit":
+                {
+                    var pngBytes = await tab.CaptureCleanGoogleMapsPngAsync();
+                    if (pngBytes == null || pngBytes.Length < 100)
+                    {
+                        ShowQuickToast("Harita görüntüsü yakalanamadı.");
+                        break;
+                    }
+                    var place = string.IsNullOrWhiteSpace(payload) ? "GoogleMaps" : payload.Replace(" - Google Maps", "").Replace(" - Google Haritalar", "").Trim();
+                    BitmapImage? snapBmp = null;
+                    try
+                    {
+                        using var ms = new MemoryStream(pngBytes);
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.StreamSource = ms;
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        snapBmp = bmp;
+                    }
+                    catch { }
+
+                    if (action == "maps_clean_edit" && snapBmp != null)
+                    {
+                        new ScreenshotStudioWindow(snapBmp, place) { Owner = this }.Show();
+                        break;
+                    }
+                    foreach (var ch in Path.GetInvalidFileNameChars()) place = place.Replace(ch, '_');
+                    if (place.Length > 48) place = place[..48].Trim();
+                    var fileName = $"{place}_{DateTime.Now:yyyyMMdd_HHmmss}.png";
+                    var outDir = App.Settings.ResolveDownloadDirForFile(fileName);
+                    Directory.CreateDirectory(outDir);
+                    var fullPath = Path.Combine(outDir, fileName);
+                    await File.WriteAllBytesAsync(fullPath, pngBytes);
+                    if (snapBmp != null)
+                        try { Clipboard.SetImage(snapBmp); } catch { }
+                    ShowQuickToast($"📸 Harita kaydedildi + panoya kopyalandı: {fileName}", 3200);
+                    break;
+                }
+                case "maps_download_hd":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        try
+                        {
+                            using var jdoc = JsonDocument.Parse(payload);
+                            var jroot = jdoc.RootElement;
+                            var place = jroot.TryGetProperty("place", out var pp) ? (pp.GetString() ?? "GoogleMaps") : "GoogleMaps";
+                            foreach (var ch in Path.GetInvalidFileNameChars()) place = place.Replace(ch, '_');
+                            if (place.Length > 42) place = place[..42].Trim();
+                            var outDir = App.Settings.ResolveDownloadDirForFile("maps.jpg");
+                            Directory.CreateDirectory(outDir);
+                            int count = 0;
+                            if (jroot.TryGetProperty("urls", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var item in arr.EnumerateArray())
+                                {
+                                    var u = item.GetString();
+                                    if (string.IsNullOrWhiteSpace(u) || !u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                                    count++;
+                                    _downloads.StartDirectFileDownload(u, $"{place}_HD_{DateTime.Now:HHmmss}_{count}.jpg", "Görsel", tab.CurrentUrl, outDir);
+                                }
+                            }
+                            if (count > 0)
+                                ShowQuickToast($"🖼 {count} orijinal HD görsel indiriliyor → {Path.GetFileName(outDir)}", 3000);
+                        }
+                        catch { }
                     }
                     break;
             }
@@ -6536,16 +6607,7 @@ public partial class MainWindow : Window
                     case "blockAutoplay": d.BlockAutoplay = val.GetBoolean(); break;
                     case "forceDarkModeGlobal":
                         d.ForceDarkModeGlobal = val.GetBoolean();
-                        foreach (var t in _tabs)
-                        {
-                            if (!t.IsSleeping && t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                            {
-                                bool siteDark = d.ForceDarkModeGlobal ||
-                                    (Uri.TryCreate(t.CurrentUrl, UriKind.Absolute, out var tu) &&
-                                     d.ForceDarkDomains.Any(dom => tu.Host.EndsWith(dom, StringComparison.OrdinalIgnoreCase)));
-                                t.SetForceDarkMode(siteDark);
-                            }
-                        }
+                        ApplyForceDarkToAllWindows();
                         break;
                     case "defaultVideoQuality": d.DefaultVideoQuality = val.GetString() ?? "best"; break;
                     case "autoDownloadSubtitles": d.AutoDownloadSubtitles = val.GetBoolean(); break;

@@ -646,6 +646,11 @@ public class BrowserTab : Grid
                     if (VolumePercent != 100 && !IsMuted)
                         _ = core.ExecuteScriptAsync(PowerSuiteService.BuildTabVolumeJs(VolumePercent));
 
+                    // Google Maps Photo & Street View Capture Helper (only on google.*/maps)
+                    if (host.Contains("google.", StringComparison.OrdinalIgnoreCase) &&
+                        CurrentUrl.Contains("/maps", StringComparison.OrdinalIgnoreCase))
+                        _ = core.ExecuteScriptAsync(PowerSuiteService.BuildGoogleMapsHelperJs());
+
                     // #13 Native Chromium Blink Auto Dark Mode (zero CSS invert / negative mode!) + v2.10 Per-Site Profile override
                     bool forceDark = App.Settings.Data.ForceDarkModeGlobal ||
                         App.Settings.Data.ForceDarkDomains.Any(d => host.EndsWith(d, StringComparison.OrdinalIgnoreCase));
@@ -837,6 +842,8 @@ public class BrowserTab : Grid
                 RecordNavStack(u);
                 if (App.Settings.Data.SponsorBlockEnabled)
                     _ = TryAttachSponsorBlockAsync(u);
+                if (u.Contains("google.", StringComparison.OrdinalIgnoreCase) && u.Contains("/maps", StringComparison.OrdinalIgnoreCase))
+                    _ = core.ExecuteScriptAsync(PowerSuiteService.BuildGoogleMapsHelperJs());
                 Dispatcher.BeginInvoke(() => UrlChanged?.Invoke(this, u));
             };
             core.DocumentTitleChanged += (_, _) =>
@@ -854,6 +861,15 @@ public class BrowserTab : Grid
             {
                 var uri = args.Uri ?? "";
                 var pageHost = Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var pu) ? pu.Host : "";
+                bool isSearchEngine = IsSearchEngineHost(pageHost);
+                if (isSearchEngine && (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                {
+                    uri = UnwrapSearchRedirectUrl(uri);
+                    args.Handled = true;
+                    Dispatcher.BeginInvoke(() => NewTabRequested?.Invoke(this, uri, true));
+                    return;
+                }
+
                 bool shieldsOn = App.Settings.IsShieldsEnabledForHost(pageHost);
                 bool blockPopup = shieldsOn && App.Settings.Data.ShieldsPopups &&
                     ShieldsService.ShouldBlockPopup(uri, pageHost, args.IsUserInitiated, App.Settings.Data.ShieldsAggressivePopups);
@@ -922,7 +938,7 @@ public class BrowserTab : Grid
                         return;
                     }
 
-                    if (ShieldsService.ShouldBlock(reqUrl, pageHost))
+                    if (ctx != CoreWebView2WebResourceContext.Document && ShieldsService.ShouldBlock(reqUrl, pageHost))
                     {
                         bool isScript = ctx == CoreWebView2WebResourceContext.Script;
                         bool isXhr = ctx is CoreWebView2WebResourceContext.XmlHttpRequest or CoreWebView2WebResourceContext.Fetch;
@@ -1283,6 +1299,16 @@ public class BrowserTab : Grid
                 var g = root.TryGetProperty("gesture", out var gp) ? (gp.GetString() ?? "") : "";
                 if (!string.IsNullOrEmpty(g))
                     Dispatcher.BeginInvoke(() => MouseGestureTriggered?.Invoke(this, g));
+            }
+            else if (type == "maps_clean_snap")
+            {
+                bool edit = root.TryGetProperty("edit", out var ep) && ep.ValueKind == JsonValueKind.True;
+                var place = root.TryGetProperty("place", out var pp) ? (pp.GetString() ?? "GoogleMaps") : "GoogleMaps";
+                Dispatcher.BeginInvoke(() => ContextActionRequested?.Invoke(this, edit ? "maps_clean_edit" : "maps_clean_snap", place));
+            }
+            else if (type == "maps_download_hd")
+            {
+                Dispatcher.BeginInvoke(() => ContextActionRequested?.Invoke(this, "maps_download_hd", raw));
             }
             else if (type == "idm_dom_video")
             {
@@ -2071,6 +2097,45 @@ public class BrowserTab : Grid
         _ = ApplyNativeAutoDarkModeAsync(core, effective);
     }
 
+    private static bool IsSearchEngineHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        var h = host.ToLowerInvariant();
+        return h == "google.com" || h.EndsWith(".google.com") || h.Contains(".google.") ||
+               h == "bing.com" || h.EndsWith(".bing.com") ||
+               h == "duckduckgo.com" || h.EndsWith(".duckduckgo.com") ||
+               h == "search.brave.com" || h.EndsWith(".yandex.com") || h.EndsWith(".yandex.ru") ||
+               h == "yandex.com" || h == "yandex.com.tr" || h.EndsWith(".startpage.com");
+    }
+
+    private static string UnwrapSearchRedirectUrl(string url)
+    {
+        try
+        {
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                (uri.Host.Contains("google.", StringComparison.OrdinalIgnoreCase)) &&
+                uri.AbsolutePath.Equals("/url", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(uri.Query))
+            {
+                foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = pair.IndexOf('=');
+                    if (eq <= 0) continue;
+                    var k = pair[..eq];
+                    if (k.Equals("url", StringComparison.OrdinalIgnoreCase) || k.Equals("q", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var decoded = Uri.UnescapeDataString(pair[(eq + 1)..]);
+                        if (decoded.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                            decoded.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                            return decoded;
+                    }
+                }
+            }
+        }
+        catch { }
+        return url;
+    }
+
     private static async Task ApplyNativeAutoDarkModeAsync(CoreWebView2 core, bool enable)
     {
         try
@@ -2078,7 +2143,7 @@ public class BrowserTab : Grid
             // Chromium native Blink CIELAB dark mode: darkens light surfaces, keeps images/videos/dark sites natural!
             await core.CallDevToolsProtocolMethodAsync(
                 "Emulation.setAutoDarkModeOverride",
-                enable ? "{\"enabled\":true}" : "{}");
+                enable ? "{\"enabled\":true}" : "{\"enabled\":false}");
         }
         catch (Exception ex)
         {
@@ -2102,6 +2167,25 @@ public class BrowserTab : Grid
     }
 
     // #19 Offline Page Archiver (.mhtml & PDF)
+    public async Task<byte[]?> CaptureCleanGoogleMapsPngAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return null;
+        try
+        {
+            await core.ExecuteScriptAsync("document.documentElement.classList.add('__aether_maps_clean');");
+            await Task.Delay(135);
+            using var ms = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+            return ms.ToArray();
+        }
+        catch { return null; }
+        finally
+        {
+            try { await core.ExecuteScriptAsync("document.documentElement.classList.remove('__aether_maps_clean');"); } catch { }
+        }
+    }
+
     public async Task<bool> SaveOfflineMhtmlAsync(string filePath)
     {
         var core = SafeCore;
@@ -3233,6 +3317,17 @@ public class BrowserTab : Grid
             }
             CoreWebView2ContextMenuItem MakeSep() =>
                 env.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator);
+
+            // 0. Google Maps Instant Photo & Street View Actions
+            if (CurrentUrl.Contains("google.", StringComparison.OrdinalIgnoreCase) &&
+                CurrentUrl.Contains("/maps", StringComparison.OrdinalIgnoreCase))
+            {
+                menu.Insert(0, MakeSep());
+                menu.Insert(0, MakeCmd("🖼 Google Maps Orijinal HD Görselleri Aç", () =>
+                    _ = SafeCore?.ExecuteScriptAsync("window.__aetherMapsOpenGallery && window.__aetherMapsOpenGallery();")));
+                menu.Insert(0, MakeCmd("📸 Google Maps Temiz Fotoğraf Çek (PNG)", () =>
+                    ContextActionRequested?.Invoke(this, "maps_clean_snap", CurrentTitle)));
+            }
 
             // 1. Contextual Selection Actions
             if (t.HasSelection && !string.IsNullOrWhiteSpace(t.SelectionText))

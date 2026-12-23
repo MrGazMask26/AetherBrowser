@@ -2626,22 +2626,126 @@ public partial class MainWindow
     // ------------------------------------------------------------------
     // #13 Smart Force Dark Mode, #20 Auto-Group by Domain, #25 Snapshots, #28 Chains, #30 Compact Mode
     // ------------------------------------------------------------------
+    internal static bool IsTabForceDarkEffective(BrowserTab? tab)
+    {
+        if (tab == null || !Uri.TryCreate(tab.CurrentUrl, UriKind.Absolute, out var u)) return false;
+        if (!u.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return false;
+        var host = u.Host;
+        var d = App.Settings.Data;
+        bool forceDark = d.ForceDarkModeGlobal ||
+            d.ForceDarkDomains.Any(dom => host.EndsWith(dom, StringComparison.OrdinalIgnoreCase));
+        if (d.SiteProfiles.TryGetValue(host, out var prof))
+        {
+            if (prof.DarkModeOverride == "on") forceDark = true;
+            else if (prof.DarkModeOverride == "off") forceDark = false;
+        }
+        return forceDark;
+    }
+
+    private void ApplyForceDarkToAllWindows()
+    {
+        foreach (var w in App.OpenWindows)
+        {
+            foreach (var t in w._tabs)
+            {
+                if (!t.IsSleeping && t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    t.SetForceDarkMode(IsTabForceDarkEffective(t));
+            }
+            w.UpdateForceDarkButtonVisual();
+        }
+    }
+
+    private void UpdateForceDarkButtonVisual()
+    {
+        if (ForceDarkBtn == null) return;
+        try
+        {
+            bool isHttp = ActiveTab != null && ActiveTab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+            bool on = isHttp ? IsTabForceDarkEffective(ActiveTab) : App.Settings.Data.ForceDarkModeGlobal;
+            var onBrush = TryFindResource("AccentBrightBrush") as System.Windows.Media.Brush
+                ?? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(167, 139, 250));
+            var offBrush = TryFindResource("TextMutedBrush") as System.Windows.Media.Brush
+                ?? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(156, 163, 175));
+            ForceDarkBtn.Foreground = on ? onBrush : offBrush;
+            ForceDarkBtn.Opacity = on ? 1.0 : 0.72;
+            ForceDarkBtn.ToolTip = on
+                ? "Karanlık Sayfa Zorlama: AÇIK — Sol tık: Bu sitede kapat • Sağ tık: Tüm sitelerde aç/kapa"
+                : "Karanlık Sayfa Zorlama: KAPALI — Sol tık: Bu sitede aç • Sağ tık: Tüm sitelerde aç/kapa";
+        }
+        catch { }
+    }
+
+    private void ForceDarkBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab != null && ActiveTab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            ToggleForceDarkForActiveSite();
+        else
+            ToggleGlobalForceDarkMode();
+    }
+
+    private void ForceDarkBtn_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        ToggleGlobalForceDarkMode();
+    }
+
+    private void ToggleGlobalForceDarkMode()
+    {
+        var d = App.Settings.Data;
+        d.ForceDarkModeGlobal = !d.ForceDarkModeGlobal;
+        App.Settings.Save();
+        ApplyForceDarkToAllWindows();
+        ShowQuickToast(d.ForceDarkModeGlobal
+            ? "🌙 Karanlık sayfa zorlama (Tüm siteler): AÇIK"
+            : "☀ Karanlık sayfa zorlama (Tüm siteler): KAPALI");
+    }
+
     private void ToggleForceDarkForActiveSite()
     {
         if (ActiveTab == null || !Uri.TryCreate(ActiveTab.CurrentUrl, UriKind.Absolute, out var u)) return;
+        if (!u.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var host = u.Host;
-        var idx = App.Settings.Data.ForceDarkDomains.FindIndex(d => string.Equals(d, host, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0)
+        var d = App.Settings.Data;
+        bool currentlyDark = IsTabForceDarkEffective(ActiveTab);
+
+        if (currentlyDark)
         {
-            App.Settings.Data.ForceDarkDomains.RemoveAt(idx);
+            d.ForceDarkDomains.RemoveAll(dom => string.Equals(dom, host, StringComparison.OrdinalIgnoreCase));
+            if (d.ForceDarkModeGlobal)
+            {
+                if (!d.SiteProfiles.TryGetValue(host, out var prof))
+                {
+                    prof = new SiteProfileRule();
+                    d.SiteProfiles[host] = prof;
+                }
+                prof.DarkModeOverride = "off";
+            }
+            else if (d.SiteProfiles.TryGetValue(host, out var prof) && prof.DarkModeOverride == "on")
+            {
+                prof.DarkModeOverride = "default";
+            }
             ActiveTab.SetForceDarkMode(false);
+            ShowQuickToast($"☀ Karanlık zorlama kapatıldı: {host}");
         }
         else
         {
-            App.Settings.Data.ForceDarkDomains.Add(host);
+            if (d.ForceDarkModeGlobal)
+            {
+                if (d.SiteProfiles.TryGetValue(host, out var prof) && prof.DarkModeOverride == "off")
+                    prof.DarkModeOverride = "default";
+            }
+            else
+            {
+                if (!d.ForceDarkDomains.Any(dom => string.Equals(dom, host, StringComparison.OrdinalIgnoreCase)))
+                    d.ForceDarkDomains.Add(host);
+                if (d.SiteProfiles.TryGetValue(host, out var prof) && prof.DarkModeOverride == "off")
+                    prof.DarkModeOverride = "on";
+            }
             ActiveTab.SetForceDarkMode(true);
+            ShowQuickToast($"🌙 Karanlık zorlama açıldı: {host}");
         }
         App.Settings.Save();
+        UpdateForceDarkButtonVisual();
     }
 
     private void AutoGroupTabsByDomain()

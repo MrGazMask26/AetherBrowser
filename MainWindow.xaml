@@ -150,6 +150,10 @@
                             <Button x:Name="TranslateBtn" Content="&#xE8C1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}"
                                     Height="24" MinWidth="24" Padding="4,0" Margin="0,0,2,0" FontSize="12"
                                     ToolTip="Yerleşik Sayfa &amp; Metin Çevirmeni (Ctrl+Shift+Y)" Click="Translate_Click"/>
+                            <Button x:Name="ForceDarkBtn" Content="&#xE708;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}"
+                                    Width="24" Height="24" Margin="0,0,2,0" FontSize="11.5"
+                                    ToolTip="Karanlık Sayfa Zorlama — Sol tık: Bu site (Aç/Kapa) • Sağ tık: Tüm siteler (Aç/Kapa)"
+                                    Click="ForceDarkBtn_Click" MouseRightButtonUp="ForceDarkBtn_RightClick"/>
                             <Button x:Name="StarBtn" Content="☆" Style="{StaticResource NavIconButton}"
                                     Width="24" Height="24" ToolTip="Yer İmlerine Ekle / Çıkar (Ctrl+D)" Click="StarBtn_Click"/>
                         </StackPanel>

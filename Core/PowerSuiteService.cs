@@ -384,4 +384,290 @@ public static class PowerSuiteService
             UseShellExecute = true
         });
     }
+
+    /// <summary>
+    /// Google Maps Photo &amp; Street View Helper:
+    /// - Clean 1-click Street View / Satellite / Map PNG capture (temporarily hides Maps UI chrome)
+    /// - Automatic Original-HD (=s0) place/gallery photo extractor with 1-click &amp; batch download
+    /// </summary>
+    public static string BuildGoogleMapsHelperJs() => """
+        (function() {
+            if (window.__aetherMapsHelper) return;
+            window.__aetherMapsHelper = true;
+            if (!/google\.[a-z.]+\/maps/i.test(location.href)) return;
+
+            const style = document.createElement('style');
+            style.id = '__aether_maps_style';
+            style.textContent = `
+                html.__aether_maps_clean #omnibox-container,
+                html.__aether_maps_clean #searchbox,
+                html.__aether_maps_clean [role="main"],
+                html.__aether_maps_clean [role="navigation"],
+                html.__aether_maps_clean .app-viewcard-strip,
+                html.__aether_maps_clean #minimap,
+                html.__aether_maps_clean #zoom,
+                html.__aether_maps_clean #titlecard,
+                html.__aether_maps_clean #image-header,
+                html.__aether_maps_clean .scene-footer-container,
+                html.__aether_maps_clean .widget-scene-footer,
+                html.__aether_maps_clean .app-horizontal-widget-holder,
+                html.__aether_maps_clean .app-vertical-widget-holder,
+                html.__aether_maps_clean #__aether_maps_bar,
+                html.__aether_maps_clean #__aether_maps_drawer {
+                    opacity: 0 !important;
+                    visibility: hidden !important;
+                    pointer-events: none !important;
+                }
+                #__aether_maps_bar {
+                    position: fixed;
+                    bottom: 26px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    z-index: 2147483640;
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    padding: 6px 8px;
+                    border-radius: 999px;
+                    background: rgba(18, 19, 26, 0.92);
+                    border: 1px solid rgba(255, 255, 255, 0.14);
+                    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+                    backdrop-filter: blur(12px);
+                    font-family: 'Segoe UI', system-ui, sans-serif;
+                    color: #f1f5f9;
+                    user-select: none;
+                }
+                #__aether_maps_bar button {
+                    border: 1px solid rgba(255,255,255,0.12);
+                    background: rgba(255,255,255,0.07);
+                    color: #f1f5f9;
+                    border-radius: 999px;
+                    padding: 6px 12px;
+                    font-size: 12px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    display: flex;
+                    align-items: center;
+                    gap: 5px;
+                    transition: background 0.15s, border-color 0.15s;
+                    white-space: nowrap;
+                }
+                #__aether_maps_bar button:hover {
+                    background: rgba(124, 92, 255, 0.35);
+                    border-color: rgba(167, 139, 250, 0.65);
+                }
+                #__aether_maps_bar button.primary {
+                    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+                    border-color: transparent;
+                    color: #fff;
+                }
+                #__aether_maps_bar button.mini {
+                    padding: 6px 9px;
+                    opacity: 0.78;
+                }
+                #__aether_maps_drawer {
+                    position: fixed;
+                    bottom: 76px;
+                    left: 50%;
+                    transform: translateX(-50%);
+                    z-index: 2147483641;
+                    width: min(760px, calc(100vw - 48px));
+                    max-height: 58vh;
+                    display: none;
+                    flex-direction: column;
+                    background: rgba(18, 19, 26, 0.96);
+                    border: 1px solid rgba(255, 255, 255, 0.16);
+                    border-radius: 18px;
+                    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.72);
+                    backdrop-filter: blur(16px);
+                    color: #f1f5f9;
+                    font-family: 'Segoe UI', system-ui, sans-serif;
+                    overflow: hidden;
+                }
+                #__aether_maps_drawer.open { display: flex; }
+                .__am_hdr {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    padding: 11px 14px;
+                    border-bottom: 1px solid rgba(255,255,255,0.09);
+                    gap: 10px;
+                }
+                .__am_grid {
+                    padding: 12px;
+                    overflow-y: auto;
+                    display: grid;
+                    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+                    gap: 10px;
+                }
+                .__am_card {
+                    position: relative;
+                    border-radius: 12px;
+                    overflow: hidden;
+                    background: #181a24;
+                    border: 1px solid rgba(255,255,255,0.1);
+                    display: flex;
+                    flex-direction: column;
+                }
+                .__am_card img {
+                    width: 100%;
+                    height: 116px;
+                    object-fit: cover;
+                    display: block;
+                    background: #11131a;
+                }
+                .__am_card .__am_dl {
+                    border: none;
+                    background: rgba(99, 102, 241, 0.22);
+                    color: #e2e8f0;
+                    padding: 7px 8px;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    width: 100%;
+                }
+                .__am_card .__am_dl:hover {
+                    background: #6366f1;
+                    color: #fff;
+                }
+                .__am_badge {
+                    position: absolute;
+                    top: 6px;
+                    left: 6px;
+                    background: rgba(15, 23, 42, 0.82);
+                    color: #a5b4fc;
+                    font-size: 10px;
+                    font-weight: 700;
+                    padding: 2px 6px;
+                    border-radius: 6px;
+                }
+            `;
+            (document.head || document.documentElement).appendChild(style);
+
+            function upgradeToOriginalHd(rawUrl) {
+                if (!rawUrl || typeof rawUrl !== 'string') return '';
+                let u = rawUrl.trim().replace(/^["']|["']$/g, '');
+                if (u.startsWith('//')) u = 'https:' + u;
+                if (!/^https?:\/\/[^/]*(googleusercontent\.com|ggpht\.com)\//i.test(u)) return '';
+                if (/\/(a\/|a-\/|avatar|profile|maps\/vt|kh\?|cbk)/i.test(u)) return '';
+                if (u.includes('=s0')) return u;
+                if (/=[whscpk0-9\-_,]+$/i.test(u)) return u.replace(/=[whscpk0-9\-_,]+$/i, '=s0');
+                return u;
+            }
+
+            function collectHdPhotos() {
+                const seen = new Map();
+                const add = (raw) => {
+                    const hd = upgradeToOriginalHd(raw);
+                    if (!hd) return;
+                    const key = hd.split('=')[0];
+                    if (!seen.has(key)) seen.set(key, { thumb: raw.startsWith('//') ? 'https:' + raw : raw, hd });
+                };
+                document.querySelectorAll('img').forEach(img => {
+                    const src = img.currentSrc || img.src || '';
+                    if (src && (img.naturalWidth === 0 || img.naturalWidth >= 80)) add(src);
+                });
+                document.querySelectorAll('[style*="background-image"]').forEach(el => {
+                    const bg = el.style.backgroundImage || '';
+                    const m = bg.match(/url\(([^)]+)\)/i);
+                    if (m && m[1]) add(m[1]);
+                });
+                return Array.from(seen.values());
+            }
+
+            function getPlaceName() {
+                const h1 = document.querySelector('h1');
+                const t = (h1 && h1.textContent ? h1.textContent.trim() : '') || document.title.replace(/\s*-\s*Google.*$/i, '').trim();
+                return t || 'GoogleMaps';
+            }
+
+            function sendMsg(obj) {
+                try { window.chrome.webview.postMessage(JSON.stringify(obj)); } catch {}
+            }
+
+            const bar = document.createElement('div');
+            bar.id = '__aether_maps_bar';
+            bar.innerHTML = `
+                <button class="primary" id="__am_snap_btn" title="Harita / Street View arayüzünü gizleyip temiz PNG çeker ve panoya kopyalar">📸 Temiz Çek</button>
+                <button id="__am_edit_btn" title="Temiz fotoğraf çekip Aether Çizim Stüdyosu'nda açar">✦ Düzenle</button>
+                <button id="__am_gal_btn" title="Mekan fotoğraflarını orijinal tam çözünürlükte (=s0 HD) listeler ve indirir">🖼 HD Galeri</button>
+                <button class="mini" id="__am_hide_btn" title="Çubuğu küçült">✕</button>
+            `;
+
+            const drawer = document.createElement('div');
+            drawer.id = '__aether_maps_drawer';
+            drawer.innerHTML = `
+                <div class="__am_hdr">
+                    <div style="font-size:13px;font-weight:700;" id="__am_title">🖼 Google Maps Orijinal HD Görseller</div>
+                    <div style="display:flex;gap:6px;">
+                        <button id="__am_refresh" style="border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:#fff;border-radius:8px;padding:5px 10px;font-size:11.5px;cursor:pointer;">↻ Yenile</button>
+                        <button id="__am_dl_all" style="border:none;background:#6366f1;color:#fff;border-radius:8px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer;">⬇ Tümünü İndir (HD)</button>
+                        <button id="__am_close_drawer" style="border:1px solid rgba(255,255,255,.15);background:transparent;color:#cbd5e1;border-radius:8px;padding:5px 9px;font-size:11.5px;cursor:pointer;">✕</button>
+                    </div>
+                </div>
+                <div class="__am_grid" id="__am_grid"></div>
+            `;
+
+            document.body.appendChild(bar);
+            document.body.appendChild(drawer);
+
+            let currentPhotos = [];
+            function renderGallery() {
+                currentPhotos = collectHdPhotos();
+                const grid = document.getElementById('__am_grid');
+                const title = document.getElementById('__am_title');
+                const dlAll = document.getElementById('__am_dl_all');
+                if (!grid) return;
+                title.textContent = `🖼 ${getPlaceName()} — ${currentPhotos.length} Orijinal HD Fotoğraf`;
+                dlAll.textContent = `⬇ Tümünü İndir (${currentPhotos.length})`;
+                dlAll.style.display = currentPhotos.length > 0 ? '' : 'none';
+                grid.innerHTML = '';
+                if (currentPhotos.length === 0) {
+                    grid.innerHTML = `<div style="grid-column:1/-1;padding:24px;text-align:center;color:#94a3b8;font-size:12.5px;">Bu görünümde mekan fotoğrafı bulunamadı.<br/>Bir mekana veya fotoğraf galerisine tıklayıp <b>↻ Yenile</b> butonuna basabilir ya da <b>📸 Temiz Çek</b> ile harita/Street View görüntüsü alabilirsiniz.</div>`;
+                    return;
+                }
+                currentPhotos.forEach((p, idx) => {
+                    const card = document.createElement('div');
+                    card.className = '__am_card';
+                    card.innerHTML = `<span class="__am_badge">HD #${idx + 1}</span><img src="${p.thumb}" loading="lazy"/><button class="__am_dl">⬇ Orijinal HD İndir</button>`;
+                    card.querySelector('.__am_dl').onclick = () => {
+                        sendMsg({ type: 'maps_download_hd', place: getPlaceName(), urls: [p.hd] });
+                    };
+                    grid.appendChild(card);
+                });
+            }
+
+            window.__aetherMapsOpenGallery = () => {
+                renderGallery();
+                drawer.classList.add('open');
+            };
+
+            let collapsed = false;
+            document.getElementById('__am_snap_btn').onclick = () => sendMsg({ type: 'maps_clean_snap', edit: false, place: getPlaceName() });
+            document.getElementById('__am_edit_btn').onclick = () => sendMsg({ type: 'maps_clean_snap', edit: true, place: getPlaceName() });
+            document.getElementById('__am_gal_btn').onclick = () => {
+                if (drawer.classList.contains('open')) drawer.classList.remove('open');
+                else window.__aetherMapsOpenGallery();
+            };
+            document.getElementById('__am_refresh').onclick = renderGallery;
+            document.getElementById('__am_close_drawer').onclick = () => drawer.classList.remove('open');
+            document.getElementById('__am_dl_all').onclick = () => {
+                if (currentPhotos.length > 0)
+                    sendMsg({ type: 'maps_download_hd', place: getPlaceName(), urls: currentPhotos.map(x => x.hd) });
+            };
+            document.getElementById('__am_hide_btn').onclick = () => {
+                collapsed = !collapsed;
+                drawer.classList.remove('open');
+                const snap = document.getElementById('__am_snap_btn');
+                const edit = document.getElementById('__am_edit_btn');
+                const gal = document.getElementById('__am_gal_btn');
+                const hide = document.getElementById('__am_hide_btn');
+                snap.style.display = collapsed ? 'none' : '';
+                edit.style.display = collapsed ? 'none' : '';
+                gal.style.display = collapsed ? 'none' : '';
+                hide.textContent = collapsed ? '📸' : '✕';
+                hide.title = collapsed ? 'Aether Maps Fotoğraf Çubuğunu Aç' : 'Çubuğu küçült';
+            };
+        })();
+        """;
 }

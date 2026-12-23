@@ -24,11 +24,26 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.29.2";
+    public const string CurrentReleaseId = "2.30.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.29.2", "2026-12-23", "Aether v2.29.2 — Görsel İndirirken Çift Konum Seçme Penceresi Düzeltmesi", "Güncel",
+        new("2.30.1", "2026-12-23", "Aether v2.30.1 — Acil Başlangıç Çökmesi (MutedBrush) & Tek-Örnek IPC Düzeltmesi", "Güncel",
+        [
+            "Başlangıç Çökmesi Giderildi: Karanlık Sayfa Zorlama butonundaki eksik 'MutedBrush' kaynak çağrısı güvenli TryFindResource + varsayılan fırça ile düzeltildi; tarayıcı artık her açılışta sorunsuz başlar.",
+            "Tek-Örnek (Single-Instance) Güvenliği: Arka planda penceresiz kalan bir oturuma açılış sinyali gelirse yeni pencere otomatik oluşturulur."
+        ]),
+        new("2.30.0", "2026-12-23", "Aether v2.30.0 — Google Maps 1-Tık Temiz Fotoğraf & Orijinal HD Görsel İndirici", "Önceki",
+        [
+            "Google Maps Temiz Fotoğraf Çekici (Street View & Uydu): Google Maps açıldığında alt ortada beliren şık yüzen çubukla (veya sağ tık menüsüyle) arama çubuğu ve harita arayüzünü geçici olarak gizleyip tek tıkla tertemiz PNG çeker, Görseller klasörüne kaydeder ve panoya kopyalar; isterseniz ✦ Düzenle ile doğrudan Çizim Stüdyosu'nda açabilirsiniz.",
+            "Google Maps Orijinal HD (=s0) Galeri İndirici: Mekan ve yorum fotoğraflarını tarar, Google'ın küçük önizleme adreslerini otomatik olarak orijinal tam çözünürlüklü (=s0) HD bağlantılara çevirir; tek tek veya 'Tümünü İndir (HD)' ile topluca indirebilirsiniz."
+        ]),
+        new("2.29.3", "2026-12-23", "Aether v2.29.3 — Google Arama Sonuçlarının Açılmaması Düzeltmesi & 1-Tık Karanlık Sayfa Zorlama", "Önceki",
+        [
+            "Google Arama Sonuçları & Yeni Sekme Düzeltmesi: uBlock Origin gizlilik listesindeki $urlskip / $removeparam yönlendirme kurallarının google.*/url? bağlantılarını yanlışlıkla 403 ile engellemesi giderildi; arama motoru sonuçları ve yeni sekmeler artık anında açılır.",
+            "Karanlık Sayfa Zorlama Anlık Aç/Kapa: Adres çubuğuna tek tıkla karanlık sayfa zorlama (🌙) butonu eklendi (Sol tık: bu siteyi aç/kapa, Sağ tık: tüm siteleri aç/kapa), Ayarlar → Görünüm bölümüne de taşındı ve kapatıldığında açık sekmeler yenileme gerekmeden anında aydınlık hale döner."
+        ]),
+        new("2.29.2", "2026-12-23", "Aether v2.29.2 — Görsel İndirirken Çift Konum Seçme Penceresi Düzeltmesi", "Önceki",
         [
             "Çift 'Farklı Kaydet' Penceresi Giderildi: Arama motorlarında (Google Görseller, Bing vb.) sağ tık → 'Resmi farklı kaydet...' ile indirirken WebView2'nin kendi konum penceresinden sonra Aether'in ikinci kez konum sorması düzeltildi; seçtiğiniz konum tek seferde korunur ve indirilir."
         ]),

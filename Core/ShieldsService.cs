@@ -241,6 +241,22 @@ public static class ShieldsService
         FiltersUpdated?.Invoke(TotalRulesCount);
     }
 
+    private static bool HasUnsupportedOrNonBlockingOptions(string opts)
+    {
+        if (string.IsNullOrEmpty(opts)) return false;
+        return opts.Contains("domain=") || opts.Contains("badfilter") ||
+               opts.Contains("removeparam") || opts.Contains("urlskip") ||
+               opts.Contains("uritransform") || opts.Contains("csp=") ||
+               opts.Contains("redirect=") || opts.Contains("redirect-rule=") ||
+               opts.Contains("permissions=") || opts.Contains("header=") ||
+               opts.Contains("replace=") || opts.Contains("ping") ||
+               opts.Contains("beacon") || opts.Contains("doc") ||
+               opts.Contains("document") || opts.Contains("denyallow=") ||
+               opts.Contains("from=") || opts.Contains("to=") ||
+               opts.Contains("method=") || opts.Contains("1p") ||
+               opts.Contains("first-party") || opts.Contains("strict1p");
+    }
+
     private static bool ParseFilterLine(
         string rawLine,
         HashSet<string> blocked,
@@ -370,15 +386,9 @@ public static class ShieldsService
             if (dom != null)
             {
                 // Never promote domain-scoped rules (e.g. ||twitch.tv^$xhr,3p,domain=controlc.com)
-                // or non-blocking modifiers ($csp, $removeparam, $badfilter, $redirect) into global domain blocks!
-                if (!string.IsNullOrEmpty(opts) &&
-                    (opts.Contains("domain=") || opts.Contains("badfilter") ||
-                     opts.Contains("removeparam") || opts.Contains("csp=") ||
-                     opts.Contains("redirect=") || opts.Contains("redirect-rule=") ||
-                     opts.Contains("permissions=") || opts.Contains("header=")))
-                {
+                // or non-blocking modifiers ($csp, $removeparam, $urlskip, $badfilter, $redirect) into global domain blocks!
+                if (HasUnsupportedOrNonBlockingOptions(opts))
                     return false;
-                }
 
                 if (opts.Contains("third-party") || opts.Contains("3p"))
                 {
@@ -396,6 +406,10 @@ public static class ShieldsService
 
             // Host + URL path block rule: ||filmmakinesi.*/ucurbeni/lazyload-ucurbeni.js or ||filmmakinesi.de/uploads/malker/*.mp4
             int dol = tail.IndexOf('$');
+            var pathOpts = dol >= 0 ? tail[(dol + 1)..].ToLowerInvariant() : "";
+            if (HasUnsupportedOrNonBlockingOptions(pathOpts))
+                return false;
+
             var cleanTail = dol >= 0 ? tail[..dol] : tail;
             int slash = cleanTail.IndexOf('/');
             if (slash > 3 && slash < cleanTail.Length - 2)
@@ -404,6 +418,9 @@ public static class ShieldsService
                 var pathFrag = cleanTail[slash..].ToLowerInvariant();
                 int star = pathFrag.IndexOf('*');
                 if (star >= 0) pathFrag = pathFrag[..star];
+                // Never add query-only / generic search navigation paths (e.g. /url?, /search) as hard path blocks
+                if (pathFrag.EndsWith('?') || pathFrag is "/url" or "/url?" or "/search" or "/search?" or "/redirect")
+                    return false;
                 if (hostKey != null && pathFrag.Length >= 4)
                 {
                     if (!hostUrlPathBlocks.TryGetValue(hostKey, out var list))
@@ -584,6 +601,14 @@ public static class ShieldsService
         string hRoot = GetRegistrableDomain(host);
         bool isThirdParty = pRoot.Length > 0 && !hRoot.Equals(pRoot, StringComparison.Ordinal);
         string urlPath = hostEnd >= 0 ? url[hostEnd..].ToLowerInvariant() : "/";
+
+        // Never block core Google Search navigation/redirect endpoints
+        if ((host == "google.com" || host.EndsWith(".google.com") || host.Contains(".google.")) &&
+            (urlPath.StartsWith("/search", StringComparison.Ordinal) ||
+             urlPath.StartsWith("/url?", StringComparison.Ordinal) ||
+             urlPath.StartsWith("/imghp", StringComparison.Ordinal) ||
+             urlPath.StartsWith("/maps", StringComparison.Ordinal)))
+            return false;
 
         // On YouTube, avoid blanket third-party/bait domain blocking that triggers YouTube's anti-adblock;
         // let uBlock Origin's quick-fixes JSON pruner + playback recovery handle YouTube ads cleanly.

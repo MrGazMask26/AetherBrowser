@@ -373,7 +373,11 @@ public partial class App : Application
                             }
 
                             var target = OpenWindows.FirstOrDefault(w => !w.IsPrivate) ?? OpenWindows.FirstOrDefault();
-                            if (target == null) return;
+                            if (target == null)
+                            {
+                                target = new MainWindow(initialUrl: null, isPrivate: false);
+                                target.Show();
+                            }
 
                             if (target.WindowState == WindowState.Minimized)
                                 target.WindowState = WindowState.Normal;

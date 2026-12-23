@@ -822,6 +822,10 @@ public static class SettingsPageGenerator
           <div class="row-info"><b>Kenar Çubuğu Konumu</b><span>Araç çubuğunu Sol, Sağ, Üst veya Alt kenara yerleştir (çubuğa sağ tıklayarak da değişebilir)</span></div>
           <div class="seg-row" id="sidebarPosSeg"></div>
         </div>
+        <div class="row">
+          <div class="row-info"><b>Karanlık Sayfa Zorlama (Tüm Siteler)</b><span>Açık/beyaz web sayfalarını anında karanlık moda çevir (adres çubuğundaki 🌙 simgesiyle de tek tıkla açıp kapatabilirsin)</span></div>
+          <div id="tgForceDarkApp" class="toggle" onclick="toggleBool('forceDarkModeGlobal', this); const o=document.getElementById('tgForceDark'); if(o) o.classList.toggle('on', this.classList.contains('on'));"></div>
+        </div>
       </div>
     </section>
 
@@ -1208,7 +1212,7 @@ public static class SettingsPageGenerator
         </div>
         <div class="row">
           <div class="row-info"><b>Akıllı Zorla Karanlık Mod (Tüm Siteler)</b><span>Beyaz siteleri görselleri bozmadan karanlık moda çevir</span></div>
-          <div id="tgForceDark" class="toggle" onclick="toggleBool('forceDarkModeGlobal', this)"></div>
+          <div id="tgForceDark" class="toggle" onclick="toggleBool('forceDarkModeGlobal', this); const o=document.getElementById('tgForceDarkApp'); if(o) o.classList.toggle('on', this.classList.contains('on'));"></div>
         </div>
       </div>
 
@@ -1689,7 +1693,7 @@ public static class SettingsPageGenerator
     ['tgPomo', 'newTabShowPomodoro'], ['tgTodo', 'newTabShowTodo'], ['tgQuote', 'newTabShowQuote'], ['tgWtSales', 'newTabShowWarThunderSales'], ['tgWtEvents', 'newTabShowWarThunderEvents'], ['tgWtProf', 'newTabShowWarThunderProfile'],
     ['tgAdBlock', 'shieldsAdBlock'], ['tgPopups', 'shieldsPopups'], ['tgAggPopups', 'shieldsAggressivePopups'], ['tgHttps', 'shieldsHttpsOnly'],
     ['tgCookieBanner', 'cookieBannerBlocker'], ['tgSponsorBlock', 'sponsorBlockEnabled'], ['tgStripTrack', 'stripTrackingParams'],
-    ['tgAntiFp', 'antiFingerprint'], ['tgOfferSavePwd', 'offerSavePasswords'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'],
+    ['tgAntiFp', 'antiFingerprint'], ['tgOfferSavePwd', 'offerSavePasswords'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'], ['tgForceDarkApp', 'forceDarkModeGlobal'],
     ['tgSubs', 'autoDownloadSubtitles'], ['tgIdmBadge', 'showIdmVideoBadge'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'], ['tgAskDl', 'askDownloadLocation'],
     ['tgSleepStartup', 'sleepOnStartup'], ['tgSleepAudio', 'sleepProtectAudioTabs'],
     ['tgSleepPinned', 'sleepProtectPinnedTabs'], ['tgSleepWs', 'sleepProtectActiveWorkspace'],
