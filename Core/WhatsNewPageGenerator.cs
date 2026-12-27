@@ -24,11 +24,16 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.31.4";
+    public const string CurrentReleaseId = "2.32.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.31.4", "2026-12-27", "Aether v2.31.4 — Yerel Aether Media Player Doğrudan Entegrasyonu", "Güncel",
+        new("2.32.0", "2026-12-27", "Aether v2.32.0 — Kenar Çubuğunda Aether Media Player & Seçilebilir Bileşenli Setup", "Güncel",
+        [
+            "Kenar Çubuğunda Aether Media Player: Book Reader V2'nin hemen altında tek tıkla Aether Media Player'ı açan kısayol eklendi.",
+            "Seçilebilir Kurulum Bileşenleri (Setup.exe): Aether Browser kurulum sihirbazında artık 'Aether Book Reader V2' ve 'Aether Media Player' tikli bileşenler olarak seçilebilir; seçilmeyen bileşenler kenar çubuğunda gizli kalır ve Media Player tek paket içinde isteğe bağlı kurulur."
+        ]),
+        new("2.31.4", "2026-12-27", "Aether v2.31.4 — Yerel Aether Media Player Doğrudan Entegrasyonu", "Önceki",
         [
             "Aether Player Entegrasyonu: İndirme Merkezi'nden tamamlanan video ve ses dosyaları (MKV, MP4, WebM, FLAC, MP3, OPUS vb.) artık tek tıkla yeni yerel Aether Media Player'da (donanım hızlandırmalı LibVLC, 10-bant EQ, çift altyazı, canlı kare önizleme, kaldığı yerden devam) açılır; Ayarlar → Medya & İndirme bölümünden açılıp kapatılabilir."
         ]),

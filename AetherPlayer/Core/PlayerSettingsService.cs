@@ -1,0 +1,168 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows.Input;
+
+namespace AetherPlayer.Core;
+
+public sealed record ShortcutDef(string ActionId, string Label, string DefaultCombo);
+
+public sealed class PlayerSettingsData
+{
+    public int ShortSeekSeconds { get; set; } = 5;       // 3 | 5 | 10
+    public int LongSeekSeconds { get; set; } = 30;       // 15 | 30 | 60
+    public string DoubleClickAction { get; set; } = "fullscreen"; // fullscreen | play_pause
+    public string WheelAction { get; set; } = "volume";           // volume | seek
+    public bool AutoSkipIntro { get; set; } = false;
+    public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// Persists all customizable keyboard shortcuts and mouse actions in %LOCALAPPDATA%\AetherPlayer\settings.json
+/// with instant live reload (zero restart required).
+/// </summary>
+public sealed class PlayerSettingsService
+{
+    public static readonly IReadOnlyList<ShortcutDef> Definitions =
+    [
+        new("play_pause", "Oynat / Duraklat", "Space"),
+        new("fullscreen", "Tam Ekran Aç / Kapa", "F"),
+        new("pip_mini", "Mini Oynatıcı (Üstte Tut)", "P"),
+        new("mute", "Sesi Sustur / Aç", "M"),
+        new("seek_back_short", "Kısa Geri Sar", "Left"),
+        new("seek_fwd_short", "Kısa İleri Sar", "Right"),
+        new("seek_back_long", "Uzun Geri Sar", "Shift+Left"),
+        new("seek_fwd_long", "Uzun İleri Sar", "Shift+Right"),
+        new("vol_up", "Sesi Artır (+%5)", "Up"),
+        new("vol_down", "Sesi Azalt (-%5)", "Down"),
+        new("speed_up", "Hızı Artır (+0.25x)", "OemCloseBrackets"),
+        new("speed_down", "Hızı Azalt (-0.25x)", "OemOpenBrackets"),
+        new("speed_reset", "Hızı Sıfırla (1.0x)", "Back"),
+        new("cycle_sub", "Altyazı Değiştir", "V"),
+        new("toggle_dual_sub", "İkincil Altyazıyı Aç / Kapa", "Shift+V"),
+        new("sub_delay_minus", "Altyazı Gecikmesi (-50ms)", "G"),
+        new("sub_delay_plus", "Altyazı Gecikmesi (+50ms)", "H"),
+        new("cycle_audio", "Ses Kanalı Değiştir", "B"),
+        new("next_ep", "Sonraki Bölüm", "N"),
+        new("prev_ep", "Önceki Bölüm", "Shift+P"),
+        new("next_frame", "Kare Kare İleri (+1 Kare)", "OemPeriod"),
+        new("ab_loop", "A-B Döngü İşaretle", "L"),
+        new("snapshot", "Kayıpsız PNG Kare Yakala", "Shift+S"),
+        new("toggle_playlist", "Oynatma Listesi", "Q"),
+        new("open_studio", "Ses & Görüntü Stüdyosu", "E"),
+        new("open_file", "Dosya Aç", "Ctrl+O"),
+        new("open_url", "URL / Yayın Aç (YouTube / M3U8)", "Ctrl+U"),
+        new("open_shortcuts", "Kısayol Ayarları", "Ctrl+K"),
+        new("add_bookmark", "Sahne Yer İmi Ekle", "Ctrl+B"),
+        new("toggle_stats", "Medya İstatistikleri (Stats for Nerds)", "Tab"),
+        new("rotate_video", "Videoyu 90° Döndür", "R"),
+        new("export_clip", "A-B Aralığını Klip (MP4) Kaydet", "Ctrl+E"),
+        new("open_sub_search", "Online Altyazı Ara", "Ctrl+D"),
+        new("open_watch_together", "Birlikte İzle (Oda Senkron)", "Ctrl+W")
+    ];
+
+    private readonly string _settingsPath;
+    public PlayerSettingsData Data { get; private set; } = new();
+
+    public PlayerSettingsService()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
+        Directory.CreateDirectory(dir);
+        _settingsPath = Path.Combine(dir, "settings.json");
+        Load();
+    }
+
+    public void Load()
+    {
+        try
+        {
+            if (File.Exists(_settingsPath))
+            {
+                var parsed = JsonSerializer.Deserialize<PlayerSettingsData>(File.ReadAllText(_settingsPath));
+                if (parsed != null) Data = parsed;
+            }
+        }
+        catch { Data = new PlayerSettingsData(); }
+
+        Data.Shortcuts ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        EnsureDefaults();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(Data, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_settingsPath, json);
+        }
+        catch { }
+    }
+
+    public void ResetDefaults()
+    {
+        Data.ShortSeekSeconds = 5;
+        Data.LongSeekSeconds = 30;
+        Data.DoubleClickAction = "fullscreen";
+        Data.WheelAction = "volume";
+        Data.Shortcuts.Clear();
+        EnsureDefaults();
+        Save();
+    }
+
+    private void EnsureDefaults()
+    {
+        foreach (var def in Definitions)
+        {
+            if (!Data.Shortcuts.ContainsKey(def.ActionId) || string.IsNullOrWhiteSpace(Data.Shortcuts[def.ActionId]))
+                Data.Shortcuts[def.ActionId] = def.DefaultCombo;
+        }
+    }
+
+    public string GetCombo(string actionId)
+    {
+        if (Data.Shortcuts.TryGetValue(actionId, out var c) && !string.IsNullOrWhiteSpace(c)) return c;
+        var def = Definitions.FirstOrDefault(d => d.ActionId == actionId);
+        return def?.DefaultCombo ?? "";
+    }
+
+    public static string FormatKeyCombo(ModifierKeys mod, Key key)
+    {
+        if (key is Key.None or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.System)
+            return "";
+
+        var parts = new List<string>(4);
+        if (mod.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
+        if (mod.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");
+        if (mod.HasFlag(ModifierKeys.Shift)) parts.Add("Shift");
+        parts.Add(key.ToString());
+        return string.Join("+", parts);
+    }
+
+    public static string PrettyCombo(string combo) =>
+        (combo ?? "")
+            .Replace("OemOpenBrackets", "[")
+            .Replace("OemCloseBrackets", "]")
+            .Replace("OemPeriod", ".")
+            .Replace("OemComma", ",")
+            .Replace("Back", "Backspace")
+            .Replace("Left", "←")
+            .Replace("Right", "→")
+            .Replace("Up", "↑")
+            .Replace("Down", "↓");
+
+    public bool TryMatchAction(ModifierKeys mod, Key key, out string actionId)
+    {
+        actionId = "";
+        var combo = FormatKeyCombo(mod, key);
+        if (string.IsNullOrEmpty(combo)) return false;
+
+        foreach (var kv in Data.Shortcuts)
+        {
+            if (string.Equals(kv.Value, combo, StringComparison.OrdinalIgnoreCase))
+            {
+                actionId = kv.Key;
+                return true;
+            }
+        }
+        return false;
+    }
+}

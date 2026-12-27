@@ -604,6 +604,7 @@ public partial class MainWindow : Window
             SettingsBtn.Content = "⚙";
         }
         UpdateStarButton();
+        ApplyInstalledComponentVisibility();
         UpdateTranslateButton();
         UpdateReloadButtonGlyph(_isLoading);
         if (ActiveTab != null) UpdateOmniboxForTab(ActiveTab);
@@ -1288,6 +1289,7 @@ public partial class MainWindow : Window
         CheckFocusBlockerForTab(tab);
         UpdateStoreInstallButton(tab.CurrentUrl);
         UpdateStarButton();
+        ApplyInstalledComponentVisibility();
         UpdateTranslateButton();
         UpdateShieldsButton();
         UpdateVolumeButton();
@@ -3036,6 +3038,7 @@ public partial class MainWindow : Window
             UpdateOmniboxForTab(tab);
             UpdateStoreInstallButton(url);
             UpdateStarButton();
+        ApplyInstalledComponentVisibility();
             UpdateShieldsButton();
             CheckFocusBlockerForTab(tab);
             UpdateIdmVideoBadge();
@@ -3898,6 +3901,7 @@ public partial class MainWindow : Window
         if (tab == null || !tab.CurrentUrl.StartsWith("http")) return;
         App.Settings.ToggleBookmark(tab.CurrentTitle, tab.CurrentUrl);
         UpdateStarButton();
+        ApplyInstalledComponentVisibility();
         RebuildBookmarksBar();
     }
 
@@ -6000,6 +6004,41 @@ public partial class MainWindow : Window
         foreach (var c in candidates)
             if (File.Exists(c)) return c;
         return null;
+    }
+
+    private void ApplyInstalledComponentVisibility()
+    {
+        try
+        {
+            var cfgPath = Path.Combine(AppContext.BaseDirectory, "components.json");
+            if (!File.Exists(cfgPath)) return;
+            using var doc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+            var r = doc.RootElement;
+            if (SidebarBookReaderBtn != null && r.TryGetProperty("bookReader", out var br) && br.ValueKind == JsonValueKind.False)
+                SidebarBookReaderBtn.Visibility = Visibility.Collapsed;
+            if (SidebarMediaPlayerBtn != null && r.TryGetProperty("mediaPlayer", out var mp) && mp.ValueKind == JsonValueKind.False)
+                SidebarMediaPlayerBtn.Visibility = Visibility.Collapsed;
+        }
+        catch { }
+    }
+
+    private void OpenAetherPlayer_Click(object sender, RoutedEventArgs e)
+    {
+        var exe = FindAetherPlayerExe();
+        if (!string.IsNullOrEmpty(exe))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe)
+                {
+                    WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+                    UseShellExecute = true
+                });
+                return;
+            }
+            catch { }
+        }
+        ShowQuickToast("Aether Media Player kurulu değil (Setup sihirbazından seçerek kurabilirsin).");
     }
 
     private void DownloadItemOpenFile_Click(object sender, RoutedEventArgs e)
