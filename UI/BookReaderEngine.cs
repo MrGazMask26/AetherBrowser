@@ -80,6 +80,9 @@ public sealed class BookReaderStoreData
     public string ImageFitMode { get; set; } = "width"; // "width" | "contain" | "original"
     public int WebtoonPageGap { get; set; } = 0; // 0 (seamless) or 10
     public int PagesReadToday { get; set; }
+    public int ReadingSecondsToday { get; set; }
+    public int TotalPagesRead { get; set; }
+    public long TotalReadingSeconds { get; set; }
     public string StatsDate { get; set; } = "";
 }
 
@@ -163,11 +166,13 @@ public sealed class BookChapterSession : IDisposable
     public bool IsPdf { get; }
     public string? NovelText { get; }
     public List<EpubTocEntry> TocEntries { get; } = [];
+    public Dictionary<string, byte[]> EpubImageBytes { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> PageEntries { get; } = [];
     public bool AutoCropMargins { get; set; }
 
     // Bounded LRU cache of decoded frozen BitmapImages (keyed by page index)
     private readonly ConcurrentDictionary<int, BitmapImage> _decoded = new();
+    private readonly ConcurrentDictionary<int, BitmapImage> _thumbCache = new();
     private readonly ConcurrentDictionary<int, long> _lastTouch = new();
     private readonly SemaphoreSlim _ioLock = new(1, 1);
     private ZipArchive? _zip;
@@ -284,7 +289,77 @@ public sealed class BookChapterSession : IDisposable
     public void ClearDecodedCache()
     {
         _decoded.Clear();
+        _thumbCache.Clear();
         _lastTouch.Clear();
+    }
+
+    public async Task<BitmapImage?> GetOrDecodeThumbnailAsync(int pageIndex, CancellationToken ct)
+    {
+        if (_disposed || IsNovel || pageIndex < 0 || pageIndex >= PageEntries.Count) return null;
+        if (_thumbCache.TryGetValue(pageIndex, out var cachedThumb)) return cachedThumb;
+        if (_decoded.TryGetValue(pageIndex, out var full)) return full;
+
+        byte[]? rawBytes = null;
+        bool lockTaken = false;
+        try
+        {
+            await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+            lockTaken = true;
+            if (_disposed) return null;
+            if (_thumbCache.TryGetValue(pageIndex, out cachedThumb)) return cachedThumb;
+
+            var entry = PageEntries[pageIndex];
+            if (IsPdf && _pdfDoc != null)
+            {
+                using var page = _pdfDoc.GetPage((uint)pageIndex);
+                using var ras = new InMemoryRandomAccessStream();
+                double scale = Math.Clamp(180.0 / Math.Max(1.0, page.Size.Width), 0.2, 1.2);
+                var opts = new PdfPageRenderOptions
+                {
+                    DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * scale)),
+                    DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * scale)),
+                    BackgroundColor = Windows.UI.Color.FromArgb(255, 250, 248, 244)
+                };
+                await page.RenderToStreamAsync(ras, opts).AsTask(ct).ConfigureAwait(false);
+                ras.Seek(0);
+                using var netStream = ras.AsStreamForRead();
+                using var ms = new MemoryStream();
+                await netStream.CopyToAsync(ms, ct).ConfigureAwait(false);
+                rawBytes = ms.ToArray();
+            }
+            else if (IsArchive)
+            {
+                _zip ??= ZipFile.OpenRead(SourcePath);
+                var ze = _zip.GetEntry(entry);
+                if (ze != null)
+                {
+                    using var s = ze.Open();
+                    using var ms = new MemoryStream((int)Math.Clamp(ze.Length, 4096, 16 * 1024 * 1024));
+                    s.CopyTo(ms);
+                    rawBytes = ms.ToArray();
+                }
+            }
+            else if (IsDirectory && File.Exists(entry))
+            {
+                rawBytes = await File.ReadAllBytesAsync(entry, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { return null; }
+        catch { return null; }
+        finally
+        {
+            if (lockTaken)
+            {
+                try { _ioLock.Release(); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        if (rawBytes == null || rawBytes.Length == 0 || ct.IsCancellationRequested || _disposed) return null;
+        var thumb = BookReaderEngine.DecodeFrozenBitmap(rawBytes, decodePixelWidth: 170, autoCrop: false);
+        if (thumb == null) return null;
+        if (_thumbCache.Count > 45) _thumbCache.Clear();
+        _thumbCache[pageIndex] = thumb;
+        return thumb;
     }
 
     public void TrimCacheIfNeeded(int keepAround)
@@ -309,7 +384,9 @@ public sealed class BookChapterSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         _decoded.Clear();
+        _thumbCache.Clear();
         _lastTouch.Clear();
+        EpubImageBytes.Clear();
         bool taken = false;
         try
         {
@@ -586,9 +663,10 @@ public static class BookReaderEngine
                 }
                 if (EpubExts.Contains(ext))
                 {
-                    var (epubText, toc) = ExtractEpubWithToc(path);
+                    var (epubText, toc, images) = ExtractEpubWithTocAndImages(path);
                     var sess = new BookChapterSession(path, false, false, true, epubText, []);
                     sess.TocEntries.AddRange(toc);
+                    foreach (var kv in images) sess.EpubImageBytes[kv.Key] = kv.Value;
                     return sess;
                 }
                 if (TextExts.Contains(ext))
@@ -950,7 +1028,14 @@ public static class BookReaderEngine
     /// </summary>
     public static (string Text, List<EpubTocEntry> Toc) ExtractEpubWithToc(string epubPath)
     {
+        var (text, toc, _) = ExtractEpubWithTocAndImages(epubPath);
+        return (text, toc);
+    }
+
+    public static (string Text, List<EpubTocEntry> Toc, Dictionary<string, byte[]> Images) ExtractEpubWithTocAndImages(string epubPath)
+    {
         var toc = new List<EpubTocEntry>();
+        var images = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using var zip = ZipFile.OpenRead(epubPath);
@@ -1004,6 +1089,7 @@ public static class BookReaderEngine
                     .ToList();
             }
 
+            var imgTagRe = new Regex(@"<(?:img|image)\b[^>]*(?:src|href)\s*=\s*[""']([^""']+)[""'][^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
             var sb = new StringBuilder();
             int paraCount = 0;
             int chapNum = 0;
@@ -1014,6 +1100,7 @@ public static class BookReaderEngine
                 using var es = entry.Open();
                 using var sr = new StreamReader(es, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
                 var html = sr.ReadToEnd();
+                var chapDir = Path.GetDirectoryName(cp)?.Replace('\\', '/') ?? "";
 
                 var hMatch = Regex.Match(html, @"<h[1-3][^>]*>([\s\S]*?)</h[1-3]>", RegexOptions.IgnoreCase);
                 string heading = hMatch.Success
@@ -1021,6 +1108,31 @@ public static class BookReaderEngine
                     : "";
 
                 html = Regex.Replace(html, @"<(script|style|head)[\s\S]*?</\1>", "", RegexOptions.IgnoreCase);
+
+                // Preserve embedded illustrations (<img> / SVG <image>) as inline markers before stripping tags
+                html = imgTagRe.Replace(html, m =>
+                {
+                    var rawRef = Uri.UnescapeDataString(m.Groups[1].Value.Split('#')[0].Trim());
+                    if (string.IsNullOrWhiteSpace(rawRef) || rawRef.StartsWith("http", StringComparison.OrdinalIgnoreCase) || rawRef.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                        return "";
+                    var imgPath = NormalizeZipRelativePath(chapDir, rawRef);
+                    var imgEntry = zip.GetEntry(imgPath) ?? zip.Entries.FirstOrDefault(e => e.FullName.Equals(imgPath, StringComparison.OrdinalIgnoreCase));
+                    if (imgEntry == null || imgEntry.Length <= 256 || imgEntry.Length > 18 * 1024 * 1024)
+                        return "";
+                    if (!images.ContainsKey(imgEntry.FullName) && images.Count < 80)
+                    {
+                        try
+                        {
+                            using var ims = imgEntry.Open();
+                            using var buf = new MemoryStream((int)imgEntry.Length);
+                            ims.CopyTo(buf);
+                            images[imgEntry.FullName] = buf.ToArray();
+                        }
+                        catch { return ""; }
+                    }
+                    return $"\n\n[[AETHER_IMG:{imgEntry.FullName}]]\n\n";
+                });
+
                 html = Regex.Replace(html, @"</(p|div|h[1-6]|li|br|tr)>", "\n\n", RegexOptions.IgnoreCase);
                 html = Regex.Replace(html, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
                 html = Regex.Replace(html, @"<[^>]+>", "");
@@ -1042,11 +1154,11 @@ public static class BookReaderEngine
                     paraCount += nonEmptyParas;
                 }
             }
-            return (sb.Length > 0 ? RepairMojibake(sb.ToString()) : "EPUB içinde okunabilir metin bulunamadı.", toc);
+            return (sb.Length > 0 ? RepairMojibake(sb.ToString()) : "EPUB içinde okunabilir metin bulunamadı.", toc, images);
         }
         catch (Exception ex)
         {
-            return ($"EPUB okunamadı: {ex.Message}", toc);
+            return ($"EPUB okunamadı: {ex.Message}", toc, images);
         }
     }
 

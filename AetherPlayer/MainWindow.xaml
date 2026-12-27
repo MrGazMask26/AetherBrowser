@@ -322,6 +322,12 @@
                                     CornerRadius="6" Background="#2810B981" BorderBrush="#6610B981" BorderThickness="1">
                                 <TextBlock x:Name="SyncBadgeText" FontSize="10.5" Foreground="#6EE7B7"/>
                             </Border>
+                            <Button x:Name="PlayerUpdateBtn" Visibility="Collapsed" Content="⬆ Güncelle" Style="{StaticResource PillBtn}"
+                                    Margin="8,0,0,0" Padding="9,2" FontSize="10.5"
+                                    Background="#3310B981" BorderBrush="#8834D399" Foreground="#A7F3D0"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                                    ToolTip="Yeni Aether Player sürümü hazır — tıklayıp anında güncelleyin"
+                                    Click="PlayerUpdateBtn_Click"/>
                         </StackPanel>
 
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top"
@@ -353,8 +359,9 @@
                         <TranslateTransform x:Name="BottomBarSlide" Y="0"/>
                     </Border.RenderTransform>
                     <StackPanel>
-                        <!-- Custom Gradient Cinema Timeline with Chapter Markers -->
+                        <!-- Custom Gradient Cinema Timeline with A-B Range + Chapter Markers -->
                         <Grid Height="22" Margin="0,0,0,6">
+                            <Canvas x:Name="AbRangeCanvas" IsHitTestVisible="False" VerticalAlignment="Center" Height="10" Panel.ZIndex="1"/>
                             <Canvas x:Name="ChapterMarkersCanvas" IsHitTestVisible="False" VerticalAlignment="Center" Height="6" Panel.ZIndex="2"/>
                             <Slider x:Name="SeekSlider" Style="{StaticResource CinemaSeekSlider}"
                                     Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center"

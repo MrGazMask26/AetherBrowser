@@ -14,6 +14,9 @@ public sealed class PlayerSettingsData
     public string WheelAction { get; set; } = "volume";           // volume | seek
     public bool AutoSkipIntro { get; set; } = false;
     public int LastVolume { get; set; } = 100;
+    public double SubFontSize { get; set; } = 19.0;
+    public string SubTextColor { get; set; } = "#FDE68A";
+    public double SubBgOpacity { get; set; } = 0.80;
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -105,6 +108,9 @@ public sealed class PlayerSettingsService
         Data.DoubleClickAction = "fullscreen";
         Data.WheelAction = "volume";
         Data.AutoSkipIntro = false;
+        Data.SubFontSize = 19.0;
+        Data.SubTextColor = "#FDE68A";
+        Data.SubBgOpacity = 0.80;
         Data.Shortcuts.Clear();
         EnsureDefaults();
         Save();

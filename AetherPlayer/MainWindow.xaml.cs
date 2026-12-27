@@ -76,6 +76,9 @@ public partial class MainWindow : Window
     private int _repeatMode; // 0 = Off, 1 = Repeat One, 2 = Repeat All
     private bool _showRemainingTime;
     private bool _initializingVolume;
+    private MonitorDescriptor? _fullscreenTargetMonitor;
+    private PlayerStagedUpdate? _stagedPlayerUpdate;
+    private bool _checkingPlayerUpdate;
 
     private readonly PlayerLaunchRequest _initialRequest;
 
@@ -217,6 +220,7 @@ public partial class MainWindow : Window
     {
         Win11Dwm.ApplyDarkRounded(this);
         Win11Dwm.ForceBlackHwndTree(this);
+        ApplySubtitleStyle();
         if (PresentationSource.FromVisual(this) is HwndSource src)
             src.AddHook(WndProc);
         InitLibVlc();
@@ -224,6 +228,9 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(_initialRequest.FilePath) && File.Exists(_initialRequest.FilePath))
             OpenMediaFile(_initialRequest.FilePath, _initialRequest.StartSeconds, _initialRequest.SubtitlePath, _initialRequest.Title);
+
+        // Background Setup-less GitHub update check (5s after launch, ETag 304)
+        _ = Task.Delay(5000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckPlayerUpdatesAsync(manual: false)));
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -758,6 +765,7 @@ public partial class MainWindow : Window
     private void DrawChapterMarkers()
     {
         ChapterMarkersCanvas.Children.Clear();
+        DrawAbRangeOverlay();
         if (_mp == null) return;
         try
         {
@@ -1133,38 +1141,46 @@ public partial class MainWindow : Window
         BroadcastSyncIfActive("rate");
     }
 
-    private void ToggleFullscreen()
+    private void ToggleFullscreen(MonitorDescriptor? explicitMonitor = null)
     {
-        if (!_isFullscreen)
+        if (!_isFullscreen || (explicitMonitor != null && explicitMonitor != _fullscreenTargetMonitor))
         {
-            if (_isMiniPiP) PinBtn_Click(this, new RoutedEventArgs());
-            _preFsState = WindowState;
-            _preFsBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            if (!_isFullscreen)
+            {
+                if (_isMiniPiP) PinBtn_Click(this, new RoutedEventArgs());
+                _preFsState = WindowState;
+                _preFsBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            }
 
             _isFullscreen = true;
+            _fullscreenTargetMonitor = explicitMonitor;
             WindowState = WindowState.Normal;
             ResizeMode = ResizeMode.NoResize;
             System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
             RootGrid.Margin = new Thickness(0);
             Win11Dwm.SetRoundedCorners(this, false);
 
-            var mon = Win11Dwm.GetMonitorBoundsDip(this);
-            Left = mon.Left;
-            Top = mon.Top;
-            Width = mon.Width;
-            Height = mon.Height;
+            if (explicitMonitor == null)
+            {
+                var mon = Win11Dwm.GetMonitorBoundsDip(this);
+                Left = mon.Left;
+                Top = mon.Top;
+                Width = mon.Width;
+                Height = mon.Height;
+            }
 
             // Lock to exact physical pixel bounds (eliminates 1919x1079 1px DPI gap & #F0F0F0 Win32 erase edges)
-            Win11Dwm.ApplyExactMonitorFullscreen(this);
+            Win11Dwm.ApplyExactMonitorFullscreen(this, explicitMonitor);
             _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
             {
-                if (_isFullscreen) Win11Dwm.ApplyExactMonitorFullscreen(this);
+                if (_isFullscreen) Win11Dwm.ApplyExactMonitorFullscreen(this, _fullscreenTargetMonitor);
                 DrawChapterMarkers();
             }));
         }
         else
         {
             _isFullscreen = false;
+            _fullscreenTargetMonitor = null;
             ResizeMode = ResizeMode.CanResize;
             Chrome.CaptionHeight = 38;
             Chrome.ResizeBorderThickness = new Thickness(6);
@@ -1269,7 +1285,24 @@ public partial class MainWindow : Window
         }
 
         Add(_mp?.IsPlaying == true ? "⏸  Duraklat (Space)" : "▶  Oynat (Space)", TogglePlayPause);
-        Add(_isFullscreen ? "⛶  Tam Ekrandan Çık (F)" : "⛶  Tam Ekran (F)", ToggleFullscreen);
+        Add(_isFullscreen ? "⛶  Tam Ekrandan Çık (F)" : "⛶  Tam Ekran (F)", () => ToggleFullscreen());
+        var monitors = Win11Dwm.EnumerateMonitors();
+        if (monitors.Count > 0)
+        {
+            var monMenu = new MenuItem { Header = "🖥  Tam Ekran Monitörü" };
+            foreach (var mon in monitors)
+            {
+                var m = mon;
+                var mi = new MenuItem { Header = m.Label };
+                mi.Click += (_, _) =>
+                {
+                    ToggleFullscreen(m);
+                    ShowOsd($"🖥 Tam Ekran: {m.Label}");
+                };
+                monMenu.Items.Add(mi);
+            }
+            menu.Items.Add(monMenu);
+        }
         Add(_isMiniPiP ? "📌  Mini Oynatıcıyı Kapat (P)" : "📌  Mini Oynatıcı (P)", () => PinBtn_Click(this, new RoutedEventArgs()));
         menu.Items.Add(new Separator());
         Add("🎧  Ses Kanalı Değiştir (B)", CycleAudioTrack);
@@ -1290,6 +1323,7 @@ public partial class MainWindow : Window
             Add("⏭  Sonraki Sahne / Bölüm (Alt+→)", () => JumpChapter(+1));
         }
         menu.Items.Add(new Separator());
+        Add("🔄  Güncellemeleri Kontrol Et (GitHub)", () => _ = CheckPlayerUpdatesAsync(manual: true));
         Add("⏹  Durdur & Ana Ekrana Dön", StopAndReturnHome);
 
         _isMenuOpen = true;
@@ -1783,13 +1817,15 @@ public partial class MainWindow : Window
         {
             _abStartMs = _mp.Time;
             AbLoopBtn.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+            DrawAbRangeOverlay();
             ShowOsd($"🔁 A noktası: {FormatTime(_abStartMs)}");
         }
         else if (_abEndMs < 0)
         {
             _abEndMs = _mp.Time;
-            if (_abEndMs <= _abStartMs) { _abStartMs = -1; _abEndMs = -1; return; }
+            if (_abEndMs <= _abStartMs) { _abStartMs = -1; _abEndMs = -1; DrawAbRangeOverlay(); return; }
             AbLoopBtn.Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252));
+            DrawAbRangeOverlay();
             ShowOsd($"🔁 A-B Döngü Aktif ({FormatTime(_abStartMs)} → {FormatTime(_abEndMs)})");
         }
         else
@@ -1797,6 +1833,7 @@ public partial class MainWindow : Window
             _abStartMs = -1;
             _abEndMs = -1;
             AbLoopBtn.Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240));
+            DrawAbRangeOverlay();
             ShowOsd("🔁 A-B Döngü Kapatıldı");
         }
     }
@@ -1902,7 +1939,8 @@ public partial class MainWindow : Window
             onOpenSubSearch: OpenSubtitleSearch,
             onZoomChange: z => { _videoZoom = z; ApplyVideoZoom(z); },
             currentZoom: _videoZoom,
-            onAudioDelayDelta: AdjustAudioDelay);
+            onAudioDelayDelta: AdjustAudioDelay,
+            onSubtitleStyleChanged: ApplySubtitleStyle);
         _studioWin.Closed += (_, _) => _studioWin = null;
         _studioWin.Show();
     }
@@ -1967,6 +2005,110 @@ public partial class MainWindow : Window
     }
 
     private void FullscreenBtn_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private void DrawAbRangeOverlay()
+    {
+        if (AbRangeCanvas == null) return;
+        AbRangeCanvas.Children.Clear();
+        if (_mp == null || _mp.Length <= 0 || _abStartMs < 0) return;
+
+        double w = AbRangeCanvas.ActualWidth;
+        if (w < 50) return;
+        long len = _mp.Length;
+
+        double xA = Math.Clamp((double)_abStartMs / len, 0, 1) * w;
+        if (_abEndMs > _abStartMs)
+        {
+            double xB = Math.Clamp((double)_abEndMs / len, 0, 1) * w;
+            var band = new Rectangle
+            {
+                Width = Math.Max(4, xB - xA),
+                Height = 6,
+                RadiusX = 3,
+                RadiusY = 3,
+                Fill = new LinearGradientBrush(Color.FromArgb(200, 139, 92, 246), Color.FromArgb(220, 249, 115, 22), 0)
+            };
+            Canvas.SetLeft(band, xA);
+            Canvas.SetTop(band, 2);
+            AbRangeCanvas.Children.Add(band);
+
+            var tickB = new Rectangle { Width = 3, Height = 10, RadiusX = 1.5, RadiusY = 1.5, Fill = new SolidColorBrush(Color.FromRgb(249, 115, 22)) };
+            Canvas.SetLeft(tickB, Math.Max(0, xB - 1.5));
+            AbRangeCanvas.Children.Add(tickB);
+        }
+
+        var tickA = new Rectangle { Width = 3, Height = 10, RadiusX = 1.5, RadiusY = 1.5, Fill = new SolidColorBrush(Color.FromRgb(192, 132, 252)) };
+        Canvas.SetLeft(tickA, Math.Max(0, xA - 1.5));
+        AbRangeCanvas.Children.Add(tickA);
+    }
+
+    private void ApplySubtitleStyle()
+    {
+        try
+        {
+            var d = App.Settings.Data;
+            DualSubtitleText.FontSize = Math.Clamp(d.SubFontSize <= 0 ? 19.0 : d.SubFontSize, 14, 36);
+            try
+            {
+                var c = (Color)ColorConverter.ConvertFromString(string.IsNullOrWhiteSpace(d.SubTextColor) ? "#FDE68A" : d.SubTextColor);
+                DualSubtitleText.Foreground = new SolidColorBrush(c);
+            }
+            catch { DualSubtitleText.Foreground = new SolidColorBrush(Color.FromRgb(253, 230, 138)); }
+            byte alpha = (byte)Math.Clamp(Math.Round(Math.Clamp(d.SubBgOpacity, 0, 1) * 255), 0, 255);
+            DualSubtitleBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 9, 9, 13));
+        }
+        catch { }
+    }
+
+    private async Task CheckPlayerUpdatesAsync(bool manual)
+    {
+        if (_checkingPlayerUpdate) return;
+        _checkingPlayerUpdate = true;
+        try
+        {
+            if (manual) ShowOsd("🔄 GitHub güncellemeleri kontrol ediliyor...");
+            var (avail, rel, _, msg) = await PlayerUpdateService.CheckForUpdateAsync(bypassETag: manual);
+            if (!avail || rel == null)
+            {
+                if (manual) ShowOsd("✓ " + msg);
+                return;
+            }
+            if (manual) ShowOsd($"⬇ {rel.VersionTag} arka planda indiriliyor...");
+            var (ok, staged, err) = await PlayerUpdateService.StageUpdateAsync(rel, pct =>
+            {
+                if (pct % 25 == 0)
+                    Dispatcher.BeginInvoke(() => { PlayerUpdateBtn.Content = $"⬇ %{pct}"; PlayerUpdateBtn.Visibility = Visibility.Visible; });
+            });
+            if (ok && staged != null)
+            {
+                _stagedPlayerUpdate = staged;
+                PlayerUpdateBtn.Content = $"⬆ Güncelle ({staged.VersionTag})";
+                PlayerUpdateBtn.Visibility = Visibility.Visible;
+                ShowOsd($"✓ Aether Player {staged.VersionTag} hazır — üst çubuktan tek tıkla güncelleyin");
+            }
+            else if (manual)
+            {
+                ShowOsd($"⚠ Güncelleme hazırlanamadı: {err}");
+            }
+        }
+        finally { _checkingPlayerUpdate = false; }
+    }
+
+    private void PlayerUpdateBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stagedPlayerUpdate == null)
+        {
+            _ = CheckPlayerUpdatesAsync(manual: true);
+            return;
+        }
+        SaveCurrentPosition();
+        App.Settings.Save();
+        double resumeSec = _mp != null && _mp.Time > 0 ? _mp.Time / 1000.0 : 0;
+        if (PlayerUpdateService.LaunchAtomicSwap(_stagedPlayerUpdate, _currentFilePath, resumeSec))
+            Close();
+        else
+            ShowOsd("⚠ Güncelleme başlatılamadı");
+    }
     private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void MaxBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => Close();

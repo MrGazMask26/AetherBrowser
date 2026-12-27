@@ -188,7 +188,7 @@
                             Click="VersionBadgeBtn_Click">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="VersionStatusDot" Width="6" Height="6" Fill="#34D399" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="VersionBadgeText" Text="v2.35.1" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="VersionBadgeText" Text="v2.36.0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="UpdatePillBtn" Content="Güncelle" Style="{StaticResource PillButton}" Visibility="Collapsed" Margin="6,0,0,0"
@@ -754,11 +754,64 @@
                                         <ComboBoxItem Content="Limit: 5 MB/s" Tag="5120"/>
                                         <ComboBoxItem Content="Limit: 10 MB/s" Tag="10240"/>
                                     </ComboBox>
+                                    <Button x:Name="DlSchedulerToggleBtn" DockPanel.Dock="Right" Content="⏱ Zamanla" Style="{StaticResource PillButton}"
+                                            Padding="7,2" FontSize="10" Margin="4,0,0,0" ToolTip="Akıllı İndirme Zamanlayıcı &amp; Bitince Uyut/Kapat"
+                                            Click="DlSchedulerToggleBtn_Click"/>
                                     <TextBox x:Name="DownloadsSearchBox" Padding="7,4" FontSize="11"
                                              Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
                                              BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                                              ToolTip="İndirmelerde ara..." TextChanged="DownloadsSearchBox_TextChanged"/>
                                 </DockPanel>
+
+                                <!-- Smart Download Scheduler Panel (Faz 3.3) -->
+                                <Border x:Name="DlSchedulerCard" DockPanel.Dock="Top" Visibility="Collapsed"
+                                        Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}"
+                                        BorderThickness="1" CornerRadius="8" Padding="8,7" Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,5">
+                                            <ComboBox x:Name="DlPostActionCombo" DockPanel.Dock="Right" Width="138" FontSize="10.5"
+                                                      ToolTip="Tüm aktif indirmeler tamamlanınca yapılacak güç eylemi"
+                                                      SelectionChanged="DlPostActionCombo_Changed">
+                                                <ComboBoxItem Content="Bitince: Hiçbiri" Tag="none" IsSelected="True"/>
+                                                <ComboBoxItem Content="Bitince: PC'yi Uyut" Tag="sleep"/>
+                                                <ComboBoxItem Content="Bitince: PC'yi Kapat" Tag="shutdown"/>
+                                            </ComboBox>
+                                            <TextBlock Text="⏱ Akıllı İndirme Zamanlayıcı" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource AccentBrightBrush}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,5">
+                                            <Button Content="+ Planla" DockPanel.Dock="Right" Style="{StaticResource PillButton}"
+                                                    Padding="8,3" FontSize="10.5" Margin="4,0,0,0" Click="DlScheduleAddBtn_Click"/>
+                                            <TextBox x:Name="DlScheduleCustomTimeBox" DockPanel.Dock="Right" Width="54" Padding="4,3" FontSize="10.5" Margin="4,0,0,0"
+                                                     Text="23:30" Visibility="Collapsed"
+                                                     Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" ToolTip="Saat (SS:DD)"/>
+                                            <ComboBox x:Name="DlScheduleDelayCombo" DockPanel.Dock="Right" Width="82" FontSize="10.5" Margin="4,0,0,0"
+                                                      SelectionChanged="DlScheduleDelayCombo_Changed">
+                                                <ComboBoxItem Content="+15 dk" Tag="15" IsSelected="True"/>
+                                                <ComboBoxItem Content="+30 dk" Tag="30"/>
+                                                <ComboBoxItem Content="+1 saat" Tag="60"/>
+                                                <ComboBoxItem Content="Saat..." Tag="custom"/>
+                                            </ComboBox>
+                                            <TextBox x:Name="DlScheduleUrlBox" Padding="6,3" FontSize="10.5"
+                                                     Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                                     ToolTip="İndirilecek bağlantı (boş bırakılırsa aktif sekme kullanılır)"/>
+                                        </DockPanel>
+                                        <StackPanel x:Name="DlScheduledQueuePanel"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Cancelable Post-Download Sleep/Shutdown Countdown Banner -->
+                                <Border x:Name="DlPowerCountdownBanner" DockPanel.Dock="Top" Visibility="Collapsed"
+                                        Background="#3B1A22" BorderBrush="#F43F5E" BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,6">
+                                    <DockPanel>
+                                        <Button Content="✕ İptal Et" DockPanel.Dock="Right" Style="{StaticResource PillButton}"
+                                                Padding="8,2" FontSize="10.5" Click="DlCancelPowerCountdown_Click"/>
+                                        <TextBlock x:Name="DlPowerCountdownText" Text="İndirmeler bitti — PC 15 sn içinde uyutulacak..."
+                                                   Foreground="#FECDD3" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                </Border>
 
                                 <ListBox x:Name="DownloadsList" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" Foreground="#E2E8F0"
                                          HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">

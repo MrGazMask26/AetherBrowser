@@ -1773,22 +1773,35 @@ public partial class MainWindow
         mContainer.Items.Add(mManageContainers);
         menu.Items.Add(mContainer);
 
-        var mSnap = new MenuItem { Header = "Mevcut Sekmeleri Oturum Paketi Olarak Dondur" };
+        var mSnap = new MenuItem { Header = $"📸 {LocalizationService.T("snap.save")}" };
         mSnap.Click += (_, _) => SaveNamedSessionSnapshot();
         menu.Items.Add(mSnap);
 
+        var mRestore = new MenuItem
+        {
+            Header = $"🗂 {LocalizationService.T("snap.list")} ({App.Settings.Data.SavedSessions.Count})"
+        };
         if (App.Settings.Data.SavedSessions.Count > 0)
         {
-            var mRestore = new MenuItem { Header = "Dondurulmuş Oturum Paketleri" };
-            foreach (var s in App.Settings.Data.SavedSessions.Take(10))
+            foreach (var s in App.Settings.Data.SavedSessions.Take(12))
             {
                 var snap = s;
-                var sm = new MenuItem { Header = $"◈ {snap.Name} ({snap.Tabs.Count} sekme • {snap.CreatedAt})" };
-                sm.Click += (_, _) => RestoreNamedSession(snap);
+                var wsLabel = string.IsNullOrWhiteSpace(snap.WorkspaceName) ? "" : $" [{snap.WorkspaceName}]";
+                var sm = new MenuItem { Header = $"◈ {snap.Name}{wsLabel} ({snap.Tabs.Count} • {snap.CreatedAt})" };
+                var miOpen = new MenuItem { Header = $"▶ {LocalizationService.T("snap.restore")}" };
+                miOpen.Click += (_, _) => RestoreNamedSession(snap);
+                var miDel = new MenuItem { Header = $"🗑 {LocalizationService.T("snap.delete")}" };
+                miDel.Click += (_, _) => DeleteNamedSession(snap);
+                sm.Items.Add(miOpen);
+                sm.Items.Add(miDel);
                 mRestore.Items.Add(sm);
             }
-            menu.Items.Add(mRestore);
+            mRestore.Items.Add(new Separator());
         }
+        var miManage = new MenuItem { Header = $"⚙ {LocalizationService.T("snap.manage")}" };
+        miManage.Click += (_, _) => OpenWorkspaceSnapshotsManagerDialog();
+        mRestore.Items.Add(miManage);
+        menu.Items.Add(mRestore);
         menu.IsOpen = true;
     }
 
@@ -3219,31 +3232,272 @@ public partial class MainWindow
 
     private void SaveNamedSessionSnapshot()
     {
-        var wsTabs = _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId && t.CurrentUrl.StartsWith("http")).ToList();
-        if (wsTabs.Count == 0) { MessageBox.Show("Dondurulacak web sekmesi yok.", "Oturum Paketi"); return; }
-        var name = $"Oturum {DateTime.Now:dd.MM HH:mm}";
+        var wsTabs = _tabs.Where(t => t.WorkspaceId == _activeWorkspaceId && t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (wsTabs.Count == 0)
+        {
+            ShowQuickToast("Bu çalışma alanında kaydedilecek web sekmesi yok.");
+            return;
+        }
+
+        var wsObj = App.Settings.Data.Workspaces.FirstOrDefault(w => w.Id == _activeWorkspaceId);
+        var wsName = wsObj != null ? LocalizationService.TranslateBuiltInName(wsObj.Name) : "Genel";
+        var defaultName = $"{wsName} — {DateTime.Now:dd.MM HH:mm}";
+
+        var dlg = new Window
+        {
+            Title = LocalizationService.T("snap.save"),
+            Owner = this,
+            Width = 420,
+            Height = 190,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (Brush)FindResource("BgBrush"),
+            Foreground = Brushes.White
+        };
+        Win11Dwm.ApplyDarkTitleBar(dlg);
+
+        var root = new StackPanel { Margin = new Thickness(18) };
+        root.Children.Add(new TextBlock
+        {
+            Text = $"{wsName} • {wsTabs.Count} sekme anlık görüntü olarak kaydedilecek:",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.FromRgb(180, 190, 208)),
+            Margin = new Thickness(0, 0, 0, 10)
+        });
+        var nameBox = new TextBox
+        {
+            Text = defaultName,
+            FontSize = 13,
+            Padding = new Thickness(10, 7, 10, 7),
+            Background = (Brush)FindResource("SurfaceBrush"),
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = (Brush)FindResource("AccentBrightBrush"),
+            BorderThickness = new Thickness(1)
+        };
+        root.Children.Add(nameBox);
+
+        var btnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 16, 0, 0)
+        };
+        var cancelBtn = new Button
+        {
+            Content = LocalizationService.T("btn.close"),
+            Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("PillButton")
+        };
+        var okBtn = new Button
+        {
+            Content = LocalizationService.T("btn.save"),
+            Padding = new Thickness(18, 6, 18, 6),
+            Background = (Brush)FindResource("AccentBrightBrush"),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand
+        };
+        cancelBtn.Click += (_, _) => dlg.DialogResult = false;
+        okBtn.Click += (_, _) => dlg.DialogResult = true;
+        nameBox.KeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Enter) { dlg.DialogResult = true; ke.Handled = true; }
+            else if (ke.Key == Key.Escape) { dlg.DialogResult = false; ke.Handled = true; }
+        };
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(okBtn);
+        root.Children.Add(btnRow);
+        dlg.Content = root;
+        dlg.Loaded += (_, _) => { nameBox.Focus(); nameBox.SelectAll(); };
+
+        if (dlg.ShowDialog() != true) return;
+        var finalName = string.IsNullOrWhiteSpace(nameBox.Text) ? defaultName : nameBox.Text.Trim();
+
         App.Settings.Data.SavedSessions.Insert(0, new NamedSession
         {
-            Name = name,
+            Id = Guid.NewGuid().ToString("N")[..8],
+            Name = finalName,
+            WorkspaceName = wsName,
             CreatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
             Tabs = wsTabs.Select(t => new SavedTabState
             {
-                Url = t.CurrentUrl, IsPinned = t.IsPinned, GroupName = t.GroupName, GroupColor = t.GroupColor,
-                WorkspaceId = t.WorkspaceId, ContainerName = t.ContainerName
+                Url = t.CurrentUrl,
+                IsPinned = t.IsPinned,
+                GroupName = t.GroupName,
+                GroupColor = t.GroupColor,
+                WorkspaceId = t.WorkspaceId,
+                ContainerName = t.ContainerName
             }).ToList()
         });
         App.Settings.Save();
-        MessageBox.Show($"'{name}' ({wsTabs.Count} sekme) paket olarak donduruldu!\nÇalışma Alanı menüsünden veya Ctrl+K ile istediğin zaman geri açabilirsin.", "Oturum Paketi");
+        App.ActivityLog.Log("TAB", "INFO", $"Sekme anlık görüntüsü kaydedildi: {finalName} ({wsTabs.Count} sekme)");
+        ShowQuickToast($"📸 {LocalizationService.T("snap.saved_toast")}: {finalName} ({wsTabs.Count})");
     }
 
     private void RestoreNamedSession(NamedSession snap)
     {
+        if (snap.Tabs == null || snap.Tabs.Count == 0) return;
+        int firstNewIdx = -1;
         foreach (var st in snap.Tabs)
         {
+            if (string.IsNullOrWhiteSpace(st.Url)) continue;
             var t = AddNewTab(st.Url, switchTo: false, containerName: st.ContainerName);
-            t.IsPinned = st.IsPinned; t.GroupName = st.GroupName; t.GroupColor = st.GroupColor;
+            t.IsPinned = st.IsPinned;
+            t.GroupName = st.GroupName;
+            t.GroupColor = st.GroupColor;
+            t.WorkspaceId = _activeWorkspaceId;
+            if (firstNewIdx < 0) firstNewIdx = _tabs.IndexOf(t);
         }
         RebuildTabStrips();
+        if (firstNewIdx >= 0) SwitchToTab(firstNewIdx);
+        ScheduleSessionSave();
+        ShowQuickToast($"▶ {LocalizationService.T("snap.restored_toast")}: {snap.Name} ({snap.Tabs.Count})");
+    }
+
+    private void DeleteNamedSession(NamedSession snap)
+    {
+        App.Settings.Data.SavedSessions.Remove(snap);
+        App.Settings.Save();
+        ShowQuickToast($"🗑 {LocalizationService.T("snap.deleted_toast")}: {snap.Name}");
+    }
+
+    private void OpenWorkspaceSnapshotsManagerDialog()
+    {
+        var dlg = new Window
+        {
+            Title = $"🗂 {LocalizationService.T("snap.list")}",
+            Owner = this,
+            Width = 560,
+            Height = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)FindResource("BgBrush"),
+            Foreground = Brushes.White
+        };
+        Win11Dwm.ApplyDarkTitleBar(dlg);
+
+        var root = new DockPanel { Margin = new Thickness(16) };
+        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var saveNewBtn = new Button
+        {
+            Content = $"+ {LocalizationService.T("snap.save")}",
+            Padding = new Thickness(12, 6, 12, 6),
+            Background = (Brush)FindResource("AccentBrightBrush"),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand
+        };
+        DockPanel.SetDock(saveNewBtn, Dock.Right);
+        topBar.Children.Add(saveNewBtn);
+        topBar.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.T("snap.list"),
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        DockPanel.SetDock(topBar, Dock.Top);
+        root.Children.Add(topBar);
+
+        var listPanel = new StackPanel();
+        var scroll = new ScrollViewer
+        {
+            Content = listPanel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        root.Children.Add(scroll);
+
+        void Rebuild()
+        {
+            listPanel.Children.Clear();
+            var list = App.Settings.Data.SavedSessions;
+            if (list.Count == 0)
+            {
+                listPanel.Children.Add(new TextBlock
+                {
+                    Text = "Henüz kayıtlı sekme anlık görüntüsü yok. Üstteki butondan aktif çalışma alanını kaydedebilirsin.",
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(4, 18, 4, 4)
+                });
+                return;
+            }
+            foreach (var item in list.ToList())
+            {
+                var snap = item;
+                var card = new Border
+                {
+                    Background = (Brush)FindResource("SurfaceBrush"),
+                    BorderBrush = (Brush)FindResource("LineBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(12, 10, 12, 10),
+                    Margin = new Thickness(0, 0, 0, 8)
+                };
+                var dp = new DockPanel();
+                var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var bRestore = new Button
+                {
+                    Content = $"▶ {LocalizationService.T("snap.restore")}",
+                    Style = (Style)FindResource("PillButton"),
+                    Padding = new Thickness(10, 4, 10, 4),
+                    Margin = new Thickness(0, 0, 6, 0)
+                };
+                bRestore.Click += (_, _) => { RestoreNamedSession(snap); dlg.Close(); };
+                var bDel = new Button
+                {
+                    Content = $"🗑 {LocalizationService.T("snap.delete")}",
+                    Style = (Style)FindResource("PillButton"),
+                    Padding = new Thickness(10, 4, 10, 4)
+                };
+                bDel.Click += (_, _) => { DeleteNamedSession(snap); Rebuild(); };
+                btns.Children.Add(bRestore);
+                btns.Children.Add(bDel);
+                DockPanel.SetDock(btns, Dock.Right);
+                dp.Children.Add(btns);
+
+                var info = new StackPanel();
+                var wsBadge = string.IsNullOrWhiteSpace(snap.WorkspaceName) ? "" : $"  •  {snap.WorkspaceName}";
+                info.Children.Add(new TextBlock
+                {
+                    Text = snap.Name,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White
+                });
+                info.Children.Add(new TextBlock
+                {
+                    Text = $"{snap.Tabs.Count} sekme{wsBadge}  •  {snap.CreatedAt}",
+                    FontSize = 11,
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                var previewUrls = string.Join(" • ", snap.Tabs.Take(3).Select(t =>
+                {
+                    try { return new Uri(t.Url).Host; } catch { return t.Url; }
+                }));
+                if (!string.IsNullOrEmpty(previewUrls))
+                {
+                    info.Children.Add(new TextBlock
+                    {
+                        Text = previewUrls,
+                        FontSize = 10.5,
+                        Foreground = new SolidColorBrush(Color.FromRgb(124, 138, 162)),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Margin = new Thickness(0, 3, 0, 0)
+                    });
+                }
+                dp.Children.Add(info);
+                card.Child = dp;
+                listPanel.Children.Add(card);
+            }
+        }
+
+        saveNewBtn.Click += (_, _) => { SaveNamedSessionSnapshot(); Rebuild(); };
+        Rebuild();
+        dlg.Content = root;
+        dlg.ShowDialog();
     }
 
     private void RunCommandChain(CommandChainItem chain)

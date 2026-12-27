@@ -44,6 +44,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "Abrir Configurações →", ["wn.happy_browsing"] = "Boa navegação", ["wn.prev"] = "Anterior (←)", ["wn.next"] = "Próximo (→)", ["wn.hint"] = "Use ← / → ou a roda do mouse",
             ["sel.translate"] = "Traduzir", ["sel.search"] = "Pesquisar", ["sel.copy"] = "Copiar", ["sel.copied"] = "Copiado", ["sel.note"] = "Nota", ["sel.highlight"] = "Destacar", ["sel.speak"] = "Ouvir", ["sel.open"] = "Abrir link",
             ["ts.title"] = "Alternador de Abas", ["ts.scope_ws"] = "Este espaço", ["ts.scope_all"] = "Todos os espaços", ["ts.order_mru"] = "Recentes", ["ts.order_linear"] = "Ordem das abas", ["ts.sleeping"] = "Em espera", ["ts.hints"] = "Tab / ←→ Alternar • W Fechar • M Silenciar • 1-9 Ir • Esc Cancelar",
+            ["snap.save"] = "Salvar instantâneo de abas...", ["snap.list"] = "Instantâneos do espaço", ["snap.restore"] = "Restaurar", ["snap.delete"] = "Excluir", ["snap.manage"] = "Gerenciar instantâneos...", ["snap.saved_toast"] = "Instantâneo salvo", ["snap.restored_toast"] = "Instantâneo restaurado", ["snap.deleted_toast"] = "Instantâneo excluído",
             ["ss.title"] = "Estúdio de Captura", ["ss.pen"] = "Caneta", ["ss.highlight"] = "Destacar", ["ss.rect"] = "Caixa", ["ss.crop"] = "Cortar", ["ss.undo"] = "Desfazer", ["ss.copy"] = "Copiar", ["ss.save"] = "Salvar PNG", ["ss.copied"] = "Captura copiada!",
             ["gest.back"] = "← Voltar", ["gest.forward"] = "→ Avançar", ["gest.close"] = "× Fechar aba", ["gest.top"] = "↑ Topo", ["gest.bottom"] = "↓ Fim", ["gest.reload"] = "↻ Recarregar",
             ["vid.speed"] = "Velocidade", ["vid.loop"] = "Loop", ["vid.pip"] = "PiP",
@@ -80,6 +81,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "Apri Impostazioni →", ["wn.happy_browsing"] = "Buona navigazione", ["wn.prev"] = "Precedente (←)", ["wn.next"] = "Successivo (→)", ["wn.hint"] = "Usa ← / → o la rotella del mouse",
             ["sel.translate"] = "Traduci", ["sel.search"] = "Cerca", ["sel.copy"] = "Copia", ["sel.copied"] = "Copiato", ["sel.note"] = "Nota", ["sel.highlight"] = "Evidenzia", ["sel.speak"] = "Leggi", ["sel.open"] = "Apri link",
             ["ts.title"] = "Selettore Schede", ["ts.scope_ws"] = "Questo spazio", ["ts.scope_all"] = "Tutti gli spazi", ["ts.order_mru"] = "Recenti", ["ts.order_linear"] = "Ordine schede", ["ts.sleeping"] = "In sospeso", ["ts.hints"] = "Tab / ←→ Cambia • W Chiudi • M Muto • 1-9 Vai • Esc Annulla",
+            ["snap.save"] = "Salva istantanea schede...", ["snap.list"] = "Istantanee spazio", ["snap.restore"] = "Ripristina", ["snap.delete"] = "Elimina", ["snap.manage"] = "Gestisci istantanee...", ["snap.saved_toast"] = "Istantanea salvata", ["snap.restored_toast"] = "Istantanea ripristinata", ["snap.deleted_toast"] = "Istantanea eliminata",
             ["ss.title"] = "Studio Screenshot", ["ss.pen"] = "Penna", ["ss.highlight"] = "Evidenzia", ["ss.rect"] = "Riquadro", ["ss.crop"] = "Ritaglia", ["ss.undo"] = "Annulla", ["ss.copy"] = "Copia", ["ss.save"] = "Salva PNG", ["ss.copied"] = "Screenshot copiato!",
             ["gest.back"] = "← Indietro", ["gest.forward"] = "→ Avanti", ["gest.close"] = "× Chiudi scheda", ["gest.top"] = "↑ In cima", ["gest.bottom"] = "↓ In fondo", ["gest.reload"] = "↻ Ricarica",
             ["vid.speed"] = "Velocità", ["vid.loop"] = "Loop", ["vid.pip"] = "PiP",
@@ -116,6 +118,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "打开设置 →", ["wn.happy_browsing"] = "祝浏览愉快", ["wn.prev"] = "上一页 (←)", ["wn.next"] = "下一页 (→)", ["wn.hint"] = "使用 ← / → 或滚轮翻页",
             ["sel.translate"] = "翻译", ["sel.search"] = "搜索", ["sel.copy"] = "复制", ["sel.copied"] = "已复制", ["sel.note"] = "笔记", ["sel.highlight"] = "高亮", ["sel.speak"] = "朗读", ["sel.open"] = "打开链接",
             ["ts.title"] = "标签页切换器", ["ts.scope_ws"] = "当前工作区", ["ts.scope_all"] = "全部工作区", ["ts.order_mru"] = "最近使用", ["ts.order_linear"] = "标签顺序", ["ts.sleeping"] = "休眠中", ["ts.hints"] = "Tab / ←→ 切换 • W 关闭 • M 静音 • 1-9 跳转 • Esc 取消",
+            ["snap.save"] = "保存工作区快照...", ["snap.list"] = "工作区快照", ["snap.restore"] = "恢复", ["snap.delete"] = "删除", ["snap.manage"] = "管理快照...", ["snap.saved_toast"] = "快照已保存", ["snap.restored_toast"] = "快照已恢复", ["snap.deleted_toast"] = "快照已删除",
             ["ss.title"] = "高级截图工作室", ["ss.pen"] = "画笔", ["ss.highlight"] = "荧光笔", ["ss.rect"] = "方框", ["ss.crop"] = "裁剪", ["ss.undo"] = "撤销", ["ss.copy"] = "复制", ["ss.save"] = "保存 PNG", ["ss.copied"] = "截图已复制到剪贴板！",
             ["gest.back"] = "← 后退", ["gest.forward"] = "→ 前进", ["gest.close"] = "× 关闭标签", ["gest.top"] = "↑ 顶部", ["gest.bottom"] = "↓ 底部", ["gest.reload"] = "↻ 刷新",
             ["vid.speed"] = "倍速", ["vid.loop"] = "循环", ["vid.pip"] = "画中画",
@@ -152,6 +155,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "設定を開く →", ["wn.happy_browsing"] = "快適なブラウジングを", ["wn.prev"] = "前へ (←)", ["wn.next"] = "次へ (→)", ["wn.hint"] = "← / → キーまたはホイールで移動",
             ["sel.translate"] = "翻訳", ["sel.search"] = "検索", ["sel.copy"] = "コピー", ["sel.copied"] = "コピー完了", ["sel.note"] = "メモ", ["sel.highlight"] = "ハイライト", ["sel.speak"] = "読み上げ", ["sel.open"] = "リンクを開く",
             ["ts.title"] = "タブスイッチャー", ["ts.scope_ws"] = "このワークスペース", ["ts.scope_all"] = "すべて", ["ts.order_mru"] = "最近使用順", ["ts.order_linear"] = "タブ順", ["ts.sleeping"] = "スリープ中", ["ts.hints"] = "Tab / ←→ 切替 • W 閉じる • M ミュート • 1-9 移動 • Esc キャンセル",
+            ["snap.save"] = "スナップショットを保存...", ["snap.list"] = "ワークスペーススナップショット", ["snap.restore"] = "復元", ["snap.delete"] = "削除", ["snap.manage"] = "スナップショット管理...", ["snap.saved_toast"] = "スナップショットを保存しました", ["snap.restored_toast"] = "スナップショットを復元しました", ["snap.deleted_toast"] = "スナップショットを削除しました",
             ["ss.title"] = "スクリーンショットスタジオ", ["ss.pen"] = "ペン", ["ss.highlight"] = "マーカー", ["ss.rect"] = "枠線", ["ss.crop"] = "切り抜き", ["ss.undo"] = "戻す", ["ss.copy"] = "コピー", ["ss.save"] = "PNG保存", ["ss.copied"] = "クリップボードにコピーしました！",
             ["gest.back"] = "← 戻る", ["gest.forward"] = "→ 進む", ["gest.close"] = "× タブを閉じる", ["gest.top"] = "↑ 先頭へ", ["gest.bottom"] = "↓ 最下部へ", ["gest.reload"] = "↻ 再読込",
             ["vid.speed"] = "速度", ["vid.loop"] = "ループ", ["vid.pip"] = "PiP",
@@ -188,6 +192,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "설정 열기 →", ["wn.happy_browsing"] = "즐거운 탐색 되세요", ["wn.prev"] = "이전 (←)", ["wn.next"] = "다음 (→)", ["wn.hint"] = "← / → 키 또는 휠로 이동",
             ["sel.translate"] = "번역", ["sel.search"] = "검색", ["sel.copy"] = "복사", ["sel.copied"] = "복사됨", ["sel.note"] = "메모", ["sel.highlight"] = "강조", ["sel.speak"] = "읽어주기", ["sel.open"] = "링크 열기",
             ["ts.title"] = "탭 전환기", ["ts.scope_ws"] = "현재 작업 공간", ["ts.scope_all"] = "모든 공간", ["ts.order_mru"] = "최근 사용순", ["ts.order_linear"] = "탭 순서", ["ts.sleeping"] = "절전 중", ["ts.hints"] = "Tab / ←→ 이동 • W 닫기 • M 음소거 • 1-9 바로가기 • Esc 취소",
+            ["snap.save"] = "작업 공간 스냅샷 저장...", ["snap.list"] = "작업 공간 스냅샷", ["snap.restore"] = "복원", ["snap.delete"] = "삭제", ["snap.manage"] = "스냅샷 관리...", ["snap.saved_toast"] = "스냅샷 저장됨", ["snap.restored_toast"] = "스냅샷 복원됨", ["snap.deleted_toast"] = "스냅샷 삭제됨",
             ["ss.title"] = "스크린샷 스튜디오", ["ss.pen"] = "펜", ["ss.highlight"] = "형광펜", ["ss.rect"] = "상자", ["ss.crop"] = "자르기", ["ss.undo"] = "실행 취소", ["ss.copy"] = "복사", ["ss.save"] = "PNG 저장", ["ss.copied"] = "클립보드에 복사되었습니다!",
             ["gest.back"] = "← 뒤로", ["gest.forward"] = "→ 앞으로", ["gest.close"] = "× 탭 닫기", ["gest.top"] = "↑ 맨 위로", ["gest.bottom"] = "↓ 맨 아래로", ["gest.reload"] = "↻ 새로고침",
             ["vid.speed"] = "속도", ["vid.loop"] = "반복", ["vid.pip"] = "PiP",
@@ -224,6 +229,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "فتح الإعدادات ←", ["wn.happy_browsing"] = "تصفحاً ممتعاً", ["wn.prev"] = "السابق", ["wn.next"] = "التالي", ["wn.hint"] = "استخدم الأسهم أو عجلة الماوس",
             ["sel.translate"] = "ترجمة", ["sel.search"] = "بحث", ["sel.copy"] = "نسخ", ["sel.copied"] = "تم النسخ", ["sel.note"] = "ملاحظة", ["sel.highlight"] = "تمييز", ["sel.speak"] = "قراءة", ["sel.open"] = "فتح الرابط",
             ["ts.title"] = "مبدّل التبويبات", ["ts.scope_ws"] = "هذه المساحة", ["ts.scope_all"] = "كل المساحات", ["ts.order_mru"] = "الأحدث", ["ts.order_linear"] = "ترتيب التبويبات", ["ts.sleeping"] = "في السكون", ["ts.hints"] = "Tab / ←→ تنقل • W إغلاق • M كتم • 1-9 انتقال • Esc إلغاء",
+            ["snap.save"] = "حفظ لقطة المساحة...", ["snap.list"] = "لقطات مساحة العمل", ["snap.restore"] = "استعادة", ["snap.delete"] = "حذف", ["snap.manage"] = "إدارة اللقطات...", ["snap.saved_toast"] = "تم حفظ اللقطة", ["snap.restored_toast"] = "تمت استعادة اللقطة", ["snap.deleted_toast"] = "تم حذف اللقطة",
             ["ss.title"] = "استوديو لقطات الشاشة", ["ss.pen"] = "قلم", ["ss.highlight"] = "تمييز", ["ss.rect"] = "مربع", ["ss.crop"] = "قص", ["ss.undo"] = "تراجع", ["ss.copy"] = "نسخ", ["ss.save"] = "حفظ PNG", ["ss.copied"] = "تم نسخ اللقطة!",
             ["gest.back"] = "← رجوع", ["gest.forward"] = "→ تقدم", ["gest.close"] = "× إغلاق التبويب", ["gest.top"] = "↑ للأعلى", ["gest.bottom"] = "↓ للأسفل", ["gest.reload"] = "↻ تحديث",
             ["vid.speed"] = "السرعة", ["vid.loop"] = "تكرار", ["vid.pip"] = "صورة داخل صورة",
@@ -245,6 +251,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "सेटिंग्स खोलें →", ["wn.happy_browsing"] = "शुभ ब्राउज़िंग", ["wn.prev"] = "पिछला (←)", ["wn.next"] = "अगला (→)", ["wn.hint"] = "← / → या माउस व्हील का उपयोग करें",
             ["sel.translate"] = "अनुवाद", ["sel.search"] = "खोजें", ["sel.copy"] = "कॉपी", ["sel.copied"] = "कॉपी हुआ", ["sel.note"] = "नोट", ["sel.highlight"] = "हाइलाइट", ["sel.speak"] = "सुनें", ["sel.open"] = "लिंक खोलें",
             ["ts.title"] = "टैब स्विचर", ["ts.scope_ws"] = "यह कार्यक्षेत्र", ["ts.scope_all"] = "सभी कार्यक्षेत्र", ["ts.order_mru"] = "हालिया (MRU)", ["ts.order_linear"] = "टैब क्रम", ["ts.sleeping"] = "स्लीपिंग", ["ts.hints"] = "Tab / ←→ बदलें • W बंद • M म्यूट • 1-9 जाएँ • Esc रद्द",
+            ["snap.save"] = "कार्यक्षेत्र स्नैपशॉट सहेजें...", ["snap.list"] = "कार्यक्षेत्र स्नैपशॉट", ["snap.restore"] = "पुनर्स्थापित करें", ["snap.delete"] = "हटाएँ", ["snap.manage"] = "स्नैपशॉट प्रबंधित करें...", ["snap.saved_toast"] = "स्नैपशॉट सहेजा गया", ["snap.restored_toast"] = "स्नैपशॉट पुनर्स्थापित हुआ", ["snap.deleted_toast"] = "स्नैपशॉट हटाया गया",
         },
         ["nl"] = new()
         {
@@ -263,6 +270,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "Instellingen openen →", ["wn.happy_browsing"] = "Veel surfplezier", ["wn.prev"] = "Vorige (←)", ["wn.next"] = "Volgende (→)", ["wn.hint"] = "Gebruik ← / → of het muiswiel",
             ["sel.translate"] = "Vertalen", ["sel.search"] = "Zoeken", ["sel.copy"] = "Kopiëren", ["sel.copied"] = "Gekopieerd", ["sel.note"] = "Notitie", ["sel.highlight"] = "Markeren", ["sel.speak"] = "Voorlezen", ["sel.open"] = "Link openen",
             ["ts.title"] = "Tabbladwisselaar", ["ts.scope_ws"] = "Deze werkruimte", ["ts.scope_all"] = "Alle werkruimtes", ["ts.order_mru"] = "Recent", ["ts.order_linear"] = "Tabvolgorde", ["ts.sleeping"] = "In slaapstand", ["ts.hints"] = "Tab / ←→ Wisselen • W Sluiten • M Dempen • 1-9 Springen • Esc Annuleren",
+            ["snap.save"] = "Werkruimte-momentopname opslaan...", ["snap.list"] = "Werkruimte-momentopnamen", ["snap.restore"] = "Herstellen", ["snap.delete"] = "Verwijderen", ["snap.manage"] = "Momentopnamen beheren...", ["snap.saved_toast"] = "Momentopname opgeslagen", ["snap.restored_toast"] = "Momentopname hersteld", ["snap.deleted_toast"] = "Momentopname verwijderd",
         },
         ["pl"] = new()
         {
@@ -281,6 +289,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "Otwórz ustawienia →", ["wn.happy_browsing"] = "Miłego przeglądania", ["wn.prev"] = "Poprzedni (←)", ["wn.next"] = "Następny (→)", ["wn.hint"] = "Użyj ← / → lub kółka myszy",
             ["sel.translate"] = "Przetłumacz", ["sel.search"] = "Szukaj", ["sel.copy"] = "Kopiuj", ["sel.copied"] = "Skopiowano", ["sel.note"] = "Notatka", ["sel.highlight"] = "Zaznacz", ["sel.speak"] = "Czytaj", ["sel.open"] = "Otwórz link",
             ["ts.title"] = "Przełącznik kart", ["ts.scope_ws"] = "Ten obszar", ["ts.scope_all"] = "Wszystkie obszary", ["ts.order_mru"] = "Ostatnie", ["ts.order_linear"] = "Kolejność kart", ["ts.sleeping"] = "Uśpiona", ["ts.hints"] = "Tab / ←→ Zmień • W Zamknij • M Wycisz • 1-9 Skocz • Esc Anuluj",
+            ["snap.save"] = "Zapisz migawkę kart...", ["snap.list"] = "Migawki obszaru roboczego", ["snap.restore"] = "Przywróć", ["snap.delete"] = "Usuń", ["snap.manage"] = "Zarządzaj migawkami...", ["snap.saved_toast"] = "Migawka zapisana", ["snap.restored_toast"] = "Migawka przywrócona", ["snap.deleted_toast"] = "Migawka usunięta",
         },
         ["uk"] = new()
         {
@@ -299,6 +308,7 @@ public static partial class LocalizationService
             ["wn.open_settings"] = "Відкрити налаштування →", ["wn.happy_browsing"] = "Приємного перегляду", ["wn.prev"] = "Назад (←)", ["wn.next"] = "Далі (→)", ["wn.hint"] = "Використовуйте ← / → або колесо миші",
             ["sel.translate"] = "Перекласти", ["sel.search"] = "Пошук", ["sel.copy"] = "Копіювати", ["sel.copied"] = "Скопійовано", ["sel.note"] = "Нотатка", ["sel.highlight"] = "Виділити", ["sel.speak"] = "Озвучити", ["sel.open"] = "Відкрити посилання",
             ["ts.title"] = "Перемикач вкладок", ["ts.scope_ws"] = "Цей простір", ["ts.scope_all"] = "Усі простори", ["ts.order_mru"] = "Нещодавні", ["ts.order_linear"] = "Порядок вкладок", ["ts.sleeping"] = "Спить", ["ts.hints"] = "Tab / ←→ Вибір • W Закрити • M Тиша • 1-9 Перехід • Esc Скасувати",
+            ["snap.save"] = "Зберегти знімок вкладок...", ["snap.list"] = "Знімки робочого простору", ["snap.restore"] = "Відновити", ["snap.delete"] = "Видалити", ["snap.manage"] = "Керувати знімками...", ["snap.saved_toast"] = "Знімок збережено", ["snap.restored_toast"] = "Знімок відновлено", ["snap.deleted_toast"] = "Знімок видалено",
         },
     };
 }

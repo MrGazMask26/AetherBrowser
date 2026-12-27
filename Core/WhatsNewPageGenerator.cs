@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.35.1";
+    public const string CurrentReleaseId = "2.36.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.35.1", "2026-12-27", "Aether v2.35.1 — Tek Görev Çubuğu Simgesi & 'Aether Browser' Uygulama Kimliği", "Güncel",
+        new("2.36.0", "2026-12-27", "Aether v2.36.0 — Ekosistem Güç Yükseltmesi: Reader V3, Player v1.3, Anlık Görüntüler, Aether Sync & İndirme Zamanlayıcı", "Güncel",
+        [
+            "Aether Reader V3 Yükseltmesi: CBZ/PDF ilerleme çubuğunda canlı sayfa önizleme şeridi (Thumbnail Scrubber), manga/çizgi romanda sağ tık basılı tutma veya çift tıkla 2.2x GPU panel büyüteç (Lens Zoom), EPUB içi gömülü illüstrasyonların paragraf akışında doğrudan gösterimi ve Kapak Vitrini'nde sade günlük/toplam okuma istatistikleri eklendi.",
+            "Sekme Oturumu Anlık Görüntüleri (Workspace Snapshots) & Aether Sync (AES-256-GCM): Çalışma alanındaki açık sekmeleri özel isimle anlık görüntü olarak kaydetme, tek tıkla geri yükleme, silme ve yönetme (Çalışma Alanı menüsü + Komut Paleti + 16 dil) eklendi. Ayarlar → Yedekleme bölümüne OneDrive / Google Drive / yerel klasör üzerinden AES-256 şifreli Aether Sync (manuel + açılış/kapanış otomatik senkron) getirildi.",
+            "Akıllı İndirme Zamanlayıcı & Aether Player v1.3.0: Medya/İndirme Merkezi'ne ileri saate indirme planlama (+15 dk, +30 dk, +1 saat veya özel SS:DD) ve 'Tüm indirmeler bitince bilgisayarı uyut / kapat' (15 sn iptal korumalı sayaç) eklendi. Aether Media Player v1.3.0 ile A-B görsel zaman çizelgesi, çoklu monitör tam ekran seçici, canlı altyazı stil stüdyosu ve Setup'sız GitHub otomatik güncelleyici geldi."
+        ]),
+        new("2.35.1", "2026-12-27", "Aether v2.35.1 — Tek Görev Çubuğu Simgesi & 'Aether Browser' Uygulama Kimliği", "Önceki",
         [
             "Çift Görev Çubuğu Simgesi & İsim Birliği Kökünden Çözüldü: Uygulama adı (AssemblyTitle, Product, Pencere Başlığı ve Windows MUI önbelleği) her yerde 'Aether Browser' olarak birleştirildi; Başlat Menüsü, Masaüstü ve Görev Çubuğuna sabitlenmiş kısayollara System.AppUserModel.ID ('Aether.Browser.2') işlenerek sabitli simge ile çalışan pencerenin tek simgede birleşmesi sağlandı."
         ]),
@@ -571,6 +577,7 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.36.0", "2026-12-27 23:45", "Ekosistem Yükseltmesi", "Faz 1 (Aether Reader V3: CBZ/PDF Thumbnail Scrubber, 2.2x Manga Lens Zoom, EPUB gömülü illüstrasyonlar, sade okuma istatistikleri), Faz 2 (Aether Player v1.3.0: A-B görsel zaman çizelgesi şeridi, çoklu monitör tam ekran seçici, canlı altyazı stil stüdyosu, ETag 304 Setup'sız GitHub güncelleyici) ve Faz 3 (Workspace Snapshots, AES-256-GCM Aether Sync klasör senkronu ve Akıllı İndirme Zamanlayıcı + PC Uyut/Kapat sayacı) eklendi."),
         new("2.35.1", "2026-12-27 21:45", "Görev Çubuğu & Kimlik", "Sabitlenmiş 'Aether Browser' kısayolu ile çalışan 'Aether' penceresinin görev çubuğunda iki ayrı simge oluşturması çözüldü: AssemblyTitle/Product/MainWindow Title 'Aether Browser' yapıldı, Windows MUI önbelleği güncellendi ve tüm .lnk kısayollarına (Görev Çubuğu, Başlat, Masaüstü) System.AppUserModel.ID ('Aether.Browser.2') işlendi."),
         new("2.35.0", "2026-12-27 21:25", "Doğrudan GitHub Güncelleyici", "Chrome/Brave mimarisinde Setup.exe çalıştırmayan doğrudan GitHub Releases arka plan güncelleyici eklendi: ETag (304 Not Modified) ile 3 dakikada bir sıfır kota kontrol, arka planda indirme + PEReader/MetadataReader ile gömülü AetherApp.zip açma & sürüm/bütünlük doğrulama, otomatik yedekli/rollback korumalı atomik yerinde değişim ve 1 tıkla sekmeleri koruyarak yeniden başlatma."),
         new("2.34.2", "2026-12-27 21:10", "Aether Reader Tam Onarım", "Aether Reader'daki 14 kritik hata kökten giderildi: 4 tam tema (Espresso/Kağıt/Sepya/Sinema) tüm pencereye ve kütüphaneye uygulandı; Aa Stüdyosu'na özel yuvarlatılmış butonlar, dışarı tık/Esc kapatma, Yazı Boyutu (A-/A+), Satır Aralığı, Sütun Genişliği, Sığdırma Modu, Sayfa Boşluğu, Vurgu listesi ve Varsayılanlara Sıfırla eklendi; Zoom/Font/Tema değişiminde kaydırma konumu ve kalıcı kayıt düzeltildi; RichTextBox fare tekerleği, PDF+CBZ yerinde Kenar Kırpma, kırık yer imi ikonu, yatay ScrollBar, karanlık TreeView, UTF-8 güvenli TTS ve tıklanabilir ilerleme çubuğu doğrulandı."),

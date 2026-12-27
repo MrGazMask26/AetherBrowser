@@ -6,6 +6,8 @@ using System.Windows.Media;
 
 namespace AetherPlayer.Core;
 
+public sealed record MonitorDescriptor(int Index, string Label, int Left, int Top, int Width, int Height, bool IsPrimary);
+
 public static class Win11Dwm
 {
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
@@ -56,6 +58,7 @@ public static class Win11Dwm
     }
 
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
     private delegate IntPtr SubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, UIntPtr dwRefData);
 
     // Keep static delegate alive for the lifetime of the process so native callbacks never get GC'd
@@ -73,6 +76,9 @@ public static class Win11Dwm
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
 
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -221,15 +227,52 @@ public static class Win11Dwm
     }
 
     /// <summary>
-    /// Positions <paramref name="window"/> to the exact physical pixel rectangle of its host monitor
+    /// Enumerates all connected physical displays for Multi-Monitor Fullscreen Picker.
+    /// </summary>
+    public static List<MonitorDescriptor> EnumerateMonitors()
+    {
+        var list = new List<MonitorDescriptor>();
+        try
+        {
+            int idx = 0;
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+            {
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(hMon, ref mi))
+                {
+                    idx++;
+                    int w = mi.rcMonitor.Right - mi.rcMonitor.Left;
+                    int h = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
+                    bool primary = (mi.dwFlags & 1) != 0;
+                    string label = primary
+                        ? $"Monitör {idx} ({w}×{h}) • Birincil"
+                        : $"Monitör {idx} ({w}×{h})";
+                    list.Add(new MonitorDescriptor(idx, label, mi.rcMonitor.Left, mi.rcMonitor.Top, w, h, primary));
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>
+    /// Positions <paramref name="window"/> to the exact physical pixel rectangle of its host or selected monitor
     /// (zero 1px DPI rounding gaps on 100%/125%/150% displays) and triggers a clean frame refresh.
     /// </summary>
-    public static void ApplyExactMonitorFullscreen(Window window)
+    public static void ApplyExactMonitorFullscreen(Window window, MonitorDescriptor? targetMonitor = null)
     {
         try
         {
             var hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero) return;
+            if (targetMonitor != null)
+            {
+                SetWindowPos(hwnd, HWND_TOP, targetMonitor.Left, targetMonitor.Top, targetMonitor.Width, targetMonitor.Height,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+                ForceBlackHwndTree(window);
+                return;
+            }
             var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
             if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))

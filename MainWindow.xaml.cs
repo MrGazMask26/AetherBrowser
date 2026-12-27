@@ -96,6 +96,20 @@ public partial class MainWindow : Window
                 _ghPeriodicTimer.Tick += (_, _) => _ = CheckGitHubUpdatesAsync(manual: false);
                 _ghPeriodicTimer.Start();
             }
+            if (!IsPrivate && App.Settings.Data.AutoSyncOnStartStop && !string.IsNullOrWhiteSpace(App.Settings.Data.SyncFolderPath))
+            {
+                _ = Task.Delay(2200).ContinueWith(_ =>
+                {
+                    var res = ProfileSyncService.SyncBidirectional(App.Settings, isShutdown: false);
+                    if (res.Ok)
+                    {
+                        App.ActivityLog.Log("SYNC", "INFO", res.Message);
+                        if (res.NeedsUiRefresh)
+                            Dispatcher.BeginInvoke(() => { RebuildBookmarksBar(); UpdateWorkspaceButton(); ApplyEffectiveThemeForActiveTab(force: true); });
+                    }
+                });
+            }
+            InitDownloadSchedulerTimer();
         };
 
         if (IsPrivate)
@@ -6400,6 +6414,284 @@ public partial class MainWindow : Window
         AppendMediaLog("SUCCESS", $"{selected.Count} bölüm toplu indirmeye alındı.");
     }
 
+    private sealed class ScheduledDownloadJob
+    {
+        public string Id { get; init; } = Guid.NewGuid().ToString("N")[..6];
+        public string Url { get; init; } = "";
+        public string Title { get; init; } = "";
+        public DateTime RunAtUtc { get; init; }
+    }
+
+    private readonly List<ScheduledDownloadJob> _scheduledDownloads = [];
+    private DispatcherTimer? _dlSchedulerTimer;
+    private string _dlPostPowerAction = "none"; // none | sleep | shutdown
+    private bool _dlHadActiveDownloadsForPower;
+    private int _dlPowerCountdownSec = -1;
+
+    [System.Runtime.InteropServices.DllImport("powrprof.dll", SetLastError = true)]
+    private static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+
+    private void InitDownloadSchedulerTimer()
+    {
+        if (_dlSchedulerTimer != null) return;
+        _dlSchedulerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _dlSchedulerTimer.Tick += (_, _) => OnDownloadSchedulerTick();
+        _dlSchedulerTimer.Start();
+    }
+
+    private void DlSchedulerToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        DlSchedulerCard.Visibility = DlSchedulerCard.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (DlSchedulerCard.Visibility == Visibility.Visible && string.IsNullOrWhiteSpace(DlScheduleUrlBox.Text))
+        {
+            var cur = ActiveTab?.CurrentUrl ?? "";
+            if (cur.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                DlScheduleUrlBox.Text = cur;
+        }
+    }
+
+    private void DlScheduleDelayCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || DlScheduleCustomTimeBox == null) return;
+        var tag = (DlScheduleDelayCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "15";
+        DlScheduleCustomTimeBox.Visibility = tag == "custom" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void DlScheduleAddBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var url = (DlScheduleUrlBox.Text ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(url))
+            url = ActiveTab?.CurrentUrl ?? "";
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowQuickToast("Lütfen geçerli bir http/https bağlantısı girin.");
+            return;
+        }
+
+        DateTime runAtUtc;
+        var tag = (DlScheduleDelayCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "15";
+        if (tag == "custom")
+        {
+            var raw = (DlScheduleCustomTimeBox.Text ?? "").Trim();
+            if (!TimeSpan.TryParseExact(raw, @"hh\:mm", System.Globalization.CultureInfo.InvariantCulture, out var tod) &&
+                !TimeSpan.TryParse(raw, out tod))
+            {
+                ShowQuickToast("Geçersiz saat biçimi. Örnek: 23:30");
+                return;
+            }
+            var nowLocal = DateTime.Now;
+            var targetLocal = nowLocal.Date.Add(tod);
+            if (targetLocal <= nowLocal.AddSeconds(15)) targetLocal = targetLocal.AddDays(1);
+            runAtUtc = targetLocal.ToUniversalTime();
+        }
+        else
+        {
+            int mins = int.TryParse(tag, out var m) ? Math.Clamp(m, 1, 1440) : 15;
+            runAtUtc = DateTime.UtcNow.AddMinutes(mins);
+        }
+
+        string title;
+        try
+        {
+            var uri = new Uri(url);
+            var seg = Path.GetFileName(uri.AbsolutePath);
+            title = !string.IsNullOrWhiteSpace(seg) && seg.Length > 2 ? seg : uri.Host;
+        }
+        catch { title = url; }
+
+        _scheduledDownloads.Add(new ScheduledDownloadJob { Url = url, Title = title, RunAtUtc = runAtUtc });
+        DlScheduleUrlBox.Text = "";
+        RebuildScheduledDownloadsUi();
+        ShowQuickToast($"⏱ İndirme planlandı ({runAtUtc.ToLocalTime():HH:mm}): {title}");
+        App.ActivityLog.Log("DL", "INFO", $"Zamanlı indirme planlandı ({runAtUtc.ToLocalTime():HH:mm}): {url}");
+    }
+
+    private void DlPostActionCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        _dlPostPowerAction = (DlPostActionCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "none";
+        if (_dlPostPowerAction == "none")
+        {
+            CancelPostDownloadPowerCountdown(silent: true);
+        }
+        else
+        {
+            _dlHadActiveDownloadsForPower = _downloads.Items.Any(d => !d.IsDone && !d.IsError) || _scheduledDownloads.Count > 0;
+            var lbl = _dlPostPowerAction == "shutdown" ? "PC'yi Kapat" : "PC'yi Uyut";
+            ShowQuickToast($"⚡ İndirme sonrası güç eylemi ayarlandı: {lbl}");
+        }
+    }
+
+    private void DlCancelPowerCountdown_Click(object sender, RoutedEventArgs e) => CancelPostDownloadPowerCountdown(silent: false);
+
+    private void CancelPostDownloadPowerCountdown(bool silent)
+    {
+        _dlPowerCountdownSec = -1;
+        _dlHadActiveDownloadsForPower = false;
+        DlPowerCountdownBanner.Visibility = Visibility.Collapsed;
+        if (!silent)
+        {
+            _dlPostPowerAction = "none";
+            DlPostActionCombo.SelectedIndex = 0;
+            ShowQuickToast("Güç eylemi (Uyut/Kapat) iptal edildi.");
+        }
+    }
+
+    private void RebuildScheduledDownloadsUi()
+    {
+        DlScheduledQueuePanel.Children.Clear();
+        if (_scheduledDownloads.Count == 0) return;
+
+        var now = DateTime.UtcNow;
+        foreach (var job in _scheduledDownloads.ToList())
+        {
+            var j = job;
+            var rem = j.RunAtUtc - now;
+            if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
+            var row = new Border
+            {
+                Background = (Brush)FindResource("BgBrush"),
+                BorderBrush = (Brush)FindResource("LineBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 4, 6, 4),
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            var dp = new DockPanel();
+            var cancelBtn = new Button
+            {
+                Content = "✕",
+                Style = (Style)FindResource("NavIconButton"),
+                Width = 20,
+                Height = 20,
+                FontSize = 10,
+                ToolTip = "Planlı indirmeyi iptal et"
+            };
+            cancelBtn.Click += (_, _) => { _scheduledDownloads.Remove(j); RebuildScheduledDownloadsUi(); };
+            DockPanel.SetDock(cancelBtn, Dock.Right);
+            dp.Children.Add(cancelBtn);
+
+            var remStr = rem.TotalHours >= 1 ? $"{(int)rem.TotalHours:D2}:{rem.Minutes:D2}:{rem.Seconds:D2}" : $"{rem.Minutes:D2}:{rem.Seconds:D2}";
+            dp.Children.Add(new TextBlock
+            {
+                Text = $"⏱ {remStr} ({j.RunAtUtc.ToLocalTime():HH:mm}) — {j.Title}",
+                Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                FontSize = 10.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            row.Child = dp;
+            DlScheduledQueuePanel.Children.Add(row);
+        }
+    }
+
+    private void OnDownloadSchedulerTick()
+    {
+        // 1. Trigger any due scheduled downloads
+        if (_scheduledDownloads.Count > 0)
+        {
+            var now = DateTime.UtcNow;
+            var due = _scheduledDownloads.Where(j => j.RunAtUtc <= now).ToList();
+            foreach (var job in due)
+            {
+                _scheduledDownloads.Remove(job);
+                StartScheduledDownloadJob(job);
+            }
+            RebuildScheduledDownloadsUi();
+        }
+
+        // 2. Monitor active downloads for post-completion Sleep / Shutdown
+        bool hasActive = _downloads.Items.Any(d => !d.IsDone && !d.IsError) || _scheduledDownloads.Count > 0;
+        if (hasActive)
+        {
+            _dlHadActiveDownloadsForPower = true;
+            if (_dlPowerCountdownSec >= 0)
+            {
+                _dlPowerCountdownSec = -1;
+                DlPowerCountdownBanner.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
+        if (_dlPostPowerAction != "none" && _dlHadActiveDownloadsForPower)
+        {
+            if (_dlPowerCountdownSec < 0)
+            {
+                _dlPowerCountdownSec = 15;
+                MediaCenterPane.Visibility = Visibility.Visible;
+                MediaTabs.SelectedIndex = 4;
+                DlPowerCountdownBanner.Visibility = Visibility.Visible;
+                var verb = _dlPostPowerAction == "shutdown" ? "kapatılacak" : "uyutulacak";
+                ShowQuickToast($"⚡ Tüm indirmeler bitti! PC 15 sn içinde {verb} (İndirme Merkezi'nden iptal edilebilir).");
+            }
+            else
+            {
+                _dlPowerCountdownSec--;
+            }
+
+            var actionLbl = _dlPostPowerAction == "shutdown" ? "kapatılacak" : "uyutulacak";
+            DlPowerCountdownText.Text = $"⚡ Tüm indirmeler tamamlandı! PC {_dlPowerCountdownSec} sn içinde {actionLbl}...";
+
+            if (_dlPowerCountdownSec <= 0)
+            {
+                var actionToRun = _dlPostPowerAction;
+                CancelPostDownloadPowerCountdown(silent: true);
+                _dlPostPowerAction = "none";
+                DlPostActionCombo.SelectedIndex = 0;
+                ExecutePostDownloadPowerAction(actionToRun);
+            }
+        }
+    }
+
+    private void StartScheduledDownloadJob(ScheduledDownloadJob job)
+    {
+        try
+        {
+            var lower = job.Url.ToLowerInvariant();
+            bool looksLikeVideoSite = lower.Contains("youtube.com") || lower.Contains("youtu.be") ||
+                                      lower.Contains("vimeo.com") || lower.Contains("twitch.tv") ||
+                                      lower.Contains("tiktok.com") || lower.Contains("dailymotion.com") ||
+                                      lower.Contains("twitter.com") || lower.Contains("x.com") ||
+                                      lower.Contains("instagram.com") || lower.Contains("reddit.com");
+            if (looksLikeVideoSite)
+                _downloads.StartVideoDownload(job.Url, job.Title, job.Url, audioOnly: false, quality: App.Settings.Data.DefaultVideoQuality);
+            else
+                _downloads.StartDirectFileDownload(job.Url, job.Title, "Belge", job.Url, targetDir: App.Settings.Data.DownloadsDir);
+
+            _dlHadActiveDownloadsForPower = true;
+            ShowQuickToast($"▶ Zamanlı indirme başlatıldı: {job.Title}");
+            App.ActivityLog.Log("DL", "SUCCESS", $"Zamanlı indirme başlatıldı: {job.Url}");
+        }
+        catch (Exception ex)
+        {
+            App.ActivityLog.Log("DL", "ERROR", $"Zamanlı indirme hatası: {ex.Message}");
+        }
+    }
+
+    private void ExecutePostDownloadPowerAction(string action)
+    {
+        try
+        {
+            App.ActivityLog.Log("DL", "INFO", $"İndirme sonrası güç eylemi yürütülüyor: {action}");
+            if (action == "shutdown")
+            {
+                Process.Start(new ProcessStartInfo("shutdown.exe", "/s /t 10 /c \"Aether Browser: Tüm indirmeler tamamlandı.\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+            }
+            else if (action == "sleep")
+            {
+                SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.ActivityLog.Log("DL", "ERROR", $"Güç eylemi hatası: {ex.Message}");
+        }
+    }
+
     private void IdmSpeedLimitCombo_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded) return;
@@ -6818,6 +7110,7 @@ public partial class MainWindow : Window
                     case "manhwaDeleteRaw": d.ManhwaDeleteRaw = val.GetBoolean(); break;
                     case "askDownloadLocation": d.AskDownloadLocation = val.GetBoolean(); break;
                     case "openDownloadsInAetherPlayer": d.OpenDownloadsInAetherPlayer = val.GetBoolean(); break;
+                    case "autoSyncOnStartStop": d.AutoSyncOnStartStop = val.GetBoolean(); break;
                     case "autoSleepMinutes":
                         d.AutoSleepMinutes = Math.Clamp(val.GetInt32(), 0, 240);
                         d.SleepMemoryPreset = "custom";
@@ -7335,6 +7628,69 @@ public partial class MainWindow : Window
             {
                 ImportChromiumBookmarks();
             }
+            else if (action == "pick_sync_folder")
+            {
+                var dlg = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Aether Sync — Şifreli Senkronizasyon Klasörünü Seç (OneDrive / Google Drive / Yerel)",
+                    InitialDirectory = Directory.Exists(App.Settings.Data.SyncFolderPath)
+                        ? App.Settings.Data.SyncFolderPath
+                        : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                };
+                if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+                {
+                    App.Settings.Data.SyncFolderPath = dlg.FolderName.Trim();
+                    App.Settings.Save();
+                    ShowQuickToast($"📁 Senkron klasörü ayarlandı: {App.Settings.Data.SyncFolderPath}");
+                    if (ActiveTab != null && ActiveTab.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                        _ = RefreshSettingsTabPreservingStateAsync(ActiveTab);
+                }
+            }
+            else if (action == "save_sync_passphrase")
+            {
+                var pass = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "") : "";
+                ProfileSyncService.SetStoredPassphrase(App.Settings.Data, pass);
+                App.Settings.Save();
+                ShowQuickToast(string.IsNullOrWhiteSpace(pass)
+                    ? "Senkron parolası kaldırıldı (varsayılan AES-256 anahtarı aktif)."
+                    : "🔐 Senkron parolası DPAPI korumasıyla kaydedildi.");
+            }
+            else if (action == "run_folder_sync")
+            {
+                var res = ProfileSyncService.SyncBidirectional(App.Settings, isShutdown: false);
+                ShowQuickToast(res.Ok ? $"✓ {res.Message}" : $"⚠ {res.Message}");
+                if (res.Ok)
+                {
+                    if (res.NeedsUiRefresh)
+                    {
+                        RebuildBookmarksBar();
+                        UpdateWorkspaceButton();
+                        ApplyEffectiveThemeForActiveTab(force: true);
+                    }
+                    if (ActiveTab != null && ActiveTab.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                        _ = RefreshSettingsTabPreservingStateAsync(ActiveTab);
+                }
+            }
+            else if (action == "export_folder_sync")
+            {
+                var res = ProfileSyncService.ExportToFolder(App.Settings);
+                ShowQuickToast(res.Ok ? $"⬆ {res.Message}" : $"⚠ {res.Message}");
+                if (res.Ok && ActiveTab != null && ActiveTab.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                    _ = RefreshSettingsTabPreservingStateAsync(ActiveTab);
+            }
+            else if (action == "import_folder_sync")
+            {
+                var res = ProfileSyncService.ImportFromFolder(App.Settings, applyPrefs: true);
+                ShowQuickToast(res.Ok ? $"⬇ {res.Message}" : $"⚠ {res.Message}");
+                if (res.Ok)
+                {
+                    RebuildBookmarksBar();
+                    UpdateWorkspaceButton();
+                    ApplyEffectiveThemeForActiveTab(force: true);
+                    if (ActiveTab != null && ActiveTab.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                        _ = RefreshSettingsTabPreservingStateAsync(ActiveTab);
+                }
+            }
             else if (action == "set_ui_language")
             {
                 var lang = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "auto") : "auto";
@@ -7841,7 +8197,13 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("🎬", LocalizationService.T("kb.video_controls"), "0.5x–3x hız, A-B döngü ve PiP çubuğu", "action", () => ActiveTab?.ToggleVideoControlOverlay()));
         items.Add(new PaletteItem("📱", LocalizationService.T("menu.install_pwa"), "Aktif siteyi masaüstü uygulaması olarak kur", "action", () => { if (ActiveTab != null) InstallActiveSiteAsApp(ActiveTab); }));
         items.Add(new PaletteItem("🧹", LocalizationService.T("menu.clean_copy"), "UTM/fbclid olmadan temiz link kopyala (Ctrl+Shift+C)", "action", CopyCleanActiveUrl));
-        items.Add(new PaletteItem("🧊", "Oturumu Paket Olarak Dondur", "Açık sekmeleri isimle arşivle", "action", SaveNamedSessionSnapshot));
+        items.Add(new PaletteItem("📸", LocalizationService.T("snap.save"), "Aktif çalışma alanındaki sekmeleri isimle kaydet", "action", SaveNamedSessionSnapshot));
+        items.Add(new PaletteItem("🗂", LocalizationService.T("snap.manage"), $"{App.Settings.Data.SavedSessions.Count} kayıtlı anlık görüntü", "action", OpenWorkspaceSnapshotsManagerDialog));
+        foreach (var snapItem in App.Settings.Data.SavedSessions.Take(10))
+        {
+            var sc = snapItem;
+            items.Add(new PaletteItem("▶", $"{LocalizationService.T("snap.restore")}: {sc.Name}", $"{sc.Tabs.Count} sekme • {sc.CreatedAt}", "action", () => RestoreNamedSession(sc)));
+        }
         items.Add(new PaletteItem("◈", "Okuyucu Modu (F9)", "Sayfayı reklamsız, temiz makale düzenine çevir", "action", () => { if (ActiveTab != null) _ = ActiveTab.ToggleReaderModeAsync(); }));
         items.Add(new PaletteItem("◈", "Sekme & Kapatılan Sekme Ara (Ctrl+Shift+A)", "Açık ve son kapatılan 25 sekmede anında ara", "action", OpenTabAndClosedSearchDialog));
         items.Add(new PaletteItem("◈", "Profil Yedeği Dışa Aktar (.aetherbackup)", "Tüm ayar, yer imi, konteyner ve modları yedekle", "action", ExportAetherProfileBackup));
@@ -9125,6 +9487,7 @@ public partial class MainWindow : Window
         _updateWatchTimer.Stop();
         _ghPeriodicTimer?.Stop();
         _clipboardPollTimer.Stop();
+        _dlSchedulerTimer?.Stop();
         _fsUpdateToastTimer?.Stop();
         _quickToastTimer?.Stop();
         _lockCooldownTimer?.Stop();
@@ -9143,6 +9506,10 @@ public partial class MainWindow : Window
             CaptureWindowBoundsToSettings();
             PersistCurrentSession();
             App.Settings.Save();
+            if (App.Settings.Data.AutoSyncOnStartStop && !string.IsNullOrWhiteSpace(App.Settings.Data.SyncFolderPath))
+            {
+                try { ProfileSyncService.SyncBidirectional(App.Settings, isShutdown: true); } catch { }
+            }
         }
 
         foreach (var t in _tabs) t.CloseEngine();

@@ -184,6 +184,10 @@ public static class SettingsPageGenerator
             neverSleepDomains = d.NeverSleepDomains,
             downloadsDir = d.DownloadsDir,
             gitHubUpdateRepo = d.GitHubUpdateRepo,
+            syncFolderPath = d.SyncFolderPath,
+            autoSyncOnStartStop = d.AutoSyncOnStartStop,
+            folderSyncLastUtc = d.FolderSyncLastUtc,
+            hasSyncPassphrase = !string.IsNullOrWhiteSpace(d.SyncPassphraseProtected),
             uiLanguage = d.UiLanguage,
             currentReleaseId = GitHubUpdateService.GetInstalledAppVersion(),
             releaseHistory = WhatsNewPageGenerator.ReleaseHistory.Select(r => new { version = r.Version, date = r.Date, title = r.Title, tag = r.Tag, highlights = r.Highlights }).ToList(),
@@ -1512,6 +1516,34 @@ public static class SettingsPageGenerator
         </div>
         <div class="row">
           <div class="row-info">
+            <b>Aether Sync — Şifreli Profil Senkronizasyon Klasörü (AES-256-GCM)</b>
+            <span>OneDrive, Google Drive veya yerel paylaşımlı klasör üzerinden yer imleri, ayarlar, çalışma alanları ve sekme anlık görüntülerini şifreli olarak eşitle</span>
+            <div id="syncFolderLabel" style="font-size:11.5px;color:var(--accBright);margin-top:4px;word-break:break-all;">Klasör seçilmedi</div>
+            <div id="syncLastLabel" style="font-size:11px;color:var(--muted);margin-top:2px;"></div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+            <button class="action-btn" onclick="send('pick_sync_folder')">📁 Klasör Seç</button>
+            <button class="action-btn primary" onclick="send('run_folder_sync')">⇅ Şimdi Eşitle</button>
+            <button class="action-btn" onclick="send('export_folder_sync')" title="Mevcut profili şifreleyip klasöre gönder">⬆ Gönder</button>
+            <button class="action-btn" onclick="send('import_folder_sync')" title="Klasördeki şifreli profilden birleştir">⬇ Al</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info">
+            <b>Senkronizasyon Parolası &amp; Açılış/Kapanış Otomatik Eşitleme</b>
+            <span>İsteğe bağlı özel AES-256 şifreleme parolası belirle ve tarayıcı açılış/kapanışında otomatik eşitle</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+            <input type="password" id="syncPassInput" placeholder="İsteğe bağlı parola..." style="width:170px;"/>
+            <button class="action-btn" onclick="saveSyncPassphrase()">Parolayı Kaydet</button>
+            <label class="switch" title="Açılış ve kapanışta otomatik şifreli senkronizasyon">
+              <input type="checkbox" id="chkAutoFolderSync" onchange="send('set_setting',{key:'autoSyncOnStartStop',value:this.checked})"/>
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info">
             <b>Chrome / Edge / Brave Yer İmlerini İçe Aktar</b>
             <span>Bilgisayarındaki Chrome, Edge ve Brave profillerindeki yer imlerini tek tıkla Aether'e aktarır</span>
           </div>
@@ -2480,7 +2512,21 @@ public static class SettingsPageGenerator
     if (inp) inp.value = STATE.gitHubUpdateRepo || '';
     const langSel = document.getElementById('uiLangSelect');
     if (langSel) langSel.value = STATE.uiLanguage || 'auto';
+    const syncLbl = document.getElementById('syncFolderLabel');
+    if (syncLbl) syncLbl.textContent = STATE.syncFolderPath ? ('📁 ' + STATE.syncFolderPath) : 'Henüz senkronizasyon klasörü seçilmedi';
+    const syncLast = document.getElementById('syncLastLabel');
+    if (syncLast) syncLast.textContent = STATE.folderSyncLastUtc ? ('Son eşitleme: ' + STATE.folderSyncLastUtc) : '';
+    const syncChk = document.getElementById('chkAutoFolderSync');
+    if (syncChk) syncChk.checked = !!STATE.autoSyncOnStartStop;
+    const syncPass = document.getElementById('syncPassInput');
+    if (syncPass && STATE.hasSyncPassphrase) syncPass.placeholder = '•••••••• (Parola ayarlı)';
   })();
+  window.saveSyncPassphrase = function() {
+    const inp = document.getElementById('syncPassInput');
+    const val = (inp?.value || '').trim();
+    send('save_sync_passphrase', { value: val });
+    if (inp) { inp.value = ''; inp.placeholder = val ? '•••••••• (Parola ayarlı)' : 'İsteğe bağlı parola...'; }
+  };
   window.saveAndCheckGitHubUpdate = function() {
     const inp = document.getElementById('githubRepoInput');
     const val = (inp?.value || '').trim();

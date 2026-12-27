@@ -93,7 +93,9 @@ public class WebPanelItem
 
 public class NamedSession
 {
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string Name { get; set; } = "";
+    public string WorkspaceName { get; set; } = "";
     public string CreatedAt { get; set; } = "";
     public List<SavedTabState> Tabs { get; set; } = [];
 }
@@ -438,6 +440,10 @@ public class SettingsData
     public string CloudSyncTokenProtected { get; set; } = "";
     public string CloudSyncGistId { get; set; } = "";
     public string CloudSyncLastUtc { get; set; } = "";
+    public string SyncFolderPath { get; set; } = "";
+    public bool AutoSyncOnStartStop { get; set; } = false;
+    public string SyncPassphraseProtected { get; set; } = "";
+    public string FolderSyncLastUtc { get; set; } = "";
     public string UiLanguage { get; set; } = "auto"; // auto | tr | en | de | es | fr | ru
     public bool AutoDownloadSubtitles { get; set; } = true;
     public bool ShowIdmVideoBadge { get; set; } = true;

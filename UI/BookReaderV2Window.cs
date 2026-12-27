@@ -72,9 +72,26 @@ public class BookReaderV2Window : Window
     private readonly TreeView _libraryTree;
     private TextBlock? _welcomeTitleTb;
     private TextBlock? _welcomeSubTb;
+    private TextBlock? _welcomeStatsTb;
     private TextBlock? _welcomeSectionTb;
     private Border? _welcomeDivider;
     private readonly List<Button> _chromeIconBtns = [];
+
+    // Thumbnail Scrubber + 2.2x Panel Lens Zoom + Reading Stats Timer
+    private readonly Border _thumbScrubPopup;
+    private readonly Image _thumbScrubImg;
+    private readonly TextBlock _thumbScrubLbl;
+    private CancellationTokenSource? _thumbScrubCts;
+    private int _lastScrubPage = -1;
+
+    private readonly Border _lensBorder;
+    private readonly VisualBrush _lensBrush;
+    private bool _lensActive;
+    private bool _lensPinned;
+
+    private readonly DispatcherTimer _readingStatsTimer;
+    private string _lastStatsSessionPath = "";
+    private int _lastStatsPage = -1;
 
     // Main Reader Viewport
     private readonly Grid _viewportHost;
@@ -205,6 +222,17 @@ public class BookReaderV2Window : Window
 
         _zenToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2100) };
         _zenToastTimer.Tick += (_, _) => { _zenToastTimer.Stop(); HideZenToast(); };
+
+        _readingStatsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _readingStatsTimer.Tick += (_, _) =>
+        {
+            if (_session == null || !IsActive) return;
+            EnsureStatsDateFresh();
+            _store.ReadingSecondsToday += 30;
+            _store.TotalReadingSeconds += 30;
+            BookReaderEngine.SaveStore(_store);
+        };
+        _readingStatsTimer.Start();
 
         var root = new DockPanel();
 
@@ -492,6 +520,8 @@ public class BookReaderV2Window : Window
                 JumpToPageOrRatio(page, _mode == BookReadingMode.Webtoon ? ratio : null);
             }
         };
+        _progressBar.MouseMove += OnProgressBarScrubMove;
+        _progressBar.MouseLeave += (_, _) => HideThumbScrubPopup();
         DockPanel.SetDock(_progressBar, Dock.Right);
         bottomDock.Children.Add(_progressBar);
 
@@ -655,6 +685,75 @@ public class BookReaderV2Window : Window
         _eyeCareOverlay = new Border { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
         _viewportHost.Children.Add(_eyeCareOverlay);
         ApplyEyeCareOverlay();
+
+        // 3.6 Circular 2.2x Manga/Comic Panel Lens Magnifier (GPU VisualBrush — 120 FPS zero copy)
+        _lensBrush = new VisualBrush
+        {
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Stretch = Stretch.Fill
+        };
+        _lensBorder = new Border
+        {
+            Width = 232,
+            Height = 232,
+            CornerRadius = new CornerRadius(116),
+            BorderBrush = MakeBrush("#C86D44"),
+            BorderThickness = new Thickness(2),
+            Background = MakeBrush("#141210"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = new System.Windows.Shapes.Ellipse
+            {
+                Fill = _lensBrush,
+                SnapsToDevicePixels = true
+            }
+        };
+        _viewportHost.Children.Add(_lensBorder);
+
+        // 3.7 Bottom Progress Bar Floating Thumbnail Scrubber Card
+        _thumbScrubImg = new Image
+        {
+            MaxWidth = 156,
+            MaxHeight = 206,
+            Stretch = Stretch.Uniform,
+            Margin = new Thickness(0, 0, 0, 6),
+            Visibility = Visibility.Collapsed
+        };
+        _thumbScrubLbl = new TextBlock
+        {
+            Text = "",
+            FontFamily = new FontFamily("Consolas, Segoe UI"),
+            FontSize = 11,
+            Foreground = MakeBrush("#EFE9E0"),
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        var scrubStack = new StackPanel();
+        scrubStack.Children.Add(_thumbScrubImg);
+        scrubStack.Children.Add(_thumbScrubLbl);
+        _thumbScrubPopup = new Border
+        {
+            Background = MakeBrush("#F21A1715"),
+            BorderBrush = MakeBrush("#C86D44"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(8, 8, 8, 6),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 14, 10),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = scrubStack
+        };
+        _viewportHost.Children.Add(_thumbScrubPopup);
+
+        // Wire 2.2x Panel Lens Zoom gestures on image viewport (Right-Click Hold OR Double-Click toggle)
+        _viewportHost.PreviewMouseRightButtonDown += OnViewportLensRightDown;
+        _viewportHost.PreviewMouseRightButtonUp += OnViewportLensRightUp;
+        _viewportHost.PreviewMouseMove += OnViewportLensMove;
+        _viewportHost.PreviewMouseLeftButtonDown += OnViewportLensLeftDown;
+        _viewportHost.MouseLeave += (_, _) => { if (!_lensPinned) HideLensZoom(); };
 
         // 3.8 Editorial Aa Reading & Typography Studio Popover + Click-Outside Backdrop
         _aaPopover = BuildAaStudioPopover();
@@ -843,6 +942,15 @@ public class BookReaderV2Window : Window
             Margin = new Thickness(0, 5, 0, 0)
         };
         titleStack.Children.Add(_welcomeSubTb);
+        _welcomeStatsTb = new TextBlock
+        {
+            Text = FormatReadingStatsLine(),
+            Foreground = MakeBrush("#C86D44"),
+            FontFamily = new FontFamily("Consolas, Segoe UI"),
+            FontSize = 11.5,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        titleStack.Children.Add(_welcomeStatsTb);
         DockPanel.SetDock(titleStack, Dock.Left);
         hdrRow.Children.Add(titleStack);
 
@@ -893,6 +1001,7 @@ public class BookReaderV2Window : Window
 
     private void PopulateCoverShelf()
     {
+        if (_welcomeStatsTb != null) _welcomeStatsTb.Text = FormatReadingStatsLine();
         _coverShelfPanel.Children.Clear();
         // Group recent history by series folder so the same manhwa/book doesn't flood the shelf with 8 separate episodes
         var recentBySeries = _store.Books
@@ -1510,6 +1619,42 @@ public class BookReaderV2Window : Window
             var trimmed = rawPara.Trim();
             if (string.IsNullOrEmpty(trimmed)) continue;
 
+            // Embedded EPUB illustration marker: [[AETHER_IMG:zip/path/to/image.jpg]]
+            if (trimmed.StartsWith("[[AETHER_IMG:", StringComparison.Ordinal) && trimmed.EndsWith("]]", StringComparison.Ordinal))
+            {
+                var imgKey = trimmed["[[AETHER_IMG:".Length..^2];
+                if (_session != null && _session.EpubImageBytes.TryGetValue(imgKey, out var imgBytes))
+                {
+                    var bmp = BookReaderEngine.DecodeFrozenBitmap(imgBytes, decodePixelWidth: 960, autoCrop: false);
+                    if (bmp != null)
+                    {
+                        var imgCtrl = new Image
+                        {
+                            Source = bmp,
+                            MaxWidth = Math.Max(260, maxW - 64),
+                            MaxHeight = 680,
+                            Stretch = Stretch.Uniform,
+                            HorizontalAlignment = HorizontalAlignment.Center
+                        };
+                        RenderOptions.SetBitmapScalingMode(imgCtrl, BitmapScalingMode.HighQuality);
+                        var frame = new Border
+                        {
+                            CornerRadius = new CornerRadius(6),
+                            ClipToBounds = true,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            Margin = new Thickness(0, 12, 0, 18),
+                            Child = imgCtrl
+                        };
+                        var container = new BlockUIContainer(frame);
+                        doc.Blocks.Add(container);
+                        _novelParagraphBlocks.Add(new TextBlock { Text = "", Tag = container });
+                        continue;
+                    }
+                }
+                _novelParagraphBlocks.Add(new TextBlock { Text = "" });
+                continue;
+            }
+
             bool isDivider = trimmed.StartsWith("────");
             var p = new Paragraph
             {
@@ -2012,6 +2157,7 @@ public class BookReaderV2Window : Window
             : 0;
         int approx = Math.Clamp((int)Math.Round(ratio * (_webtoonPages.Count - 1)) + 1, 1, _webtoonPages.Count);
         _currentPageIndex = approx - 1;
+        RecordPageRead(_currentPageIndex);
         int pct = (int)Math.Round(ratio * 100);
         _progressBar.Value = pct;
         _statusLbl.Text = $"{_session.DisplayName}  •  Sayfa {approx} / {_webtoonPages.Count} (Webtoon • %{pct})";
@@ -2273,6 +2419,8 @@ public class BookReaderV2Window : Window
     private void ReturnToLibraryHome()
     {
         CloseAaPopover();
+        HideLensZoom();
+        HideThumbScrubPopup();
         StopTts();
         if (_autoScrolling) ToggleAutoScroll();
         SaveCurrentProgress();
@@ -2368,6 +2516,7 @@ public class BookReaderV2Window : Window
         next = Math.Clamp(next, 0, Math.Max(0, _session.PageEntries.Count - 1));
         if (next == _currentPageIndex) return;
         _currentPageIndex = next;
+        RecordPageRead(_currentPageIndex);
         _ = RenderSingleOrDoublePageAsync(_chapterCts?.Token ?? CancellationToken.None);
         SaveCurrentProgress();
     }
@@ -2489,6 +2638,10 @@ public class BookReaderV2Window : Window
             case Key.F11:
             case Key.F:
                 ToggleFocusMode();
+                e.Handled = true;
+                break;
+            case Key.Escape when _lensActive:
+                HideLensZoom();
                 e.Handled = true;
                 break;
             case Key.Escape when _aaBackdrop.Visibility == Visibility.Visible:
@@ -3236,17 +3389,192 @@ public class BookReaderV2Window : Window
     private void CleanupOnClose()
     {
         StopTts();
+        HideLensZoom();
+        HideThumbScrubPopup();
         UnhookRenderLoop();
         _progressSaveTimer.Stop();
         _decodeDebounceTimer.Stop();
         _resizeReflowTimer.Stop();
         _zoomApplyTimer.Stop();
         _zenToastTimer.Stop();
+        _readingStatsTimer.Stop();
         SaveCurrentProgress();
         _chapterCts?.Cancel();
         _preloadCts?.Cancel();
         _session?.Dispose();
         _preloadedNext?.Dispose();
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // THUMBNAIL SCRUBBER, 2.2x PANEL LENS & READING STATS
+    // ═══════════════════════════════════════════════════════════
+
+    private void EnsureStatsDateFresh()
+    {
+        var today = DateTime.Today.ToString("yyyy-MM-dd");
+        if (!string.Equals(_store.StatsDate, today, StringComparison.Ordinal))
+        {
+            _store.StatsDate = today;
+            _store.PagesReadToday = 0;
+            _store.ReadingSecondsToday = 0;
+        }
+    }
+
+    private void RecordPageRead(int pageIdx)
+    {
+        if (_session == null) return;
+        if (_lastStatsSessionPath.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase) && _lastStatsPage == pageIdx)
+            return;
+        bool isSubsequent = _lastStatsSessionPath.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase) && _lastStatsPage >= 0;
+        _lastStatsSessionPath = _session.SourcePath;
+        _lastStatsPage = pageIdx;
+        if (!isSubsequent) return;
+        EnsureStatsDateFresh();
+        _store.PagesReadToday++;
+        _store.TotalPagesRead++;
+    }
+
+    private string FormatReadingStatsLine()
+    {
+        EnsureStatsDateFresh();
+        static string FmtDur(long sec)
+        {
+            if (sec < 60) return "<1 dk";
+            long min = sec / 60;
+            return min >= 60 ? $"{min / 60} sa {min % 60} dk" : $"{min} dk";
+        }
+        return $"Bugün: {_store.PagesReadToday} sayfa • {FmtDur(_store.ReadingSecondsToday)}   |   Toplam: {_store.TotalPagesRead} sayfa • {FmtDur(_store.TotalReadingSeconds)}";
+    }
+
+    private async void OnProgressBarScrubMove(object sender, MouseEventArgs e)
+    {
+        var session = _session;
+        if (session == null || _progressBar.ActualWidth <= 4) return;
+        double ratio = Math.Clamp(e.GetPosition(_progressBar).X / _progressBar.ActualWidth, 0, 1);
+        int pct = (int)Math.Round(ratio * 100);
+
+        if (session.IsNovel || session.PageEntries.Count == 0)
+        {
+            _thumbScrubImg.Visibility = Visibility.Collapsed;
+            _thumbScrubLbl.Text = $"Konum %{pct}";
+            _thumbScrubPopup.Visibility = Visibility.Visible;
+            return;
+        }
+
+        int total = session.PageEntries.Count;
+        int pageIdx = Math.Clamp((int)Math.Round(ratio * (total - 1)), 0, total - 1);
+        _thumbScrubLbl.Text = $"Sayfa {pageIdx + 1} / {total} • %{pct}";
+        _thumbScrubPopup.Visibility = Visibility.Visible;
+
+        if (pageIdx == _lastScrubPage && _thumbScrubImg.Source != null) return;
+        _lastScrubPage = pageIdx;
+
+        _thumbScrubCts?.Cancel();
+        _thumbScrubCts = new CancellationTokenSource();
+        var ct = _thumbScrubCts.Token;
+
+        var bmp = await session.GetOrDecodeThumbnailAsync(pageIdx, ct);
+        if (ct.IsCancellationRequested || !ReferenceEquals(_session, session) || _thumbScrubPopup.Visibility != Visibility.Visible)
+            return;
+        if (bmp != null)
+        {
+            _thumbScrubImg.Source = bmp;
+            _thumbScrubImg.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void HideThumbScrubPopup()
+    {
+        _thumbScrubCts?.Cancel();
+        _lastScrubPage = -1;
+        _thumbScrubPopup.Visibility = Visibility.Collapsed;
+        _thumbScrubImg.Source = null;
+        _thumbScrubImg.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnViewportLensRightDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_session == null || _session.IsNovel || _aaBackdrop.Visibility == Visibility.Visible) return;
+        _lensPinned = false;
+        ShowLensAt(e.GetPosition(_viewportHost));
+        e.Handled = true;
+    }
+
+    private void OnViewportLensRightUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_lensActive && !_lensPinned)
+        {
+            HideLensZoom();
+            e.Handled = true;
+        }
+    }
+
+    private void OnViewportLensLeftDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_session == null || _session.IsNovel || _aaBackdrop.Visibility == Visibility.Visible) return;
+        if (e.ClickCount == 2)
+        {
+            if (_lensActive && _lensPinned)
+            {
+                HideLensZoom();
+            }
+            else
+            {
+                _lensPinned = true;
+                ShowLensAt(e.GetPosition(_viewportHost));
+                ShowZenToast("Panel Büyüteç (2.2x) — Kapatmak için tıkla veya Esc");
+            }
+            e.Handled = true;
+        }
+        else if (_lensActive && _lensPinned)
+        {
+            HideLensZoom();
+            e.Handled = true;
+        }
+    }
+
+    private void OnViewportLensMove(object sender, MouseEventArgs e)
+    {
+        if (!_lensActive) return;
+        if (!_lensPinned && e.RightButton != MouseButtonState.Pressed)
+        {
+            HideLensZoom();
+            return;
+        }
+        UpdateLensPosition(e.GetPosition(_viewportHost));
+    }
+
+    private void ShowLensAt(Point vpPos)
+    {
+        Visual target = _mode == BookReadingMode.Webtoon ? _webtoonList : _singleAndNovelScroll;
+        _lensBrush.Visual = target;
+        _lensActive = true;
+        _lensBorder.Visibility = Visibility.Visible;
+        UpdateLensPosition(vpPos);
+    }
+
+    private void UpdateLensPosition(Point vpPos)
+    {
+        const double lensSize = 232.0;
+        const double zoom = 2.2;
+        double sampleSize = lensSize / zoom;
+        _lensBrush.Viewbox = new Rect(
+            vpPos.X - sampleSize / 2.0,
+            vpPos.Y - sampleSize / 2.0,
+            sampleSize,
+            sampleSize);
+
+        double left = Math.Clamp(vpPos.X - lensSize / 2.0, 4, Math.Max(4, _viewportHost.ActualWidth - lensSize - 4));
+        double top = Math.Clamp(vpPos.Y - lensSize / 2.0, 4, Math.Max(4, _viewportHost.ActualHeight - lensSize - 4));
+        _lensBorder.Margin = new Thickness(left, top, 0, 0);
+    }
+
+    private void HideLensZoom()
+    {
+        _lensActive = false;
+        _lensPinned = false;
+        _lensBorder.Visibility = Visibility.Collapsed;
+        _lensBrush.Visual = null;
     }
 
     // ═══════════════════════════════════════════════════════════

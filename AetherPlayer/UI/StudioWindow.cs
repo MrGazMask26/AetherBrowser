@@ -47,7 +47,8 @@ public sealed class StudioWindow : Window
         Action? onOpenSubSearch = null,
         Action<double>? onZoomChange = null,
         double currentZoom = 1.0,
-        Action<int>? onAudioDelayDelta = null)
+        Action<int>? onAudioDelayDelta = null,
+        Action? onSubtitleStyleChanged = null)
     {
         Owner = owner;
         _mp = mp;
@@ -262,6 +263,52 @@ public sealed class StudioWindow : Window
             subRow.Children.Add(audPlus);
         }
         root.Children.Add(subRow);
+
+        // ── Section 5: Live Subtitle Style Studio ──
+        if (onSubtitleStyleChanged != null)
+        {
+            root.Children.Add(MakeHeader("✨ Canlı Altyazı Stili (Boyut • Renk • Arka Plan)"));
+            root.Children.Add(MakeVideoSlider("Yazı Boyutu", 14, 36, Math.Clamp(App.Settings.Data.SubFontSize, 14, 36), v =>
+            {
+                App.Settings.Data.SubFontSize = Math.Round(v, 0);
+                App.Settings.Save();
+                onSubtitleStyleChanged();
+            }));
+            root.Children.Add(MakeVideoSlider("Kutu Opaklığı", 0.0, 1.0, Math.Clamp(App.Settings.Data.SubBgOpacity, 0.0, 1.0), v =>
+            {
+                App.Settings.Data.SubBgOpacity = Math.Round(v, 2);
+                App.Settings.Save();
+                onSubtitleStyleChanged();
+            }));
+
+            var colorRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 10) };
+            (string Label, string Hex)[] subColors =
+            [
+                ("⚪ Beyaz", "#FFFFFF"),
+                ("🟡 Sarı (Sinema)", "#FDE68A"),
+                ("🔵 Buz Mavisi", "#7DD3FC"),
+                ("🟢 Nane Yeşili", "#86EFAC")
+            ];
+            foreach (var sc in subColors)
+            {
+                var colHex = sc.Hex;
+                var cb = new Button
+                {
+                    Content = sc.Label,
+                    Style = (Style)Application.Current.Resources["PillBtn"],
+                    Margin = new Thickness(0, 0, 6, 6),
+                    Padding = new Thickness(10, 4, 10, 4)
+                };
+                cb.Click += (_, _) =>
+                {
+                    App.Settings.Data.SubTextColor = colHex;
+                    App.Settings.Save();
+                    onSubtitleStyleChanged();
+                };
+                colorRow.Children.Add(cb);
+            }
+            root.Children.Add(colorRow);
+        }
 
         scroll.Content = root;
         Content = scroll;
