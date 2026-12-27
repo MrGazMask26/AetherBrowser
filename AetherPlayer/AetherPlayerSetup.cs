@@ -9,18 +9,18 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Aether Player Setup")]
-[assembly: AssemblyDescription("Aether Media Player v1.2.0 Installer")]
+[assembly: AssemblyDescription("Aether Media Player v1.2.3 Installer")]
 [assembly: AssemblyCompany("Aether")]
 [assembly: AssemblyProduct("Aether Media Player")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.3.0")]
+[assembly: AssemblyFileVersion("1.2.3.0")]
 
 namespace AetherPlayerSetup
 {
     static class Program
     {
         const string AppName = "Aether Player";
-        const string AppVersion = "1.2.0";
+        const string AppVersion = "1.2.3";
         const string ExeName = "AetherPlayer.exe";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherPlayer";
 

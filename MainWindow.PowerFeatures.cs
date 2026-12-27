@@ -2633,8 +2633,9 @@ public partial class MainWindow
         var host = u.Host;
         var d = App.Settings.Data;
         bool forceDark = d.ForceDarkModeGlobal ||
-            d.ForceDarkDomains.Any(dom => host.EndsWith(dom, StringComparison.OrdinalIgnoreCase));
-        if (d.SiteProfiles.TryGetValue(host, out var prof))
+            d.ForceDarkDomains.Any(dom => host.Equals(dom, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + dom, StringComparison.OrdinalIgnoreCase));
+        var prof = d.SiteProfiles.FirstOrDefault(kv => kv.Key.Equals(host, StringComparison.OrdinalIgnoreCase)).Value;
+        if (prof != null)
         {
             if (prof.DarkModeOverride == "on") forceDark = true;
             else if (prof.DarkModeOverride == "off") forceDark = false;
@@ -2741,7 +2742,7 @@ public partial class MainWindow
                 if (d.SiteProfiles.TryGetValue(host, out var prof) && prof.DarkModeOverride == "off")
                     prof.DarkModeOverride = "on";
             }
-            ActiveTab.SetForceDarkMode(true);
+            ActiveTab.SetForceDarkMode(true, respectNativeDark: false);
             ShowQuickToast($"🌙 Karanlık zorlama açıldı: {host}");
         }
         App.Settings.Save();

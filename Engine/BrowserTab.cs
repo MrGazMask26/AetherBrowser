@@ -593,6 +593,10 @@ public class BrowserTab : Grid
 
             core.NavigationStarting += (_, args) =>
             {
+                // Immediately clear Blink AutoDarkMode override when leaving HTTP(S) for internal pages (newtab/settings/about:blank)
+                if (string.IsNullOrEmpty(args.Uri) || !args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    _ = ApplyNativeAutoDarkModeAsync(core, false);
+
                 // Runaway client-side reload / SSO auth-loop circuit breaker (e.g. live.warthunder.com GSEA /auth/login <-> /feed/all loop)
                 if (!args.IsUserInitiated && Uri.TryCreate(args.Uri, UriKind.Absolute, out var navUri) &&
                     (navUri.Scheme == "http" || navUri.Scheme == "https"))
@@ -737,17 +741,19 @@ public class BrowserTab : Grid
 
                     // #13 Native Chromium Blink Auto Dark Mode (zero CSS invert / negative mode!) + v2.10 Per-Site Profile override
                     bool forceDark = App.Settings.Data.ForceDarkModeGlobal ||
-                        App.Settings.Data.ForceDarkDomains.Any(d => host.EndsWith(d, StringComparison.OrdinalIgnoreCase));
-                    if (App.Settings.Data.SiteProfiles.TryGetValue(host, out var siteProf))
+                        App.Settings.Data.ForceDarkDomains.Any(d => IsDomainMatch(host, d));
+                    bool explicitOn = false;
+                    var siteProf = FindSiteProfile(host);
+                    if (siteProf != null)
                     {
-                        if (siteProf.DarkModeOverride == "on") forceDark = true;
+                        if (siteProf.DarkModeOverride == "on") { forceDark = true; explicitOn = true; }
                         else if (siteProf.DarkModeOverride == "off") forceDark = false;
                         if (siteProf.ZoomPercent.HasValue)
                             Dispatcher.BeginInvoke(() => SetZoom(Math.Clamp(siteProf.ZoomPercent.Value, 50, 200) / 100.0));
                         if (siteProf.VolumePercent.HasValue)
                             Dispatcher.BeginInvoke(() => SetVolume(Math.Clamp(siteProf.VolumePercent.Value, 0, 300), siteProf.VolumePercent.Value == 0));
                     }
-                    SetForceDarkMode(forceDark);
+                    SetForceDarkMode(forceDark, respectNativeDark: !explicitOn);
 
                     // #16 UserScripts & Custom CSS
                     var usJs = PrivacyAndPowerService.BuildUserScriptsJsForHost(host, App.Settings.Data.UserScripts);
@@ -2193,7 +2199,7 @@ public class BrowserTab : Grid
     }
 
     // #13 Smart Force Dark Mode
-    public void SetForceDarkMode(bool enable)
+    public void SetForceDarkMode(bool enable, bool respectNativeDark = true)
     {
         var core = SafeCore;
         if (core == null) return;
@@ -2201,7 +2207,26 @@ public class BrowserTab : Grid
         bool isInternal = !CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase);
         bool effective = enable && !isInternal;
         _ = core.ExecuteScriptAsync("document.getElementById('__aether_force_dark')?.remove();");
-        _ = ApplyNativeAutoDarkModeAsync(core, effective);
+        _ = ApplyNativeAutoDarkModeAsync(core, effective, respectNativeDark);
+    }
+
+    private static bool IsDomainMatch(string host, string domain)
+    {
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(domain)) return false;
+        return host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static SiteProfileRule? FindSiteProfile(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return null;
+        if (App.Settings.Data.SiteProfiles.TryGetValue(host, out var exact)) return exact;
+        foreach (var kv in App.Settings.Data.SiteProfiles)
+        {
+            if (kv.Key.Equals(host, StringComparison.OrdinalIgnoreCase))
+                return kv.Value;
+        }
+        return null;
     }
 
     private static bool IsSearchEngineHost(string? host)
@@ -2243,14 +2268,49 @@ public class BrowserTab : Grid
         return url;
     }
 
-    private static async Task ApplyNativeAutoDarkModeAsync(CoreWebView2 core, bool enable)
+    private static async Task ApplyNativeAutoDarkModeAsync(CoreWebView2 core, bool enable, bool respectNativeDark = true)
     {
         try
         {
-            // Chromium native Blink CIELAB dark mode: darkens light surfaces, keeps images/videos/dark sites natural!
+            bool shouldEnable = enable;
+            if (shouldEnable && respectNativeDark)
+            {
+                // Avoid double-darkening sites that already render a native dark theme (Reddit, YouTube, GitHub, Discord, X)
+                try
+                {
+                    var probe = await core.ExecuteScriptAsync("""
+                        (() => {
+                          try {
+                            const meta = document.querySelector('meta[name="color-scheme"]')?.content || '';
+                            const cs = getComputedStyle(document.documentElement);
+                            const bs = document.body ? getComputedStyle(document.body) : cs;
+                            const parseRgb = s => {
+                              const m = (s || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+                              if (!m) return null;
+                              const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+                              if (a < 0.15) return null;
+                              return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
+                            };
+                            const bgLuma = parseRgb(bs.backgroundColor) ?? parseRgb(cs.backgroundColor);
+                            if (bgLuma !== null && bgLuma < 0.28) return 'dark';
+                            if (bgLuma === null && /\bdark\b/i.test(meta) && !/\blight\b/i.test(meta)) return 'dark';
+                          } catch {}
+                          return 'light';
+                        })()
+                        """);
+                    if (probe != null && probe.Contains("dark", StringComparison.OrdinalIgnoreCase))
+                        shouldEnable = false;
+                }
+                catch { }
+            }
+
+            // CDP spec: "{}" cleanly resets the override back to Chromium default (whereas {"enabled":false} can leave stale tiles)
             await core.CallDevToolsProtocolMethodAsync(
                 "Emulation.setAutoDarkModeOverride",
-                enable ? "{\"enabled\":true}" : "{\"enabled\":false}");
+                shouldEnable ? "{\"enabled\":true}" : "{}");
+
+            // Force a clean non-destructive repaint so toggling dark mode takes effect immediately without F5
+            _ = core.ExecuteScriptAsync("(() => { try { const r = document.documentElement; if (!r) return; const o = r.style.opacity; r.style.opacity = '0.9999'; void r.offsetHeight; r.style.opacity = o; } catch {} })();");
         }
         catch (Exception ex)
         {

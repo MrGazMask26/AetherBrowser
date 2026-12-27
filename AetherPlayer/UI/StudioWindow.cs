@@ -181,10 +181,21 @@ public sealed class StudioWindow : Window
             try { _mp.SetAdjustInt(VideoAdjustOption.Enable, 1); } catch { }
         }
 
-        root.Children.Add(MakeVideoSlider("Parlaklık", 0.5, 1.8, 1.0, v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Brightness, (float)v); }));
-        root.Children.Add(MakeVideoSlider("Kontrast", 0.5, 1.8, 1.0, v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Contrast, (float)v); }));
-        root.Children.Add(MakeVideoSlider("Doygunluk", 0.0, 2.2, 1.0, v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Saturation, (float)v); }));
-        root.Children.Add(MakeVideoSlider("Gama", 0.5, 2.0, 1.0, v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Gamma, (float)v); }));
+        double SafeAdj(VideoAdjustOption opt, double min, double max)
+        {
+            try
+            {
+                if (_mp.AdjustInt(VideoAdjustOption.Enable) == 0) return 1.0;
+                double v = _mp.AdjustFloat(opt);
+                return double.IsNaN(v) || v < min || v > max ? 1.0 : v;
+            }
+            catch { return 1.0; }
+        }
+
+        root.Children.Add(MakeVideoSlider("Parlaklık", 0.5, 1.8, SafeAdj(VideoAdjustOption.Brightness, 0.5, 1.8), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Brightness, (float)v); }));
+        root.Children.Add(MakeVideoSlider("Kontrast", 0.5, 1.8, SafeAdj(VideoAdjustOption.Contrast, 0.5, 1.8), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Contrast, (float)v); }));
+        root.Children.Add(MakeVideoSlider("Doygunluk", 0.0, 2.2, SafeAdj(VideoAdjustOption.Saturation, 0.0, 2.2), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Saturation, (float)v); }));
+        root.Children.Add(MakeVideoSlider("Gama", 0.5, 2.0, SafeAdj(VideoAdjustOption.Gamma, 0.5, 2.0), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Gamma, (float)v); }));
 
         var resetVidBtn = new Button
         {

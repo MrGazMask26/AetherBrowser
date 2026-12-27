@@ -91,15 +91,15 @@ public sealed class ShortcutsWindow : Window
         var dblBox = MakeLabeledCombo("Çift Tık Eylemi",
             [("fullscreen", "Tam Ekran"), ("play_pause", "Oynat / Duraklat")],
             _settings.Data.DoubleClickAction,
-            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); });
+            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); }, out var dblCb);
         var wheelBox = MakeLabeledCombo("Fare Tekerleği",
             [("volume", "Ses Seviyesi"), ("seek", "Zaman Çizelgesi Sar")],
             _settings.Data.WheelAction,
-            v => { _settings.Data.WheelAction = v; _settings.Save(); });
+            v => { _settings.Data.WheelAction = v; _settings.Save(); }, out var wheelCb);
         var seekBox = MakeLabeledCombo("Kısa Sarma Süresi",
             [("3", "±3 saniye"), ("5", "±5 saniye"), ("10", "±10 saniye")],
             _settings.Data.ShortSeekSeconds.ToString(),
-            v => { if (int.TryParse(v, out var s)) { _settings.Data.ShortSeekSeconds = s; _settings.Save(); } });
+            v => { if (int.TryParse(v, out var s)) { _settings.Data.ShortSeekSeconds = s; _settings.Save(); } }, out var seekCb);
 
         Grid.SetColumn(dblBox, 0);
         Grid.SetColumn(wheelBox, 1);
@@ -107,7 +107,31 @@ public sealed class ShortcutsWindow : Window
         mouseGrid.Children.Add(dblBox);
         mouseGrid.Children.Add(wheelBox);
         mouseGrid.Children.Add(seekBox);
-        mouseCard.Child = mouseGrid;
+
+        var autoSkipChk = new CheckBox
+        {
+            Content = "Intro / Opening bölümlerini otomatik atla",
+            IsChecked = _settings.Data.AutoSkipIntro,
+            Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+            FontSize = 12,
+            Margin = new Thickness(0, 10, 0, 0),
+            Cursor = Cursors.Hand
+        };
+        autoSkipChk.Checked += (_, _) => { _settings.Data.AutoSkipIntro = true; _settings.Save(); };
+        autoSkipChk.Unchecked += (_, _) => { _settings.Data.AutoSkipIntro = false; _settings.Save(); };
+
+        resetBtn.Click += (_, _) =>
+        {
+            dblCb.SelectedIndex = 0;
+            wheelCb.SelectedIndex = 0;
+            seekCb.SelectedIndex = 1;
+            autoSkipChk.IsChecked = false;
+        };
+
+        var mouseStack = new StackPanel();
+        mouseStack.Children.Add(mouseGrid);
+        mouseStack.Children.Add(autoSkipChk);
+        mouseCard.Child = mouseStack;
         DockPanel.SetDock(mouseCard, Dock.Top);
         outer.Children.Add(mouseCard);
 
@@ -239,7 +263,7 @@ public sealed class ShortcutsWindow : Window
         }
     }
 
-    private static StackPanel MakeLabeledCombo(string title, (string Val, string Label)[] options, string current, Action<string> onChanged)
+    private static StackPanel MakeLabeledCombo(string title, (string Val, string Label)[] options, string current, Action<string> onChanged, out ComboBox combo)
     {
         var sp = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
         sp.Children.Add(new TextBlock
@@ -251,16 +275,12 @@ public sealed class ShortcutsWindow : Window
         });
         var cb = new ComboBox
         {
-            Background = new SolidColorBrush(Color.FromRgb(14, 14, 22)),
-            Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-            FontSize = 12,
-            Padding = new Thickness(6, 4, 6, 4)
+            FontSize = 12
         };
         int selIdx = 0;
         for (int i = 0; i < options.Length; i++)
         {
-            cb.Items.Add(new ComboBoxItem { Tag = options[i].Val, Content = options[i].Label, Foreground = Brushes.Black });
+            cb.Items.Add(new ComboBoxItem { Tag = options[i].Val, Content = options[i].Label });
             if (options[i].Val.Equals(current, StringComparison.OrdinalIgnoreCase)) selIdx = i;
         }
         cb.SelectedIndex = selIdx;
@@ -269,6 +289,7 @@ public sealed class ShortcutsWindow : Window
             if (cb.SelectedItem is ComboBoxItem ci && ci.Tag is string v)
                 onChanged(v);
         };
+        combo = cb;
         sp.Children.Add(cb);
         return sp;
     }

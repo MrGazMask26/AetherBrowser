@@ -17,6 +17,8 @@ public sealed record PlayerLaunchRequest(
 public partial class App : Application
 {
     private const string PipeName = "AetherPlayer_SingleInstance_Pipe_v1";
+    private const string MutexName = "Local\\AetherPlayer_SingleInstance_Mutex_v1";
+    private Mutex? _instanceMutex;
     private CancellationTokenSource? _pipeCts;
     public static ResumeDbService ResumeDb { get; private set; } = null!;
     public static PlayerSettingsService Settings { get; private set; } = null!;
@@ -29,7 +31,8 @@ public partial class App : Application
         PlayerLocalization.InitializeFromAetherBrowser();
 
         var req = ParseArgs(e.Args);
-        if (TryForwardToRunningInstance(req))
+        _instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
+        if (!isFirstInstance && TryForwardToRunningInstance(req))
         {
             Shutdown(0);
             return;
@@ -47,6 +50,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { _pipeCts?.Cancel(); _pipeCts?.Dispose(); } catch { }
+        try { _instanceMutex?.ReleaseMutex(); _instanceMutex?.Dispose(); } catch { }
         base.OnExit(e);
     }
 

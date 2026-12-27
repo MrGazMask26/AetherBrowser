@@ -426,11 +426,13 @@ public static class ShieldsService
             if (slash > 3 && slash < cleanTail.Length - 2)
             {
                 var hostKey = NormalizeFilterDomainKey(cleanTail[..slash]);
-                var pathFrag = cleanTail[slash..].ToLowerInvariant();
-                int star = pathFrag.IndexOf('*');
-                if (star >= 0) pathFrag = pathFrag[..star];
-                // Never add query-only / generic search navigation paths (e.g. /url?, /search) as hard path blocks
-                if (pathFrag.EndsWith('?') || pathFrag is "/url" or "/url?" or "/search" or "/search?" or "/redirect")
+                var pathFrag = cleanTail[slash..].TrimEnd('^').TrimEnd('*').ToLowerInvariant();
+                // Never add query-only / generic search or root-asset paths as hard path blocks
+                if (pathFrag.EndsWith('?') ||
+                    pathFrag is "/url" or "/url?" or "/search" or "/search?" or "/redirect"
+                        or "/shreddit/" or "/assets/" or "/static/" or "/js/" or "/css/"
+                        or "/api/" or "/v1/" or "/v2/" or "/cdn/" or "/media/" or "/img/" or "/images/"
+                        or "/scripts/" or "/styles/" or "/wp-content/" or "/wp-includes/")
                     return false;
                 if (hostKey != null && pathFrag.Length >= 4)
                 {
@@ -646,7 +648,7 @@ public static class ShieldsService
                 pos = dot >= 0 ? dot + 1 : -1;
             }
 
-            // Target-host path rules (e.g. ||filmmakinesi.*/ucurbeni/lazyload-ucurbeni.js)
+            // Target-host path rules (e.g. ||filmmakinesi.*/ucurbeni/lazyload-ucurbeni.js or ||redditstatic.com/shreddit/*/xpromo-...)
             if (_hostUrlPathBlocks.Count > 0 && urlPath.Length > 1)
             {
                 foreach (var hk in EnumerateHostLookupKeys(host))
@@ -654,7 +656,7 @@ public static class ShieldsService
                     if (_hostUrlPathBlocks.TryGetValue(hk, out var paths))
                     {
                         foreach (var pf in paths)
-                            if (urlPath.Contains(pf, StringComparison.Ordinal)) return true;
+                            if (MatchesPathPattern(urlPath, pf)) return true;
                     }
                 }
             }
@@ -667,7 +669,7 @@ public static class ShieldsService
                     if (_domainPathBlocks.TryGetValue(pk, out var paths))
                     {
                         foreach (var pf in paths)
-                            if (urlPath.Contains(pf, StringComparison.Ordinal)) return true;
+                            if (MatchesPathPattern(urlPath, pf)) return true;
                     }
                 }
             }
@@ -683,6 +685,30 @@ public static class ShieldsService
             url.Contains("adbetnetwork", StringComparison.OrdinalIgnoreCase))
             return true;
         return false;
+    }
+
+    private static bool MatchesPathPattern(string urlPath, string pattern)
+    {
+        if (!pattern.Contains('*'))
+            return urlPath.Contains(pattern, StringComparison.Ordinal);
+
+        int cursor = 0;
+        int start = 0;
+        while (start <= pattern.Length)
+        {
+            int nextStar = pattern.IndexOf('*', start);
+            int len = (nextStar < 0 ? pattern.Length : nextStar) - start;
+            if (len > 0)
+            {
+                var seg = pattern.AsSpan(start, len);
+                int hit = urlPath.AsSpan(cursor).IndexOf(seg, StringComparison.Ordinal);
+                if (hit < 0) return false;
+                cursor += hit + len;
+            }
+            if (nextStar < 0) break;
+            start = nextStar + 1;
+        }
+        return true;
     }
 
     private static string GetRegistrableDomain(string host)
