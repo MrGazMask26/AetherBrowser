@@ -16,6 +16,7 @@ public static class Win11Dwm
 
     private const int GCLP_HBRBACKGROUND = -10;
     private const int BLACK_BRUSH = 4;
+    private const uint WM_PAINT = 0x000F;
     private const uint WM_ERASEBKGND = 0x0014;
     private const uint WM_NCDESTROY = 0x0082;
     private const uint SWP_NOZORDER = 0x0004;
@@ -32,6 +33,18 @@ public static class Win11Dwm
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public bool fErase;
+        public RECT rcPaint;
+        public bool fRestore;
+        public bool fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private struct MONITORINFO
@@ -77,6 +90,15 @@ public static class Win11Dwm
     private static extern int FillRect(IntPtr hDC, ref RECT lprc, IntPtr hbr);
 
     [DllImport("user32.dll")]
+    private static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT lpPaint);
+
+    [DllImport("user32.dll")]
+    private static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT lpPaint);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint SetBkColor(IntPtr hdc, int color);
+
+    [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll")]
@@ -104,12 +126,30 @@ public static class Win11Dwm
                 return new IntPtr(1);
             }
         }
+        else if (uMsg == WM_PAINT)
+        {
+            // LibVLCSharp.WPF's VideoView hosts a Win32 'Static' control whose default StaticWndProc
+            // paints COLOR_3DFACE (#F0F0F0) via WM_CTLCOLORSTATIC on WM_PAINT! Override WM_PAINT to pure black.
+            var hdc = BeginPaint(hWnd, out var ps);
+            if (hdc != IntPtr.Zero)
+            {
+                FillRect(hdc, ref ps.rcPaint, GetStockObject(BLACK_BRUSH));
+                EndPaint(hWnd, ref ps);
+                return IntPtr.Zero;
+            }
+        }
         else if (uMsg == WM_NCDESTROY)
         {
             SubclassedHwnds.TryRemove(hWnd, out _);
             try { RemoveWindowSubclass(hWnd, BlackBgSubclassProc, SubclassId); } catch { }
         }
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    public static IntPtr HandleCtlColorBlack(IntPtr hdc)
+    {
+        try { if (hdc != IntPtr.Zero) SetBkColor(hdc, 0x000000); } catch { }
+        return GetStockObject(BLACK_BRUSH);
     }
 
     public static void SetAppId(string appId = "Aether.MediaPlayer.v1")

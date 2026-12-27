@@ -229,6 +229,8 @@ public partial class MainWindow : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_ERASEBKGND = 0x0014;
+        const int WM_CTLCOLORSTATIC = 0x0138;
+        const int WM_CTLCOLORDLG = 0x0136;
         const int WM_APPCOMMAND = 0x0319;
         if (msg == WM_ERASEBKGND)
         {
@@ -237,6 +239,11 @@ public partial class MainWindow : Window
                 handled = true;
                 return new IntPtr(1);
             }
+        }
+        if (msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORDLG)
+        {
+            handled = true;
+            return Win11Dwm.HandleCtlColorBlack(wParam);
         }
         if (msg == WM_APPCOMMAND)
         {
@@ -1137,8 +1144,7 @@ public partial class MainWindow : Window
             _isFullscreen = true;
             WindowState = WindowState.Normal;
             ResizeMode = ResizeMode.NoResize;
-            Chrome.CaptionHeight = 0;
-            Chrome.ResizeBorderThickness = new Thickness(0);
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
             RootGrid.Margin = new Thickness(0);
             Win11Dwm.SetRoundedCorners(this, false);
 
@@ -1162,6 +1168,7 @@ public partial class MainWindow : Window
             ResizeMode = ResizeMode.CanResize;
             Chrome.CaptionHeight = 38;
             Chrome.ResizeBorderThickness = new Thickness(6);
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, Chrome);
 
             if (_preFsBounds.Width >= MinWidth && _preFsBounds.Height >= MinHeight)
             {

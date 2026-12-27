@@ -30,7 +30,7 @@
     <Grid x:Name="RootGrid" Background="#000000">
         <!-- Hardware-Accelerated LibVLC D3D11 Video Surface with Artifact-Free Airspace Overlay HUD -->
         <vlc:VideoView x:Name="VideoView" Background="#000000">
-            <Grid x:Name="OverlayRoot" Background="Transparent"
+            <Grid x:Name="OverlayRoot" Background="#01000000"
                   Focusable="True" FocusVisualStyle="{x:Null}"
                   AllowDrop="True"
                   Drop="Window_Drop"

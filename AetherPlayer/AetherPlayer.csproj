@@ -16,7 +16,7 @@
     <AssemblyName>AetherPlayer</AssemblyName>
     <RootNamespace>AetherPlayer</RootNamespace>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>1.2.4</Version>
+    <Version>1.2.5</Version>
     <Product>Aether Media Player</Product>
     <Company>Aether</Company>
     <Description>Aether Player — Native .NET 9 + LibVLC Obsidian Desktop Media Player</Description>
