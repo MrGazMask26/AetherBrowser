@@ -206,6 +206,7 @@ public class SettingsData
     public int NewTabBgSaturation { get; set; } = 100; // 0..200 %
     public int NewTabBgHue { get; set; } = 0; // 0..360 deg
     public double NewTabVideoSpeed { get; set; } = 1.0; // 0.25..2.0
+    public int NewTabCanvasFps { get; set; } = 60; // 30 | 60 | 120 | 0 (Native Hz)
     public int NewTabVideoVolume { get; set; } = 0; // 0..100 %
     public bool NewTabParallax { get; set; } = true;
     public string ActiveWallpaperId { get; set; } = "";
@@ -430,6 +431,7 @@ public class SettingsData
     public string DirManhwa { get; set; } = "";
     public string DirEbooks { get; set; } = "";
     public bool AskDownloadLocation { get; set; } = false;
+    public bool OpenDownloadsInAetherPlayer { get; set; } = true;
     public string DefaultVideoQuality { get; set; } = "best"; // best | 2160 | 1080 | 720 | 480 | 360
     public int IdmSpeedLimitKBps { get; set; } = 0; // 0 = unlimited, 2048 = 2 MB/s, 5120 = 5 MB/s, 10240 = 10 MB/s
     public string GitHubUpdateRepo { get; set; } = "MrGazMask26/AetherBrowser";
@@ -1053,7 +1055,7 @@ public class SettingsService
             "<span style='width:1px;height:12px;background:rgba(255,255,255,.1);margin:0 2px;'></span>" +
             "<button type='button' id='wgEditBtn' title='Widget Düzenleme Modu (Sürükle, Boyutlandır, Kaldır)' onclick='toggleWidgetEditMode()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>✎ Düzenle</button>" +
             "<button type='button' title='Birleşik Widget Galerisi' onclick='openWidgetGallery()' style='background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.35);color:#e0f2fe;cursor:pointer;font-size:11.5px;font-weight:600;padding:3px 8px;border-radius:7px;'>⊞ Widget Galerisi</button>" +
-            "<button type='button' title='Ayarlar &amp; Stüdyo' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_settings_page'}))\" style='background:none;border:none;color:#94a3b8;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>Özelleştir</button>" +
+            "<button type='button' title='Yeni Sekme Özelleştirme Ayarları' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_settings_page',section:'newtab'}))\" style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>Özelleştir</button>" +
             "</div>" +
             "<div id='widgetGalleryBackdrop' onclick=\"if(event.target===this)closeWidgetGallery()\">" +
             "<div id='widgetGalleryModal'>" +
@@ -2010,27 +2012,48 @@ public class SettingsService
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 28px 18px;
     overflow-x: hidden;
   }
-  body > *:not(#bgCanvas):not(#bgvid):not(#bgOverlay):not(#bgvidErr):not(#wpDock):not(#widgetPanel) { position: relative; z-index: 2; }
-  .clock { font-size: 62px; font-weight: 300; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: #f8fafc; opacity: .94; margin-bottom: -10px; }
+  body > *:not(#bgCanvas):not(#bgvid):not(#bgOverlay):not(#bgvidErr):not(#wpDock):not(#widgetPanel):not(#aetherOrbs) { position: relative; z-index: 2; }
+  /* Ambient drifting radial glow orbs (pure GPU transform, pauses when tab hidden!) */
+  #aetherOrbs { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+  .a-orb { position: absolute; border-radius: 999px; filter: blur(90px); will-change: transform; opacity: 0.72; }
+  .a-orb-1 {
+    width: 460px; height: 460px; top: -110px; left: -80px;
+    background: radial-gradient(circle, rgba(139, 92, 246, 0.24) 0%, rgba(168, 85, 247, 0.08) 45%, transparent 72%);
+    animation: orbDrift1 24s ease-in-out infinite alternate;
+  }
+  .a-orb-2 {
+    width: 420px; height: 420px; bottom: -120px; right: -70px;
+    background: radial-gradient(circle, rgba(249, 115, 22, 0.16) 0%, rgba(225, 29, 72, 0.07) 48%, transparent 72%);
+    animation: orbDrift2 28s ease-in-out infinite alternate;
+  }
+  body.tab-hidden .a-orb { animation-play-state: paused !important; }
+  @keyframes orbDrift1 { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(70px, 45px, 0) scale(1.08); } }
+  @keyframes orbDrift2 { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(-65px, -40px, 0) scale(1.06); } }
+  .clock { font-size: 64px; font-weight: 300; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: #f8fafc; opacity: .96; margin-bottom: -10px; text-shadow: 0 6px 32px rgba(139, 92, 246, 0.24); }
   .clock-bold { font-weight: 600; letter-spacing: -0.02em; }
   .clock-mono { font-family: "Cascadia Code", Consolas, monospace; font-weight: 400; letter-spacing: 0.02em; }
   .clock-digital { font-family: "Cascadia Code", Consolas, monospace; font-weight: 600; letter-spacing: 0.04em; }
   .date-lbl { font-size: 12.5px; color: #94a3b8; letter-spacing: .02em; margin-top: -4px; }
   .greeting { font-size: 14.5px; color: #cbd5e1; font-weight: 400; margin-top: -6px; }
   .brand { font-size: 22px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(248, 250, 252, .88); }
-  .stats { font-size: 12px; color: #94a3b8; background: rgba(18, 21, 28, .72); border: 1px solid rgba(255, 255, 255, .08);
-           padding: 5px 14px; border-radius: 999px; backdrop-filter: blur(8px); font-variant-numeric: tabular-nums; }
-  .stats b { color: #e2e8f0; font-weight: 600; }
+  .stats { font-size: 12px; color: #a1a9bd; background: rgba(12, 12, 18, .78); border: 1px solid rgba(168, 85, 247, .24);
+           padding: 6px 16px; border-radius: 999px; backdrop-filter: blur(12px); font-variant-numeric: tabular-nums;
+           box-shadow: 0 6px 24px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06); }
+  .stats b { color: #f1f5f9; font-weight: 600; }
   .quote { font-size: 12.5px; color: #cbd5e1; opacity: .82; font-style: italic; text-align: center; max-width: 560px; cursor: pointer; transition: opacity .18s; user-select: none; }
   .quote:hover { opacity: 1; }
   .quote small { display: block; margin-top: 3px; font-style: normal; font-size: 11px; color: #8a93a2; }
-  .search-form { width: min(580px, 88vw); }
+  .search-form { width: min(600px, 88vw); }
   .search-box {
     width: 100%; padding: 13px 20px; border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, .11); background: rgba(18, 21, 28, .78); color: #f8fafc; font-size: 14.5px; outline: none;
-    backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0, 0, 0, .26); transition: border-color .16s, background .16s;
+    border: 1px solid rgba(255, 255, 255, .11); background: rgba(13, 13, 19, .82); color: #f8fafc; font-size: 14.5px; outline: none;
+    backdrop-filter: blur(14px); box-shadow: 0 10px 34px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .05);
+    transition: border-color .16s, background .16s, box-shadow .16s;
   }
-  .search-box:focus { border-color: rgba(255, 255, 255, .26); background: rgba(20, 23, 31, .90); }
+  .search-box:focus {
+    border-color: rgba(192, 132, 252, .55); background: rgba(16, 16, 24, .94);
+    box-shadow: 0 0 0 3px rgba(139, 92, 246, .16), 0 12px 38px rgba(0, 0, 0, .52);
+  }
   .tiles { display: grid; grid-template-columns: repeat({{tileCols}}, minmax(0, {{tileSz}}px)); justify-content: center; gap: 12px; max-width: min(92vw, {{tileCols * (tileSz + 16)}}px); }
   .tile-wrap { position: relative; width: 100%; }
   .tile-del {
@@ -2062,29 +2085,45 @@ public class SettingsService
   .sd-modal input:focus, .sd-modal select:focus { border-color: {{accBright}}; }
   .sd-modal-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .tile {
-    width: 100%; padding: 13px 10px; background: {{t.Card}}{{cardAlphaHex}}; border: 1px solid rgba(255, 255, 255, .08);
-    border-radius: 12px; text-decoration: none; color: #e2e8f0; backdrop-filter: blur(8px);
-    display: flex; flex-direction: column; align-items: center; gap: 8px; transition: transform .14s, border-color .14s, background .14s;
+    position: relative; overflow: hidden; transform-style: preserve-3d; will-change: transform;
+    width: 100%; padding: 13px 10px; background: {{t.Card}}{{cardAlphaHex}}; border: 1px solid rgba(255, 255, 255, .09);
+    border-radius: 12px; text-decoration: none; color: #e2e8f0; backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .06);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    transition: transform .18s cubic-bezier(.22, 1, .36, 1), border-color .16s, box-shadow .18s;
   }
+  .tile::after, .widget::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+    background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(192, 132, 252, .16), transparent 68%);
+    transition: opacity .16s;
+  }
+  .tile:hover::after, .widget:hover::after { opacity: 1; }
   .tile-icon-only { padding: 12px; border-radius: 14px; }
   .tile-icon-only .tile-label { display: none; }
   .tile-compact { flex-direction: row; padding: 8px 12px; gap: 10px; }
   .tile-compact .tile-icon { width: 26px; height: 26px; border-radius: 7px; font-size: 12px; flex-shrink: 0; }
   .tile-compact .tile-label { text-align: left; }
-  .tile:hover { transform: translateY(-2px); border-color: rgba(255, 255, 255, .18); }
+  .tile:hover {
+    border-color: rgba(192, 132, 252, .45);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, .48), 0 0 18px rgba(139, 92, 246, .16);
+  }
   .tile-icon {
     width: 40px; height: 40px; border-radius: 10px;
-    background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .08);
+    background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .10);
     display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; color: #f1f5f9;
   }
   .tile-label { font-size: 11.5px; color: #cbd5e1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
   .widgets { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 14px; width: min(1160px, 94vw); }
   .widget {
+    position: relative; overflow: hidden; transform-style: preserve-3d; will-change: transform;
     flex: 1 1 280px; max-width: 380px; min-width: 260px; box-sizing: border-box;
     display: flex; flex-direction: column;
     background: {{t.Surface}}{{cardAlphaHex}}; border: 1px solid rgba(255, 255, 255, .10);
-    border-radius: 14px; padding: 15px 16px; backdrop-filter: blur(8px); box-shadow: 0 8px 26px rgba(0, 0, 0, .24);
+    border-radius: 14px; padding: 15px 16px; backdrop-filter: blur(12px);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 255, 255, .05);
+    transition: transform .2s cubic-bezier(.22, 1, .36, 1), border-color .16s, box-shadow .2s;
   }
+  .widget:hover { border-color: rgba(192, 132, 252, .34); box-shadow: 0 16px 38px rgba(0, 0, 0, .48); }
   .w-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #cbd5e1; margin-bottom: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pomo-time { font-size: 30px; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; margin-bottom: 8px; color: #f8fafc; }
   .w-row { display: flex; gap: 6px; }
@@ -2139,6 +2178,7 @@ public class SettingsService
 </style>
 </head>
 <body>
+  <div id="aetherOrbs" aria-hidden="true"><div class="a-orb a-orb-1"></div><div class="a-orb a-orb-2"></div></div>
   {{videoBgHtml}}
   {{canvasBgHtml}}
   {{studioDockHtml}}
@@ -2208,17 +2248,40 @@ public class SettingsService
     };
     const clk = document.getElementById('clock');
     const dtLbl = document.getElementById('dateLbl');
+    const uiLocale = '{{LocalizationService.GetWebViewLocale()}}';
     const use12h = {{(Data.NewTabClockFormat == "12h" ? "true" : "false")}};
     const showSec = {{(Data.NewTabClockSeconds ? "true" : "false")}};
     if (clk) {
       const tick = () => {
         const d = new Date();
-        clk.textContent = d.toLocaleTimeString('tr-TR', { hour:'2-digit', minute:'2-digit', second: showSec ? '2-digit' : undefined, hour12: use12h });
-        if (dtLbl) dtLbl.textContent = d.toLocaleDateString('tr-TR', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+        clk.textContent = d.toLocaleTimeString(uiLocale, { hour:'2-digit', minute:'2-digit', second: showSec ? '2-digit' : undefined, hour12: use12h });
+        if (dtLbl) dtLbl.textContent = d.toLocaleDateString(uiLocale, { weekday:'long', day:'numeric', month:'long', year:'numeric' });
       };
       tick();
       setInterval(tick, showSec ? 1000 : 10000);
     }
+
+    // GPU-accelerated 3D spatial parallax tilt + cursor glare on speed-dial cards & widgets
+    (function(){
+      document.addEventListener('visibilitychange', () => document.body.classList.toggle('tab-hidden', document.hidden));
+      function bindTilt(selector, maxDeg, liftPx) {
+        document.querySelectorAll(selector).forEach(card => {
+          card.addEventListener('mousemove', e => {
+            const r = card.getBoundingClientRect();
+            const px = (e.clientX - r.left) / Math.max(1, r.width);
+            const py = (e.clientY - r.top) / Math.max(1, r.height);
+            const rx = ((0.5 - py) * maxDeg).toFixed(2);
+            const ry = ((px - 0.5) * maxDeg).toFixed(2);
+            card.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+            card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+            card.style.transform = `perspective(780px) rotateX(${rx}deg) rotateY(${ry}deg) translate3d(0, -${liftPx}px, 0)`;
+          });
+          card.addEventListener('mouseleave', () => { card.style.transform = ''; });
+        });
+      }
+      bindTilt('.tile', 9, 3);
+      bindTilt('.widget', 4, 2);
+    })();
 
     // Daily-rotating Quote of the Day (auto-changes every calendar day + click to shuffle!)
     const qEl = document.getElementById('quote');
@@ -2342,26 +2405,33 @@ public class SettingsService
       initForSize();
       window.addEventListener('resize', initForSize);
 
-      const runCappedLoop = (drawFn, minFrameMs = 33) => {
+      const targetFps = {{Data.NewTabCanvasFps}};
+      const userMinMs = targetFps <= 0 ? 0 : Math.max(0, (1000 / targetFps) - 1.5);
+      const runCappedLoop = (drawFn) => {
         let rafId = 0, lastTs = 0;
         const tick = (ts) => {
           rafId = 0;
-          if (document.hidden || window.__aetherWpPaused) return;
-          if (ts - lastTs >= minFrameMs) { lastTs = ts; drawFn(); }
+          if (document.hidden || window.__aetherWpPaused) { lastTs = 0; return; }
+          if (!lastTs) { lastTs = ts; drawFn(0.5); }
+          else if (userMinMs === 0 || (ts - lastTs) >= userMinMs) {
+            const dt = Math.min(3.0, Math.max(0.12, (ts - lastTs) / 33.333));
+            lastTs = ts;
+            drawFn(dt);
+          }
           rafId = requestAnimationFrame(tick);
         };
-        const kick = () => { if (!rafId && !document.hidden && !window.__aetherWpPaused) rafId = requestAnimationFrame(tick); };
+        const kick = () => { if (!rafId && !document.hidden && !window.__aetherWpPaused) { lastTs = 0; rafId = requestAnimationFrame(tick); } };
         document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
         window.addEventListener('aether-wp-resume', kick);
         kick();
       };
 
       if (bgMode === 'stars') {
-        runCappedLoop(() => {
+        runCappedLoop((dt) => {
           ctx.clearRect(0, 0, cv.width, cv.height);
           for (const s of stars) {
-            s.y += s.v * 1.4;
-            s.a += 0.035;
+            s.y += s.v * 1.4 * dt;
+            s.a += 0.035 * dt;
             if (s.y > cv.height) { s.y = 0; s.x = Math.random() * cv.width; }
             const alpha = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(s.a));
             ctx.globalAlpha = alpha;
@@ -2373,7 +2443,11 @@ public class SettingsService
           ctx.globalAlpha = 1;
         });
       } else if (bgMode === 'matrix') {
-        runCappedLoop(() => {
+        let mAcc = 0;
+        runCappedLoop((dt) => {
+          mAcc += dt;
+          if (mAcc < 1.35) return;
+          mAcc = 0;
           ctx.fillStyle = 'rgba(10,12,18,0.12)';
           ctx.fillRect(0, 0, cv.width, cv.height);
           ctx.fillStyle = '{{accBright}}';
@@ -2384,12 +2458,12 @@ public class SettingsService
             if (y * 18 > cv.height && Math.random() > 0.97) drops[i] = 0;
             drops[i]++;
           }
-        }, 55);
+        });
       } else if (bgMode === 'waves') {
         let t = 0;
-        runCappedLoop(() => {
+        runCappedLoop((dt) => {
           ctx.clearRect(0, 0, cv.width, cv.height);
-          t += 0.022;
+          t += 0.022 * dt;
           const colors = ['{{acc1}}38', '{{t.Accent2}}2c', '{{accBright}}24'];
           for (let w = 0; w < 3; w++) {
             ctx.beginPath();
@@ -2406,10 +2480,10 @@ public class SettingsService
         });
       } else if (bgMode === 'constellation') {
         let pts = Array.from({length: 52}, () => ({ x: Math.random()*cv.width, y: Math.random()*cv.height, vx: (Math.random()-.5)*0.85, vy: (Math.random()-.5)*0.85 }));
-        runCappedLoop(() => {
+        runCappedLoop((dt) => {
           ctx.clearRect(0, 0, cv.width, cv.height);
           for (const p of pts) {
-            p.x += p.vx; p.y += p.vy;
+            p.x += p.vx * dt; p.y += p.vy * dt;
             if (p.x < 0 || p.x > cv.width) p.vx *= -1;
             if (p.y < 0 || p.y > cv.height) p.vy *= -1;
             ctx.fillStyle = '{{accBright}}cc';
@@ -2425,19 +2499,19 @@ public class SettingsService
         });
       } else if (bgMode === 'rain') {
         let rain = Array.from({length: 95}, () => ({ x: Math.random()*cv.width, y: Math.random()*cv.height, l: Math.random()*18+10, v: Math.random()*8+7 }));
-        runCappedLoop(() => {
+        runCappedLoop((dt) => {
           ctx.clearRect(0, 0, cv.width, cv.height);
           ctx.strokeStyle = '{{accBright}}55'; ctx.lineWidth = 1.1;
           for (const r of rain) {
             ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - 2.5, r.y + r.l); ctx.stroke();
-            r.y += r.v; r.x -= 1.0;
+            r.y += r.v * dt; r.x -= 1.0 * dt;
             if (r.y > cv.height) { r.y = -20; r.x = Math.random() * (cv.width + 80); }
           }
         });
       } else if (bgMode === 'fluid') {
         let ft = 0;
-        runCappedLoop(() => {
-          ctx.clearRect(0, 0, cv.width, cv.height); ft += 0.014;
+        runCappedLoop((dt) => {
+          ctx.clearRect(0, 0, cv.width, cv.height); ft += 0.014 * dt;
           const blobs = [
             { x: cv.width*(0.3 + 0.22*Math.sin(ft)), y: cv.height*(0.35 + 0.18*Math.cos(ft*1.1)), r: Math.min(cv.width,cv.height)*0.42, c: '{{acc1}}42' },
             { x: cv.width*(0.7 + 0.2*Math.cos(ft*0.9)), y: cv.height*(0.65 + 0.2*Math.sin(ft*0.8)), r: Math.min(cv.width,cv.height)*0.46, c: '{{t.Accent2}}38' },
@@ -2448,11 +2522,11 @@ public class SettingsService
             g.addColorStop(0, b.c); g.addColorStop(1, 'transparent');
             ctx.fillStyle = g; ctx.fillRect(0, 0, cv.width, cv.height);
           }
-        }, 42);
+        });
       } else if (bgMode === 'grid3d') {
         let gt = 0;
-        runCappedLoop(() => {
-          ctx.clearRect(0, 0, cv.width, cv.height); gt = (gt + 1.0) % 40;
+        runCappedLoop((dt) => {
+          ctx.clearRect(0, 0, cv.width, cv.height); gt = (gt + 1.0 * dt) % 40;
           const hz = cv.height * 0.56;
           ctx.strokeStyle = '{{accBright}}33'; ctx.lineWidth = 1;
           for (let i = -14; i <= 14; i++) {

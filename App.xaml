@@ -4,17 +4,17 @@
              ShutdownMode="OnLastWindowClose">
     <Application.Resources>
         <ResourceDictionary>
-            <!-- Obsidian Graphite Refined Native Brushes -->
-            <SolidColorBrush x:Key="BgBrush" Color="#0E1014"/>
-            <SolidColorBrush x:Key="SurfaceBrush" Color="#15181E"/>
-            <SolidColorBrush x:Key="CardBrush" Color="#1D212A"/>
-            <SolidColorBrush x:Key="LineBrush" Color="#282D38"/>
-            <SolidColorBrush x:Key="Accent1Brush" Color="#5B76A8"/>
-            <SolidColorBrush x:Key="Accent2Brush" Color="#748EC0"/>
-            <SolidColorBrush x:Key="AccentBrightBrush" Color="#7E9AD0"/>
-            <SolidColorBrush x:Key="HighlightBrush" Color="#A5B8DC"/>
-            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#ECEFF4"/>
-            <SolidColorBrush x:Key="TextMutedBrush" Color="#8A93A2"/>
+            <!-- Obsidian Void × Brave Nightly Native Brushes -->
+            <SolidColorBrush x:Key="BgBrush" Color="#09090B"/>
+            <SolidColorBrush x:Key="SurfaceBrush" Color="#111116"/>
+            <SolidColorBrush x:Key="CardBrush" Color="#181820"/>
+            <SolidColorBrush x:Key="LineBrush" Color="#242432"/>
+            <SolidColorBrush x:Key="Accent1Brush" Color="#8B5CF6"/>
+            <SolidColorBrush x:Key="Accent2Brush" Color="#A855F7"/>
+            <SolidColorBrush x:Key="AccentBrightBrush" Color="#C084FC"/>
+            <SolidColorBrush x:Key="HighlightBrush" Color="#F97316"/>
+            <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F1F5F9"/>
+            <SolidColorBrush x:Key="TextMutedBrush" Color="#8E96A8"/>
 
             <!-- Crisp Windows 11 Native Rounded-Square Icon Button -->
             <Style x:Key="NavIconButton" TargetType="Button">

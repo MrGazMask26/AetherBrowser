@@ -24,11 +24,56 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.30.2";
+    public const string CurrentReleaseId = "2.31.4";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.30.2", "2026-12-23", "Aether v2.30.2 — Görev Çubuğu Kırmızı/Turuncu Yanıp Sönme & Odak Çalma Düzeltmesi", "Güncel",
+        new("2.31.4", "2026-12-27", "Aether v2.31.4 — Yerel Aether Media Player Doğrudan Entegrasyonu", "Güncel",
+        [
+            "Aether Player Entegrasyonu: İndirme Merkezi'nden tamamlanan video ve ses dosyaları (MKV, MP4, WebM, FLAC, MP3, OPUS vb.) artık tek tıkla yeni yerel Aether Media Player'da (donanım hızlandırmalı LibVLC, 10-bant EQ, çift altyazı, canlı kare önizleme, kaldığı yerden devam) açılır; Ayarlar → Medya & İndirme bölümünden açılıp kapatılabilir."
+        ]),
+        new("2.31.3", "2026-12-27", "Aether v2.31.3 — Ayarlanabilir Canlı Arka Plan FPS (30/60/120/Sınırsız Hz) & Delta-Time Akıcılık", "Önceki",
+        [
+            "Stutter'sız Delta-Time Canlı Arka Plan Motoru: Tüm yerleşik canlı arka planlar (Yıldızlar, Dalgalar, Takımyıldız, Yağmur, Akışkan, 3D Izgara, Matrix) sabit 30 FPS sınırı yerine delta-time tabanlı akıcı motora geçirildi; varsayılan 60 FPS ile takılma hissi tamamen giderildi.",
+            "Ayarlanabilir FPS Seçeneği: Ayarlar → Yeni Sekme & Widget bölümünden 30 FPS (Tasarruf), 60 FPS (Akıcı), 120 FPS (Ultra) veya Sınırsız (Monitör Hz) seçilebilir; sekme gizlendiğinde yine 0% GPU'ya düşer."
+        ]),
+        new("2.31.2", "2026-12-27", "Aether v2.31.2 — Yeni Sekme Alt Çubuğu Sadeleştirme", "Önceki",
+        [
+            "Daha Sade Yeni Sekme Alt Çubuğu: 'Özelleştir' yanındaki fazladan '⚙ Ayarlar' butonu kaldırıldı; 'Özelleştir' doğrudan Yeni Sekme özelleştirme bölümüne, üst araç çubuğundaki '⚙' butonu ise Ayarlar Ana Sayfasına gider."
+        ]),
+        new("2.31.1", "2026-12-27", "Aether v2.31.1 — Yeni Sekme Özelleştir & Ayarlar Akıllı Bölüm Yönlendirmesi", "Önceki",
+        [
+            "Doğru Bölüm Yönlendirmesi: Yeni Sekme'deki 'Özelleştir' butonu artık doğrudan Ayarlar → Yeni Sekme & Özelleştirme (#sec=newtab) bölümünü, hem Yeni Sekme'deki hem üst çubuktaki '⚙ Ayarlar' butonu ise doğrudan Ayarlar Ana Sayfasını (#sec=startup) açar; açık Ayarlar sekmesi varsa çift sekme açmadan anında o bölüme geçer."
+        ]),
+        new("2.31.0", "2026-12-27", "Aether v2.31.0 — Brave Nightly × 3D Uzamsal Obsidian Arayüz & Tek-Tık RAM Uyku Butonu", "Önceki",
+        [
+            "Brave Nightly × Obsidian Void Arayüz Yükseltmesi: Aktif sekmeye elektrik mor → kızıl/turuncu 2px parlayan alt çizgi, odaklanınca parlayan yüzen Omnibox, 1-tık arka plan sekmelerini uyutma (☾ RAM Hibernation) araç çubuğu butonu ve derin obsidyen renk paleti (#09090B - #111116) eklendi.",
+            "3D Uzamsal Derinlikli Yeni Sekme & %100 16 Dil Uyumu: Hızlı erişim kartları ve tüm widget'lar fareyi takip eden GPU hızlandırmalı 3D parallax eğim + cam yansıma parıltısı kazandı; arka planda sekme gizlendiğinde 0% GPU'ya düşen süzülen mor/kızıl ışık küreleri eklendi ve Yeni Sekme saat/tarih formatı 16 dilin tamamına senkronize edildi."
+        ]),
+        new("2.30.7", "2026-12-25", "Aether v2.30.7 — Evrensel Video Oynatıcı & Iframe Popunder / Reklam Yönlendirme Kalkanı", "Önceki",
+        [
+            "Evrensel Oynatıcı Iframe Popunder Kalkanı: miraculous.to, anime ve dizi/film sitelerindeki tüm gömülü video oynatıcı iframe'lerinde (vidhide, streamwish, filelions, voe, megacloud vb.) oynatıcıya tıklayınca 5-6 farklı reklam sitesine yönlendiren window.open, sentetik <a target='_blank'>.click() tuzakları ve video üstü şeffaf tıklama katmanları otomatik engellenir.",
+            "Gelişmiş Pop-up & Tek Kullanımlık Reklam TLD Kalkanı: ShouldBlockPopup artık bilinen reklam/popunder ağlarını (admaven, galaksion, monetag, adsterra, clickid/zoneid vb.) her zaman engeller; agresif modda tek kullanımlık spam alan adlarına (.xyz, .top, .click, .buzz, .icu vb.) yapılan çapraz kaynaklı pop-up yönlendirmelerini de durdurur."
+        ]),
+        new("2.30.6", "2026-12-25", "Aether v2.30.6 — Fare Hareketleri (Mouse Gestures) Çift Tetiklenme Kök Düzeltmesi", "Önceki",
+        [
+            "Çift İleri/Geri (2× Back/Forward) Kökünden Çözüldü: Eski InjectedInteractionsJs ile yeni PowerSuiteService fare hareketi dinleyicisinin aynı anda çalışarak her sürüklemede 2 kez ileri/geri veya çakışan eylem tetiklemesi giderildi; tüm fare hareketleri tek ve 220ms sekme korumalı birleşik motorda toplandı.",
+            "Ayarlarla Tam Uyum & Canlı Aç/Kapa: Sol/Sağ/Yukarı/Aşağı/Aşağı-Sağ/Yukarı-Aşağı hareketlerinin tamamı Ayarlar'daki özel atamalara ve dile göre HUD etiketi gösterir, pencere odağı kaybolduğunda (blur) takılı kalmaz ve Fare Hareketleri kapatıldığında açık sekmelerde yenileme gerekmeden anında devre dışı kalır."
+        ]),
+        new("2.30.5", "2026-12-24", "Aether v2.30.5 — War Thunder Live (GSEA) Sonsuz Oturum/Yenileme Döngüsü Devre Kesicisi", "Önceki",
+        [
+            "İstemci Taraflı Sonsuz Yenileme & Oturum (SSO) Döngü Koruması: live.warthunder.com'un kendi GSEA_init oturum betiğinin /feed/all/ ↔ /auth/login/ ↔ /auth/logout/ arasında sonsuz yenileme döngüsüne girmesi otomatik devre kesiciyle tespit edilip anında durdurulur; kullanıcı tıklamaları ve manuel yenilemeler etkilenmez."
+        ]),
+        new("2.30.4", "2026-12-24", "Aether v2.30.4 — Sonsuz Yenileme Döngüsü & Takılı Kalan Çarpı (✕) Yenileme Butonu Kök Düzeltmesi", "Önceki",
+        [
+            "Sonsuz Yenileme Döngüsü Kökünden Çözüldü: War Thunder Live gibi ağır/iframe içeren sitelerde alt süreç/iframe/geçici yanıt vermeme olaylarının (FrameRenderProcessExited, RenderProcessUnresponsive, GpuProcessExited) tüm sekmeyi baştan yeniden yüklemesi engellendi; gerçek çökmeler için 25 sn'de en fazla 2 kurtarma devre kesicisi eklendi ve StripTrackingParams/HTTPS-Only yönlendirme döngüleri kapatıldı.",
+            "Sekme Bazlı Yükleme Durumu & Takılı Kalan Çarpı (✕) Düzeltmesi: Yenile/Durdur (↻/✕) durumu artık pencere genelinde değil her sekme için bağımsız (tab.IsLoading) tutulur; sekme değiştirildiğinde, indirme başladığında (DownloadStarting), Durdur'a basıldığında veya 18 sn güvenlik kontrolünde ✕ simgesi anında ↻ olarak düzelir."
+        ]),
+        new("2.30.3", "2026-12-23", "Aether v2.30.3 — Google Maps Fotoğraf Çubuğu Trusted Types (CSP) Düzeltmesi", "Önceki",
+        [
+            "Google Maps Trusted Types Uyumluluğu: Google Maps'in sıkı Trusted Types CSP kuralı nedeniyle innerHTML kullanımını engelleyen hata tamamen saf DOM (createElement/textContent) ile yeniden yazılarak giderildi; yüzen fotoğraf çubuğu ve HD Galeri artık Google Maps'te anında görünür ve çalışır."
+        ]),
+        new("2.30.2", "2026-12-23", "Aether v2.30.2 — Görev Çubuğu Kırmızı/Turuncu Yanıp Sönme & Odak Çalma Düzeltmesi", "Önceki",
         [
             "Görev Çubuğu Yanıp Sönme (Flash) Düzeltmesi: Alt pencere veya Ctrl+Tab HUD arka plandayken kapandığında başka bir uygulamadayken MainWindow.Activate() çağrılması engellendi; Aether artık başka uygulamalar açıkken görev çubuğunda kırmızı/turuncu yanıp sönmez ve odak çalmaz."
         ]),

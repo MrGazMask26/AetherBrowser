@@ -97,6 +97,48 @@ public class BrowserTab : Grid
 
     public string CurrentUrl { get; private set; } = "";
     public string CurrentTitle { get; private set; } = "Yeni Sekme";
+    public bool IsLoading { get; private set; }
+    private ulong _activeNavId;
+    private int _recentCrashCount;
+    private long _recentCrashWindowStartTick;
+    private readonly Queue<(long Tick, string Host, string Path)> _recentAutoNavs = new();
+    private System.Windows.Threading.DispatcherTimer? _loadingWatchdog;
+
+    private void SetLoadingState(bool loading, ulong navId = 0)
+    {
+        if (loading)
+        {
+            _activeNavId = navId;
+            _loadingWatchdog ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(18) };
+            _loadingWatchdog.Stop();
+            _loadingWatchdog.Tick -= OnLoadingWatchdogTick;
+            _loadingWatchdog.Tick += OnLoadingWatchdogTick;
+            _loadingWatchdog.Start();
+        }
+        else
+        {
+            _loadingWatchdog?.Stop();
+        }
+
+        if (IsLoading == loading) return;
+        IsLoading = loading;
+        Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, loading));
+    }
+
+    private async void OnLoadingWatchdogTick(object? sender, EventArgs e)
+    {
+        _loadingWatchdog?.Stop();
+        if (!IsLoading) return;
+        try
+        {
+            var core = SafeCore;
+            if (core == null) { SetLoadingState(false); return; }
+            var rs = await core.ExecuteScriptAsync("document.readyState");
+            if (rs != null && (rs.Contains("complete", StringComparison.OrdinalIgnoreCase) || rs.Contains("interactive", StringComparison.OrdinalIgnoreCase)))
+                SetLoadingState(false);
+        }
+        catch { SetLoadingState(false); }
+    }
     public BitmapImage? Favicon { get; set; }
     public bool IsPinned { get; set; }
     public string GroupName { get; set; } = "";
@@ -551,13 +593,54 @@ public class BrowserTab : Grid
 
             core.NavigationStarting += (_, args) =>
             {
-                // #7 Automatic URL Tracking Parameter Stripper (with 3s loop guard)
-                if (App.Settings.Data.StripTrackingParams && args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                // Runaway client-side reload / SSO auth-loop circuit breaker (e.g. live.warthunder.com GSEA /auth/login <-> /feed/all loop)
+                if (!args.IsUserInitiated && Uri.TryCreate(args.Uri, UriKind.Absolute, out var navUri) &&
+                    (navUri.Scheme == "http" || navUri.Scheme == "https"))
+                {
+                    long nowLoopTick = Environment.TickCount64;
+                    while (_recentAutoNavs.Count > 0 && nowLoopTick - _recentAutoNavs.Peek().Tick > 10_000)
+                        _recentAutoNavs.Dequeue();
+
+                    var nHost = navUri.Host.ToLowerInvariant();
+                    var nPath = navUri.AbsolutePath.ToLowerInvariant();
+                    int sameHostCount = 0;
+                    int samePathCount = 0;
+                    int authBounceCount = 0;
+                    foreach (var entry in _recentAutoNavs)
+                    {
+                        if (entry.Host == nHost)
+                        {
+                            sameHostCount++;
+                            if (entry.Path == nPath) samePathCount++;
+                            if (entry.Path.Contains("/auth/login") || entry.Path.Contains("/auth/logout") || entry.Path.Contains("/sso"))
+                                authBounceCount++;
+                        }
+                    }
+
+                    bool isAuthPath = nPath.Contains("/auth/login") || nPath.Contains("/auth/logout") || nPath.Contains("/sso");
+                    if (samePathCount >= 2 || (isAuthPath && authBounceCount >= 1) || sameHostCount >= 5)
+                    {
+                        args.Cancel = true;
+                        SetLoadingState(false);
+                        App.ActivityLog.Log("NAV", "WARN", $"Sonsuz yenileme/oturum döngüsü durduruldu: {args.Uri}");
+                        return;
+                    }
+                    _recentAutoNavs.Enqueue((nowLoopTick, nHost, nPath));
+                }
+                else if (args.IsUserInitiated)
+                {
+                    _recentAutoNavs.Clear();
+                }
+
+                // #7 Automatic URL Tracking Parameter Stripper (skip redirects & OAuth/login flows, 60s loop guard)
+                if (App.Settings.Data.StripTrackingParams && !args.IsRedirected &&
+                    args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+                    !LooksLikeOAuthOrPaymentPopup(args.Uri))
                 {
                     var cleaned = PrivacyAndPowerService.StripTrackingParameters(args.Uri);
                     long nowTick = Environment.TickCount64;
                     if (!string.Equals(cleaned, args.Uri, StringComparison.Ordinal) &&
-                        !(string.Equals(cleaned, _lastStrippedUrl, StringComparison.OrdinalIgnoreCase) && nowTick - _lastStrippedTick < 3000))
+                        !(string.Equals(cleaned, _lastStrippedUrl, StringComparison.OrdinalIgnoreCase) && nowTick - _lastStrippedTick < 60_000))
                     {
                         _lastStrippedUrl = cleaned;
                         _lastStrippedTick = nowTick;
@@ -567,14 +650,14 @@ public class BrowserTab : Grid
                         return;
                     }
                 }
-                // Automatic HTTPS-Only upgrade on link/redirect navigations (skips localhost/LAN + 5s loop guard)
-                if (App.Settings.Data.ShieldsHttpsOnly &&
+                // Automatic HTTPS-Only upgrade on link/redirect navigations (skips localhost/LAN + 60s loop guard)
+                if (App.Settings.Data.ShieldsHttpsOnly && !args.IsRedirected &&
                     args.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
                     !IsLocalOrLanHost(args.Uri))
                 {
                     var upgraded = "https://" + args.Uri[7..];
                     long nowTick = Environment.TickCount64;
-                    if (!(string.Equals(upgraded, _lastHttpsUpgradeUrl, StringComparison.OrdinalIgnoreCase) && nowTick - _lastHttpsUpgradeTick < 5000))
+                    if (!(string.Equals(upgraded, _lastHttpsUpgradeUrl, StringComparison.OrdinalIgnoreCase) && nowTick - _lastHttpsUpgradeTick < 60_000))
                     {
                         _lastHttpsUpgradeUrl = upgraded;
                         _lastHttpsUpgradeTick = nowTick;
@@ -597,7 +680,7 @@ public class BrowserTab : Grid
                     DetectedSourceLang = "";
                     Dispatcher.BeginInvoke(() => TranslationStateChanged?.Invoke(this));
                 }
-                Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, true));
+                SetLoadingState(true, args.NavigationId);
             };
 
             core.DOMContentLoaded += (_, _) =>
@@ -613,9 +696,10 @@ public class BrowserTab : Grid
                 }
             };
 
-            core.NavigationCompleted += (_, _) =>
+            core.NavigationCompleted += (_, navArgs) =>
             {
-                Dispatcher.BeginInvoke(() => LoadingChanged?.Invoke(this, false));
+                if (_activeNavId == 0 || navArgs.NavigationId == _activeNavId || !navArgs.IsSuccess)
+                    SetLoadingState(false);
                 if (Uri.TryCreate(CurrentUrl, UriKind.Absolute, out var cu))
                 {
                     var host = cu.Host;
@@ -747,6 +831,8 @@ public class BrowserTab : Grid
             };
             core.DownloadStarting += (_, args) =>
             {
+                // Download navigations never fire NavigationCompleted in Chromium — clear loading spinner immediately!
+                SetLoadingState(false);
                 try
                 {
                     var origPath = args.ResultFilePath ?? "";
@@ -1039,14 +1125,38 @@ public class BrowserTab : Grid
             core.ProcessFailed += (_, args) =>
             {
                 var kind = args.ProcessFailedKind;
+                // Ignore non-fatal sub-process / iframe / GPU / transient unresponsive events so heavy sites
+                // (e.g. live.warthunder.com) NEVER get stuck in a full-tab reload loop!
+                if (kind != CoreWebView2ProcessFailedKind.BrowserProcessExited &&
+                    kind != CoreWebView2ProcessFailedKind.RenderProcessExited)
+                {
+                    App.ActivityLog.Log("ERR", "WARN", $"WebView2 alt süreç olayı yoksayıldı ({kind}) — sekme yenilenmedi.");
+                    SetLoadingState(false);
+                    return;
+                }
+
+                // Crash-loop circuit breaker: max 2 auto-recoveries per 25 seconds
+                long nowTick = Environment.TickCount64;
+                if (nowTick - _recentCrashWindowStartTick > 25_000)
+                {
+                    _recentCrashWindowStartTick = nowTick;
+                    _recentCrashCount = 0;
+                }
+                _recentCrashCount++;
+                SetLoadingState(false);
+                if (_recentCrashCount > 2)
+                {
+                    App.ActivityLog.Log("ERR", "ERROR", $"WebView2 tekrarlayan çökme tespit edildi ({kind}) — sonsuz yenileme döngüsü durduruldu.");
+                    return;
+                }
+
                 App.ActivityLog.Log("ERR", "ERROR", $"WebView2 süreç hatası ({kind}) — otomatik kurtarma başlatılıyor.");
                 if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
                 {
                     _engineInvalidated = true;
                     InvalidateEnvironmentCache(_profileDir);
                 }
-                else if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
-                         kind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                else if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited)
                 {
                     _engineInvalidated = true;
                 }
@@ -1054,18 +1164,9 @@ public class BrowserTab : Grid
                 Dispatcher.BeginInvoke(() =>
                 {
                     if (EngineCrashed != null)
-                    {
                         EngineCrashed.Invoke(this, kind);
-                    }
-                    else if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
-                             kind == CoreWebView2ProcessFailedKind.RenderProcessExited)
-                    {
-                        RecreateWebViewAfterCrash(clearEnvCache: kind == CoreWebView2ProcessFailedKind.BrowserProcessExited);
-                    }
                     else
-                    {
-                        Reload();
-                    }
+                        RecreateWebViewAfterCrash(clearEnvCache: kind == CoreWebView2ProcessFailedKind.BrowserProcessExited);
                 });
             };
             core.ContextMenuRequested += (_, args) => BuildWebContextMenu(env, args);
@@ -1541,6 +1642,7 @@ public class BrowserTab : Grid
 
     public void Navigate(string input)
     {
+        _recentAutoNavs.Clear();
         var text = (input ?? "").Trim();
         if (string.IsNullOrEmpty(text)) return;
 
@@ -1692,6 +1794,7 @@ public class BrowserTab : Grid
     }
     public void Reload()
     {
+        _recentAutoNavs.Clear();
         if (IsSleeping) { WakeTab(); return; }
         var core = SafeCore;
         if (core != null)
@@ -1703,7 +1806,11 @@ public class BrowserTab : Grid
         if (_engineInvalidated || _initStarted)
             RecreateWebViewAfterCrash(clearEnvCache: _engineInvalidated);
     }
-    public void Stop() { try { SafeCore?.Stop(); } catch { } }
+    public void Stop()
+    {
+        try { SafeCore?.Stop(); } catch { }
+        SetLoadingState(false);
+    }
     public void OpenDevTools() { try { SafeCore?.OpenDevToolsWindow(); } catch { } }
     public void PrintPage() { try { _ = SafeCore?.ExecuteScriptAsync("window.print();"); } catch { } }
 
@@ -3627,26 +3734,11 @@ public class BrowserTab : Grid
                 }
             }, true);
 
-            // 3. Right-click drag gestures + Instant Omnibox unfocus on page click
-            // (Mouse XButton1/XButton2 Back/Forward are handled natively by Chromium/WebView2 — handling them here caused double-back/forward!)
-            let sx = 0, sy = 0, rdown = false, suppressCtx = false;
-            document.addEventListener('mousedown', e => {
+            // 3. Instant Omnibox unfocus on page click
+            // (Right-click drag gestures are handled exclusively by the unified PowerSuiteService gesture engine;
+            //  Mouse XButton1/XButton2 Back/Forward are handled natively by Chromium/WebView2.)
+            document.addEventListener('mousedown', () => {
                 post({ type: 'page_focus' });
-                if (e.button === 2) { rdown = true; sx = e.clientX; sy = e.clientY; suppressCtx = false; }
-            }, true);
-            document.addEventListener('mouseup', e => {
-                if (e.button === 2 && rdown) {
-                    rdown = false;
-                    const dx = e.clientX - sx, dy = e.clientY - sy;
-                    if (Math.hypot(dx, dy) > 48) {
-                        suppressCtx = true;
-                        if (Math.abs(dx) > Math.abs(dy)) post({ type: 'gesture', action: dx < 0 ? 'nav_back' : 'nav_forward' });
-                        else post({ type: 'gesture', action: dy > 0 ? 'new_tab' : 'scroll_top' });
-                    }
-                }
-            }, true);
-            document.addEventListener('contextmenu', e => {
-                if (suppressCtx) { e.preventDefault(); suppressCtx = false; }
             }, true);
 
             // 4. Unified Per-tab 0%-300% Volume Maximizer + 3-Band EQ (Single shared AudioContext chain!)

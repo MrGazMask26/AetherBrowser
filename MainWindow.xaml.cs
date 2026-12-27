@@ -1282,6 +1282,8 @@ public partial class MainWindow : Window
         }
 
         UpdateOmniboxForTab(tab);
+        _isLoading = tab.IsLoading;
+        UpdateReloadButtonGlyph(tab.IsLoading);
         ApplyEffectiveThemeForActiveTab();
         CheckFocusBlockerForTab(tab);
         UpdateStoreInstallButton(tab.CurrentUrl);
@@ -2410,7 +2412,8 @@ public partial class MainWindow : Window
             Color? containerCol = hasContainer ? ParseHexOrDefault(containerDef!.Color, Color.FromRgb(56, 189, 248)) : null;
             Color? groupCol = !string.IsNullOrWhiteSpace(t.GroupName) ? ParseHexOrDefault(t.GroupColor, Color.FromRgb(143, 149, 247)) : null;
 
-            // Give grouped or container tabs a subtle color-coded top/bottom indicator
+            // Give grouped or container tabs a subtle color-coded top/bottom indicator;
+            // default active tabs get Brave Nightly's razor-thin glowing electric violet -> crimson/orange bottom bar!
             if (!isMultiSel)
             {
                 if (groupCol.HasValue)
@@ -2422,6 +2425,13 @@ public partial class MainWindow : Window
                 {
                     tabBorderBrush = new SolidColorBrush(containerCol.Value);
                     tabBorderThick = active ? new Thickness(0, 0, 0, 2.5) : new Thickness(0, 0, 0, 2);
+                }
+                else if (active)
+                {
+                    var accStart = (Application.Current.TryFindResource("Accent1Brush") as SolidColorBrush)?.Color ?? Color.FromRgb(139, 92, 246);
+                    var accEnd = (Application.Current.TryFindResource("HighlightBrush") as SolidColorBrush)?.Color ?? Color.FromRgb(249, 115, 22);
+                    tabBorderBrush = new LinearGradientBrush(accStart, accEnd, 0);
+                    tabBorderThick = new Thickness(0, 0, 0, 2);
                 }
             }
 
@@ -3259,6 +3269,7 @@ public partial class MainWindow : Window
         OmniboxBorder.Opacity = 0.84;
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
         OmniboxBorder.BorderThickness = new Thickness(1);
+        OmniboxBorder.Effect = null;
         UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
         if (restorePageFocus && ActiveTab != null && !ActiveTab.IsSleeping)
             Dispatcher.BeginInvoke(() => { try { ActiveTab?.WebView?.Focus(); } catch { } }, DispatcherPriority.Input);
@@ -3277,8 +3288,22 @@ public partial class MainWindow : Window
     {
         OmniboxBorder.Opacity = 1.0;
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
-        OmniboxBorder.BorderThickness = new Thickness(1.5);
+        OmniboxBorder.BorderThickness = new Thickness(1.3);
+        var glowCol = (Application.Current.TryFindResource("Accent1Brush") as SolidColorBrush)?.Color ?? Color.FromRgb(139, 92, 246);
+        OmniboxBorder.Effect = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = glowCol,
+            BlurRadius = 14,
+            ShadowDepth = 0,
+            Opacity = 0.45
+        };
         UrlBox.Foreground = Brushes.White;
+    }
+
+    private void SleepTabsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SleepAllBackgroundTabs();
+        ShowQuickToast("☾ Arka plan sekmeleri uyutuldu (RAM tasarrufu)");
     }
 
     private void UrlBox_LostFocus(object sender, RoutedEventArgs e)
@@ -3301,6 +3326,7 @@ public partial class MainWindow : Window
         OmniboxBorder.Opacity = 0.84;
         OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
         OmniboxBorder.BorderThickness = new Thickness(1);
+        OmniboxBorder.Effect = null;
         UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
         OmniboxPopup.IsOpen = false;
         _inlineAutocompletedUrl = null;
@@ -3879,12 +3905,16 @@ public partial class MainWindow : Window
     private void ForwardBtn_Click(object sender, RoutedEventArgs e) => ActiveTab?.GoForward();
     private void ReloadBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_isLoading)
+        if (ActiveTab == null) return;
+        if (ActiveTab.IsLoading)
         {
-            ActiveTab?.Stop();
+            ActiveTab.Stop();
+            _isLoading = false;
+            UpdateReloadButtonGlyph(false);
             return;
         }
-        if (ActiveTab == null) return;
+        _isLoading = false;
+        UpdateReloadButtonGlyph(false);
         if (ActiveTab.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase))
         {
             ActiveTab.Navigate(App.Settings.WriteSpeedDialHtml());
@@ -5951,9 +5981,52 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private static readonly HashSet<string> AetherPlayerExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".webm", ".avi", ".mov", ".ts", ".m2ts", ".flv", ".wmv", ".m4v",
+        ".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"
+    };
+
+    private static string? FindAetherPlayerExe()
+    {
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string[] candidates =
+        [
+            Path.Combine(local, "AetherPlayer", "AetherPlayer.exe"),
+            Path.Combine(AppContext.BaseDirectory, "AetherPlayer", "AetherPlayer.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".gemini", "antigravity", "scratch", "aether_player", "bin", "Release", "net9.0-windows", "win-x64", "AetherPlayer.exe")
+        ];
+        foreach (var c in candidates)
+            if (File.Exists(c)) return c;
+        return null;
+    }
+
     private void DownloadItemOpenFile_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is DownloadItem di) di.OpenFile();
+        if (sender is not Button b || b.Tag is not DownloadItem di) return;
+        if (App.Settings.Data.OpenDownloadsInAetherPlayer &&
+            !string.IsNullOrWhiteSpace(di.OutputPath) &&
+            File.Exists(di.OutputPath) &&
+            AetherPlayerExts.Contains(Path.GetExtension(di.OutputPath)))
+        {
+            var playerExe = FindAetherPlayerExe();
+            if (!string.IsNullOrEmpty(playerExe))
+            {
+                try
+                {
+                    var safeTitle = (di.Title ?? "").Replace("\"", "");
+                    Process.Start(new ProcessStartInfo(playerExe, $"\"{di.OutputPath}\" --title=\"{safeTitle}\"")
+                    {
+                        WorkingDirectory = Path.GetDirectoryName(playerExe) ?? "",
+                        UseShellExecute = true
+                    });
+                    return;
+                }
+                catch { }
+            }
+        }
+        di.OpenFile();
     }
 
     private void MediaCenterResizeThumb_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
@@ -6415,21 +6488,30 @@ public partial class MainWindow : Window
     private void OpenHistory_Click(object sender, RoutedEventArgs e) => OpenHistoryWindow();
     private void Speedreader_Click(object sender, RoutedEventArgs e) => ActiveTab?.ToggleSpeedreader();
     private void OpenPrivateWindow_Click(object sender, RoutedEventArgs e) => new MainWindow(isPrivate: true).Show();
-    private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettingsTab();
+    private void SettingsBtn_Click(object sender, RoutedEventArgs e) => OpenSettingsTab("startup");
 
-    public void OpenSettingsTab()
+    public void OpenSettingsTab() => OpenSettingsTab("startup");
+
+    public void OpenSettingsTab(string? section)
     {
+        var targetSec = string.IsNullOrWhiteSpace(section) ? "startup" : section.Trim();
+        var hash = $"#sec={Uri.EscapeDataString(targetSec)}&y=0";
         // Reuse existing aether://settings tab if already open
         for (int i = 0; i < _tabs.Count; i++)
         {
-            if (_tabs[i].CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase))
+            if (_tabs[i].CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
             {
                 SwitchToTab(i);
-                _tabs[i].Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings));
+                _tabs[i].Navigate(SettingsPageGenerator.WriteSettingsHtml(App.Settings) + hash);
+                if (_tabs[i].SafeCore != null)
+                {
+                    var jsSec = JsonSerializer.Serialize(targetSec);
+                    _ = _tabs[i].SafeCore!.ExecuteScriptAsync($"try{{const b=document.querySelector('[data-sec='+JSON.stringify({jsSec})+']');if(b&&window.showTab)window.showTab({jsSec},b);window.scrollTo(0,0);}}catch(e){{}}");
+                }
                 return;
             }
         }
-        var settingsUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings);
+        var settingsUri = SettingsPageGenerator.WriteSettingsHtml(App.Settings) + hash;
         AddNewTab(settingsUri, switchTo: true);
     }
 
@@ -6499,6 +6581,10 @@ public partial class MainWindow : Window
                     case "newTabBgSaturation": d.NewTabBgSaturation = Math.Clamp(val.GetInt32(), 0, 200); break;
                     case "newTabBgHue": d.NewTabBgHue = Math.Clamp(val.GetInt32(), 0, 360); break;
                     case "newTabVideoSpeed": d.NewTabVideoSpeed = Math.Clamp(val.GetDouble(), 0.25, 2.0); break;
+                    case "newTabCanvasFps":
+                        int fpsVal = val.GetInt32();
+                        d.NewTabCanvasFps = fpsVal is 30 or 60 or 120 or 0 ? fpsVal : 60;
+                        break;
                     case "newTabVideoVolume": d.NewTabVideoVolume = Math.Clamp(val.GetInt32(), 0, 100); break;
                     case "newTabParallax": d.NewTabParallax = val.GetBoolean(); break;
                     case "wallpaperPlaylistMode": d.WallpaperPlaylistMode = val.GetString() ?? "off"; break;
@@ -6601,7 +6687,15 @@ public partial class MainWindow : Window
                     case "autoGameModeEnabled": d.AutoGameModeEnabled = val.GetBoolean(); break;
                     case "stripTrackingParams": d.StripTrackingParams = val.GetBoolean(); d.CleanTrackingUrlsEnabled = d.StripTrackingParams; break;
                     case "antiFingerprint": d.AntiFingerprint = val.GetBoolean(); d.AntiFingerprintingEnabled = d.AntiFingerprint; break;
-                    case "mouseGesturesEnabled": d.MouseGesturesEnabled = val.GetBoolean(); break;
+                    case "mouseGesturesEnabled":
+                        d.MouseGesturesEnabled = val.GetBoolean();
+                        foreach (var w in App.OpenWindows)
+                            foreach (var t in w._tabs)
+                                if (!t.IsSleeping && t.SafeCore != null)
+                                    _ = t.SafeCore.ExecuteScriptAsync(d.MouseGesturesEnabled
+                                        ? PowerSuiteService.BuildMouseGesturesJs()
+                                        : "window.__aetherGesturesEnabled = false;");
+                        break;
                     case "tabHoverPreviewEnabled": d.TabHoverPreviewEnabled = val.GetBoolean(); d.ShowTabHoverPreview = d.TabHoverPreviewEnabled; break;
                     case "offerSavePasswords": d.OfferSavePasswords = val.GetBoolean(); break;
                     case "blockAutoplay": d.BlockAutoplay = val.GetBoolean(); break;
@@ -6620,6 +6714,7 @@ public partial class MainWindow : Window
                     case "manhwaPackCbz": d.ManhwaPackCbz = val.GetBoolean(); break;
                     case "manhwaDeleteRaw": d.ManhwaDeleteRaw = val.GetBoolean(); break;
                     case "askDownloadLocation": d.AskDownloadLocation = val.GetBoolean(); break;
+                    case "openDownloadsInAetherPlayer": d.OpenDownloadsInAetherPlayer = val.GetBoolean(); break;
                     case "autoSleepMinutes":
                         d.AutoSleepMinutes = Math.Clamp(val.GetInt32(), 0, 240);
                         d.SleepMemoryPreset = "custom";
@@ -7133,7 +7228,8 @@ public partial class MainWindow : Window
             }
             else if (action == "open_settings_page")
             {
-                _ = RefreshSettingsTabPreservingStateAsync(tab);
+                var reqSec = root.TryGetProperty("section", out var sp) ? (sp.GetString() ?? "startup") : "startup";
+                OpenSettingsTab(reqSec);
             }
             else if (action == "add_keyword_engine")
             {
@@ -8964,19 +9060,45 @@ public partial class MainWindow : Window
         return false;
     }
 
-    // ── v2.25.0 Power Suite Handlers ──────────────────────────────────────────
+    private long _lastGestureTick;
+
+    // ── Unified Mouse Gesture Handler (Single source of truth, zero duplicate firing) ──
     private void OnTabMouseGesture(BrowserTab tab, string gesture)
     {
-        if (tab != ActiveTab) return;
-        switch (gesture)
+        if (tab != ActiveTab || !App.Settings.Data.MouseGesturesEnabled) return;
+        long now = Environment.TickCount64;
+        if (now - _lastGestureTick < 220) return;
+        _lastGestureTick = now;
+
+        var d = App.Settings.Data;
+        string mapped = gesture switch
         {
-            case "L": tab.GoBack(); break;
-            case "R": tab.GoForward(); break;
-            case "DR":
+            "L" => d.GestureLeft,
+            "R" => d.GestureRight,
+            "U" => d.GestureUp,
+            "D" => d.GestureDown,
+            "DR" => "close_tab",
+            "UD" => "reload",
+            _ => ""
+        };
+        ExecuteMappedGestureAction(tab, mapped);
+    }
+
+    private void ExecuteMappedGestureAction(BrowserTab tab, string mapped)
+    {
+        switch (mapped)
+        {
+            case "nav_back": tab.GoBack(); break;
+            case "nav_forward": tab.GoForward(); break;
+            case "new_tab": AddNewTab(App.Settings.WriteSpeedDialHtml(), true); break;
+            case "close_tab":
                 int idx = _tabs.IndexOf(tab);
                 if (idx >= 0) CloseTab(idx);
                 break;
-            case "UD": tab.Reload(); break;
+            case "reload": tab.Reload(); break;
+            case "split_view": ToggleSplitView_Click(this, new RoutedEventArgs()); break;
+            case "scroll_top": _ = tab.SafeCore?.ExecuteScriptAsync("window.scrollTo({top:0,behavior:'smooth'})"); break;
+            case "scroll_bottom": _ = tab.SafeCore?.ExecuteScriptAsync("window.scrollTo({top:document.documentElement.scrollHeight,behavior:'smooth'})"); break;
         }
     }
 

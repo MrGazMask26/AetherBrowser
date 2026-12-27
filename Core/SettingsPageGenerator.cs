@@ -51,6 +51,7 @@ public static class SettingsPageGenerator
             newTabBgSaturation = d.NewTabBgSaturation,
             newTabBgHue = d.NewTabBgHue,
             newTabVideoSpeed = d.NewTabVideoSpeed,
+            newTabCanvasFps = d.NewTabCanvasFps,
             newTabVideoVolume = d.NewTabVideoVolume,
             newTabParallax = d.NewTabParallax,
             activeWallpaperId = d.ActiveWallpaperId,
@@ -193,6 +194,7 @@ public static class SettingsPageGenerator
             dirManhwa = d.DirManhwa,
             dirEbooks = d.DirEbooks,
             askDownloadLocation = d.AskDownloadLocation,
+            openDownloadsInAetherPlayer = d.OpenDownloadsInAetherPlayer,
             speedDialItems = d.SpeedDialItems.Select(x => new { title = x.Title, url = x.Url }).ToList(),
             allBookmarks = d.Bookmarks.Select(x => new { title = x.Title, url = x.Url }).ToList(),
             webPanels = d.WebPanels.Select(x => new { name = x.Name, icon = x.Icon, url = x.Url, mobile = x.MobileMode }).ToList(),
@@ -980,6 +982,10 @@ public static class SettingsPageGenerator
           <div class="seg-row" id="vidSpeedSeg"></div>
         </div>
         <div class="row">
+          <div class="row-info"><b>Canlı Arka Plan Akıcılığı (FPS)</b><span>Takılmasız (stutter olmadan) 60/120 FPS veya monitör yenileme hızı</span></div>
+          <div class="seg-row" id="canvasFpsSeg"></div>
+        </div>
+        <div class="row">
           <div class="row-info"><b>Saat Stili &amp; Formatı</b><span>Saat yazı tipi, 24s/12s, saniye ve tarih görünümü</span></div>
           <div class="seg-row" id="clockStyleSeg"></div>
         </div>
@@ -1323,6 +1329,10 @@ public static class SettingsPageGenerator
         <div class="row">
           <div class="row-info"><b>Her İndirmeden Önce Konum Sor</b><span>Açıkken her dosya indirmesinde Windows "Farklı Kaydet" penceresi açılır</span></div>
           <div id="tgAskDl" class="toggle" onclick="toggleBool('askDownloadLocation', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>İndirilen Medyaları Aether Player ile Aç</b><span>Tamamlanan video ve ses dosyalarını yerel Aether Player ile oynat</span></div>
+          <div id="tgAetherPlayer" class="toggle" onclick="toggleBool('openDownloadsInAetherPlayer', this)"></div>
         </div>
         <div class="row">
           <div class="row-info"><b>Genel İndirme Klasörü</b><span id="dlDirLbl" style="word-break:break-all;"></span></div>
@@ -1694,7 +1704,7 @@ public static class SettingsPageGenerator
     ['tgAdBlock', 'shieldsAdBlock'], ['tgPopups', 'shieldsPopups'], ['tgAggPopups', 'shieldsAggressivePopups'], ['tgHttps', 'shieldsHttpsOnly'],
     ['tgCookieBanner', 'cookieBannerBlocker'], ['tgSponsorBlock', 'sponsorBlockEnabled'], ['tgStripTrack', 'stripTrackingParams'],
     ['tgAntiFp', 'antiFingerprint'], ['tgOfferSavePwd', 'offerSavePasswords'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'], ['tgForceDarkApp', 'forceDarkModeGlobal'],
-    ['tgSubs', 'autoDownloadSubtitles'], ['tgIdmBadge', 'showIdmVideoBadge'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'], ['tgAskDl', 'askDownloadLocation'],
+    ['tgSubs', 'autoDownloadSubtitles'], ['tgIdmBadge', 'showIdmVideoBadge'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'], ['tgAskDl', 'askDownloadLocation'], ['tgAetherPlayer', 'openDownloadsInAetherPlayer'],
     ['tgSleepStartup', 'sleepOnStartup'], ['tgSleepAudio', 'sleepProtectAudioTabs'],
     ['tgSleepPinned', 'sleepProtectPinnedTabs'], ['tgSleepWs', 'sleepProtectActiveWorkspace'],
     ['tgSleepFade', 'sleepFadeVisual'],
@@ -2114,6 +2124,7 @@ public static class SettingsPageGenerator
   buildSeg('bgOpSeg', [[35, '%35'], [55, '%55'], [68, '%68'], [85, '%85'], [100, '%100']], 'newTabBgOpacity');
   buildSeg('bgBlurSeg', [[0, 'Yok'], [4, 'Hafif (4px)'], [10, 'Orta (10px)'], [16, 'Yoğun (16px)']], 'newTabBgBlur');
   buildSeg('vidSpeedSeg', [[0.5, '0.5x'], [0.75, '0.75x'], [1.0, '1.0x'], [1.5, '1.5x'], [2.0, '2.0x']], 'newTabVideoSpeed');
+  buildSeg('canvasFpsSeg', [[30, '30 FPS (Tasarruf)'], [60, '60 FPS (Akıcı)'], [120, '120 FPS (Ultra)'], [0, 'Sınırsız (Monitör Hz)']], 'newTabCanvasFps');
   buildSeg('clockStyleSeg', [['minimal', 'Minimal İnce'], ['bold', 'Kalın Modern'], ['mono', 'Mono Kod'], ['digital', 'Dijital']], 'newTabClockStyle');
   buildSeg('tileColsSeg', [[4, '4 Sütun'], [5, '5 Sütun'], [6, '6 Sütun'], [8, '8 Sütun']], 'newTabTileCols');
   buildSeg('tileStyleSeg', [['card', 'Kart'], ['icon_only', 'Sadece İkon'], ['compact', 'Kompakt Liste']], 'newTabTileStyle');
@@ -2347,9 +2358,15 @@ public static class SettingsPageGenerator
     };
     try {
       const hashParams = new URLSearchParams((location.hash || '').replace(/^#/, ''));
-      const savedSec = hashParams.get('sec') || sessionStorage.getItem('aether_settings_sec');
-      const savedY = parseInt(hashParams.get('y') || sessionStorage.getItem('aether_settings_y') || '0', 10) || 0;
-      if (savedSec && savedSec !== 'startup') {
+      const hashSec = hashParams.get('sec');
+      const savedSec = hashSec || sessionStorage.getItem('aether_settings_sec');
+      const savedY = hashParams.has('y')
+        ? (parseInt(hashParams.get('y') || '0', 10) || 0)
+        : (parseInt(sessionStorage.getItem('aether_settings_y') || '0', 10) || 0);
+      if (hashSec) {
+        try { sessionStorage.setItem('aether_settings_sec', hashSec); sessionStorage.setItem('aether_settings_y', String(savedY)); } catch(_) {}
+      }
+      if (savedSec) {
         const savedBtn = document.querySelector(`[data-sec="${savedSec}"]`);
         if (savedBtn) window.showTab(savedSec, savedBtn);
       }

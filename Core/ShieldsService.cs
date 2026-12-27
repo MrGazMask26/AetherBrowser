@@ -109,7 +109,18 @@ public static class ShieldsService
         "popads", "popcash", "propellerads", "exoclick", "juicyads", "clickadu", "hilltopads",
         "adsterra", "monetag", "onclickalgo", "betteradsystem", "popunder", "trafficjunky",
         "doubleclick.net", "googlesyndication", "outbrain", "taboola", "mgid.com", "adskeeper",
-        "/afu.php", "/pop.js", "/redirect?ad", "utm_campaign=pop"
+        "/afu.php", "/pop.js", "/redirect?ad", "utm_campaign=pop",
+        "admaven", "ad-maven", "galaksion", "onclkds", "acscdn", "rtmark", "realsrv",
+        "tsyndicate", "trafficstars", "highperformanceformat", "profitablegate", "effectivegate",
+        "alwingulla", "thaudray", "dolohen", "gloaphoo", "outoctillery", "whugesto",
+        "zoneid=", "clickid=", "click_id=", "bannerid=", "subid=", "aff_id=", "offer_id=",
+        "1xbet", "mostbet", "melbet", "pin-up", "betwinner", "casino", "bahis"
+    ];
+
+    private static readonly string[] DisposableAdTlds =
+    [
+        ".xyz", ".top", ".click", ".buzz", ".icu", ".cfd", ".sbs", ".cyou",
+        ".mom", ".loan", ".rest", ".gq", ".tk", ".ml", ".ga", ".cf", ".pw", ".bid"
     ];
 
     public static void Initialize(string cacheDir)
@@ -741,14 +752,40 @@ public static class ShieldsService
     public static bool ShouldBlockPopup(string targetUrl, string sourceHost, bool isUserInitiated, bool aggressive)
     {
         if (!isUserInitiated) return true;
-        if (!aggressive || string.IsNullOrWhiteSpace(targetUrl)) return false;
+        if (string.IsNullOrWhiteSpace(targetUrl)) return true;
 
         var low = targetUrl.ToLowerInvariant();
-        if (low.StartsWith("about:blank")) return true;
+        if (low.StartsWith("about:blank") || low.StartsWith("javascript:")) return true;
+
+        // Always block known popunder/ad-network redirect URLs even when ShieldsAggressivePopups is off
         foreach (var kw in KnownPopupRedirectKeywords)
             if (low.Contains(kw)) return true;
 
         if (ShouldBlock(targetUrl, sourceHost)) return true;
+
+        if (!aggressive) return false;
+
+        // Aggressive mode: block cross-origin popups to disposable spam/popunder TLDs or deep tracking redirect paths
+        if (Uri.TryCreate(targetUrl, UriKind.Absolute, out var tu))
+        {
+            var tHost = tu.Host.ToLowerInvariant();
+            var sRoot = GetRegistrableDomain((sourceHost ?? "").ToLowerInvariant());
+            var tRoot = GetRegistrableDomain(tHost);
+            bool crossOrigin = !string.IsNullOrEmpty(sRoot) && !sRoot.Equals(tRoot, StringComparison.Ordinal);
+
+            if (crossOrigin)
+            {
+                foreach (var tld in DisposableAdTlds)
+                    if (tHost.EndsWith(tld, StringComparison.Ordinal)) return true;
+
+                // Long opaque tracking redirect URLs (>160 chars with random token/redirect paths) opened as cross-origin popups
+                var path = tu.AbsolutePath.ToLowerInvariant();
+                if (path.Contains("/redir") || path.Contains("/click") || path.Contains("/go/") ||
+                    path.Contains("/out/") || path.Contains("/trk") || path.Contains("/jump") ||
+                    (tu.Query.Length > 140 && (path.Length <= 3 || path.EndsWith(".php"))))
+                    return true;
+            }
+        }
         return false;
     }
 
@@ -1115,9 +1152,11 @@ public static class ShieldsService
           window.__aetherStreamingShield = true;
 
           const ref = (document.referrer || '').toLowerCase();
+          const isInIframe = (function(){ try { return window.self !== window.top; } catch(_) { return true; } })();
+          const isTrustedPlatform = /(google\.|youtube\.|github\.|microsoft\.|apple\.|discord\.|twitch\.|spotify\.|netflix\.|primevideo\.|disneyplus\.|vimeo\.|cloudflare\.|hcaptcha\.|recaptcha\.|stripe\.|paypal\.)/.test(host);
           const isFilmmakinesi = host.includes('filmmakinesi') || ref.includes('filmmakinesi');
           const isStreamingHost = isFilmmakinesi ||
-            /hdfilm|filmizle|fullhdfilm|dizipal|dizibox|dizigom|yabancidizi|cehennem|closeload|vidmoly|filemoon|streamtape|hdvid|rapidvid|sibnet|ok\.ru|molystream|vidoza|mixdrop|dood/.test(host);
+            /hdfilm|filmizle|fullhdfilm|dizipal|dizibox|dizigom|yabancidizi|cehennem|closeload|vidmoly|filemoon|streamtape|hdvid|rapidvid|sibnet|ok\.ru|molystream|vidoza|mixdrop|dood|miraculous\.to|aniwatch|hianime|gogoanime|9anime|aniwave|fmovies|soap2day|vidsrc|vidhide|streamwish|filelions|luluvdo|voe\.|mp4upload|megacloud|rabbitstream|uqload|upstream|streamhub|supervideo|turbovid|embed/.test(host);
 
           // 1. Stealth anti-adblock bait variables (defeats adsbygoogle / fuckAdBlock / canRunAds checks)
           try {
@@ -1136,6 +1175,70 @@ public static class ShieldsService
             window.fuckAdBlock = window.fuckAdBlock || fakeFab;
             window.blockAdBlock = window.blockAdBlock || fakeFab;
           } catch(_) {}
+
+          // 1B. Universal Popunder & Cross-Origin Embed Click-Hijack Blocker
+          // Runs on ALL streaming sites AND ALL non-trusted embedded video/player iframes (e.g. miraculous.to embeds!)
+          const shouldShieldPopunders = isStreamingHost || (isInIframe && !isTrustedPlatform);
+          if (shouldShieldPopunders) {
+            const fakeWin = { closed: false, focus(){}, blur(){}, close(){}, postMessage(){}, location: { href: 'about:blank' } };
+            const adPopupRx = /t\.me\/|bit\.ly\/|cutt\.ly\/|tinyurl\.|1xbet|mostbet|melbet|bet|casino|bahis|bonus|slot|popads|popcash|propeller|monetag|clickadu|adsterra|exoclick|adbetnetwork|ucurbeni|admaven|galaksion|onclkds|rtmark|realsrv|tsyndicate|highperformanceformat|profitablegate|effectivegate|zoneid=|clickid=|click_id=|subid=/i;
+            try {
+              const origOpen = window.open;
+              window.open = function(url, name, specs) {
+                const u = (url || '').toString().trim();
+                if (!u || u.toLowerCase() === 'about:blank' || adPopupRx.test(u)) return fakeWin;
+                try {
+                  const targetHost = new URL(u, location.href).hostname.toLowerCase();
+                  if (targetHost && targetHost !== host && !targetHost.endsWith('.' + host)) return fakeWin;
+                } catch(_) { return fakeWin; }
+                return origOpen.apply(this, arguments);
+              };
+            } catch(_) {}
+
+            // Defuse synthetic detached <a target="_blank"> popunder .click() tricks
+            try {
+              const origAnchorClick = HTMLAnchorElement.prototype.click;
+              HTMLAnchorElement.prototype.click = function() {
+                try {
+                  const href = (this.getAttribute('href') || this.href || '').trim();
+                  const tgt = (this.getAttribute('target') || '').toLowerCase();
+                  if ((tgt === '_blank' || !this.isConnected) && href) {
+                    if (adPopupRx.test(href)) return;
+                    const th = new URL(href, location.href).hostname.toLowerCase();
+                    if (th && th !== host && !th.endsWith('.' + host)) return;
+                  }
+                } catch(_) {}
+                return origAnchorClick.apply(this, arguments);
+              };
+            } catch(_) {}
+
+            // Strip invisible click-hijack overlays sitting directly on top of <video> or player <iframe>
+            function stripTransparentOverlays() {
+              try {
+                const hasPlayer = document.querySelector('video, iframe[src*="embed"], iframe[src*="player"], iframe[src*="stream"], iframe[src*="vid"], .jwplayer, .plyr, .video-js');
+                if (!hasPlayer && !isInIframe) return;
+                document.querySelectorAll('a[target="_blank"], div').forEach(el => {
+                  if (!el || el.tagName === 'BODY' || el.tagName === 'HTML') return;
+                  if (el.querySelector('video, iframe')) return;
+                  const cs = getComputedStyle(el);
+                  if (cs.position !== 'fixed' && cs.position !== 'absolute') return;
+                  const z = parseInt(cs.zIndex, 10) || 0;
+                  if (z < 50) return;
+                  const r = el.getBoundingClientRect();
+                  if (r.width < 220 || r.height < 140) return;
+                  const isBlank = (el.innerText || '').trim().length === 0 && !el.querySelector('img, svg, button, input');
+                  const isTransparent = cs.opacity === '0' || cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent';
+                  if (isBlank && isTransparent) {
+                    el.style.setProperty('display', 'none', 'important');
+                    el.style.setProperty('pointer-events', 'none', 'important');
+                  }
+                });
+              } catch(_) {}
+            }
+            setTimeout(stripTransparentOverlays, 500);
+            setTimeout(stripTransparentOverlays, 1600);
+            setTimeout(stripTransparentOverlays, 3200);
+          }
 
           if (!isStreamingHost) return;
 

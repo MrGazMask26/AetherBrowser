@@ -119,10 +119,10 @@
                             Click="HomeBtn_Click" PreviewMouseDown="HomeBtn_MiddleClick" Margin="0,0,6,0"/>
                 </StackPanel>
 
-                <!-- Unified Brave Nightly Omnibox Pill -->
-                <Border x:Name="OmniboxBorder" Grid.Column="1" Height="33" VerticalAlignment="Center"
+                <!-- Unified Brave Nightly Floating Omnibox -->
+                <Border x:Name="OmniboxBorder" Grid.Column="1" Height="32" VerticalAlignment="Center"
                         Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}"
-                        BorderThickness="1" CornerRadius="16.5" Padding="8,0,6,0"
+                        BorderThickness="1" CornerRadius="10" Padding="8,0,6,0"
                         AllowDrop="True" PreviewDragOver="Omnibox_DragOver" PreviewDrop="Omnibox_Drop">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -176,6 +176,8 @@
                             ToolTip="Sekme Ses Kontrolü &amp; %300 Maximizer" Click="VolumeBtn_Click"/>
                     <Button x:Name="MediaPanelBtn" Content="Medya (0)" Style="{StaticResource PillButton}" Margin="0,0,4,0"
                             ToolTip="Medya &amp; İndirme Merkezi (Ctrl+Shift+M)" Click="MediaPanelBtn_Click"/>
+                    <Button x:Name="SleepTabsBtn" Content="☾" Style="{StaticResource NavIconButton}" Margin="0,0,2,0" FontSize="13.5"
+                            ToolTip="Arka Plan Sekmelerini Uyut (RAM Tasarrufu)" Click="SleepTabsBtn_Click"/>
                     <Button x:Name="SidebarToggleBtn" Content="◨" Style="{StaticResource NavIconButton}" Margin="0,0,2,0"
                             ToolTip="Kenar Çubuğunu Aç / Kapat (Ctrl+Shift+E)" Click="SidebarToggleBtn_Click"/>
                     <Button x:Name="SettingsBtn" Content="⚙" Style="{StaticResource NavIconButton}"
@@ -758,7 +760,7 @@
                                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
                                                             <Button Content="{Binding PauseGlyph}" ToolTip="Duraklat / Devam Et" Tag="{Binding}" Click="DownloadItemPause_Click"
                                                                     Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10.5"/>
-                                                            <Button Content="▶" ToolTip="Dosyayı Aç" Tag="{Binding}" Click="DownloadItemOpenFile_Click"
+                                                            <Button Content="▶" ToolTip="Aether Player ile Oynat / Dosyayı Aç" Tag="{Binding}" Click="DownloadItemOpenFile_Click"
                                                                     Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10.5"/>
                                                             <Button Content="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Klasörde Göster" Tag="{Binding}" Click="DownloadItemOpen_Click"
                                                                     Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11"/>
