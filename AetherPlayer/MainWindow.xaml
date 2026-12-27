@@ -382,7 +382,9 @@
                                 <Button x:Name="NextBtn" Content="⏭" Style="{StaticResource IconBtn}" ToolTip="Sonraki Bölüm" Click="NextBtn_Click"/>
 
                                 <TextBlock x:Name="TimeText" Text="00:00 / 00:00" FontSize="12" FontFamily="Consolas" Foreground="#CBD5E1"
-                                           VerticalAlignment="Center" Margin="10,0,12,0"/>
+                                           VerticalAlignment="Center" Margin="10,0,12,0" Cursor="Hand"
+                                           ToolTip="Geçen / Kalan süre görünümünü değiştirmek için tıkla"
+                                           MouseLeftButtonUp="TimeText_MouseLeftButtonUp"/>
 
                                 <Button x:Name="MuteBtn" Content="🔊" Style="{StaticResource IconBtn}" Width="30" ToolTip="Sustur" Click="MuteBtn_Click"/>
                                 <Slider x:Name="VolumeSlider" Style="{StaticResource CinemaVolumeSlider}"

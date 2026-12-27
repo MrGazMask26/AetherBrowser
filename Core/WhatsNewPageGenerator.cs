@@ -24,11 +24,49 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.34.0";
+    public const string CurrentReleaseId = "2.35.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.32.0", "2026-12-27", "Aether v2.32.0 — Kenar Çubuğunda Aether Media Player & Seçilebilir Bileşenli Setup", "Güncel",
+        new("2.35.0", "2026-12-27", "Aether v2.35.0 — Setup'sız Doğrudan GitHub Arka Plan Güncelleyici (Chrome/Brave Mimari)", "Güncel",
+        [
+            "Setup.exe Çalıştırmadan Doğrudan Yerinde Güncelleme (In-Place): GitHub Releases'e yeni sürüm yayınlandığında açık tarayıcı bunu otomatik algılar (ETag 304 ile 0 kota & 3 dk'da bir kontrol), paketi arka planda sessizce indirir, PE metaverisinden AetherApp.zip'i doğrudan C# ile açıp doğrular — hiçbir kurulum sihirbazı veya SmartScreen uyarısı çıkmaz.",
+            "Atomik Değişim, Otomatik Geri Alma (Rollback) & 1 Tıkla Yeniden Başlat: Güncelleme arka planda hazır olduğunda üst çubukta 'Yeniden Başlat (vX.Y.Z)' görünür; tıklayınca tüm açık sekmeler kaydedilir, eski dosyalar yedeklenerek yeni sürüm ~1 saniyede uygulanır (hata olursa otomatik eski sürüme döner) ve tarayıcı sekmelerinle geri açılır."
+        ]),
+        new("2.34.2", "2026-12-27", "Aether v2.34.2 — Aether Reader Baştan Sona Onarım & Eksiksiz Okuma Stüdyosu", "Önceki",
+        [
+            "Tam Çalışan Tema & Özelleştirme Motoru: Espresso, Pamuk Kağıt, Sepya ve Sinema temaları artık yalnızca metin alanını değil, üst/alt çubukları, kütüphane kenar çubuğunu ve kapak vitrinini canlı olarak temalar; Aa Okuma Stüdyosu'ndaki tüm aktif ayarlar terakota halka ile vurgulanır, dışarı tıklayınca veya Esc ile kapanır.",
+            "Eksiksiz Tipografi, Vurgu & Görsel Kontrolleri: EPUB/Novel için Yazı Boyutu (A-/A+), Satır Aralığı (Sıkı/Rahat/Geniş), Sütun Genişliği (Dar/Normal/Geniş), kalıcı Vurgu geri yükleme/listeleme, hassas EPUB İçindekiler (TOC) ve güvenli UTF-8 Sesli Oku (TTS) eklendi; Manga/PDF için Sığdırma Modu, 0px/10px Sayfa Boşluğu ve konumu koruyan yerinde Kenar Kırpma eklendi.",
+            "Sorunsuz Gezinme & Kaydırma Düzeltmeleri: Kütüphane vitrinine dönen Ana Ekran butonu, tıklanabilir alt ilerleme çubuğu, mod değişiminde sayfa koruma, pencere yeniden boyutlandırmada otomatik sığdırma, yatay/dikey kaydırma çubuğu, kırık yer imi ikonu düzeltmesi ve tek/çift sayfada kenara tıklayarak + yan fare tuşlarıyla sayfa çevirme eklendi."
+        ]),
+        new("2.34.1", "2026-12-27", "Aether v2.34.1 — Kapsamlı Beta-Tester Denetimi, Güncel 3D Slaytlar & Arayüz Kusursuzlaştırma", "Önceki",
+        [
+            "Güncel 3D Yenilikler Slaytları & Sürüm Günlüğü: aether://whatsnew ve Ayarlar → Sürüm Geçmişi v2.34.1'e kadar tüm sürümler ve yama notlarıyla güncellendi; ilk slayttaki çift 'Aether vX.Y.Z' başlığı, beyaz kalan sürüm seçici (<select>) açılır menüsü ve eski yapay zeka yol haritası metni düzeltildi.",
+            "Temiz aether:// Adres Çubuğu & Çift Sekme Önleme: ?lang= veya #sec= ekli dahili sayfalarda ve eski sürüm slaytlarında adres çubuğuna ham file:///... yolu sızması tamamen kapatıldı; sürüm seçiciden farklı bir sürüme geçince yeni sekme açmak yerine mevcut Yenilikler sekmesinde yerinde geçiş yapılır.",
+            "Tema Uyumlu Ctrl+Tab HUD, Tam Ekran & Aether Reader Cilası: Ctrl+Tab sekme değiştiricisi artık aktif temanın gerçek vurgu rengini kullanır; video tam ekranında açık Yan Web Paneli ve Ctrl+F Bul çubuğu otomatik gizlenip çıkışta geri yüklenir; Aether Reader kısayol/arama pencereleri ve Oto-Kaydır düğmesi sıcak Espresso temasına geçirildi."
+        ]),
+        new("2.34.0", "2026-12-27", "Aether v2.34.0 — Chrome/Brave Tarzı Tek-Tık Sessiz Güncelleyici & Yerel Geliştirici Kanalı", "Önceki",
+        [
+            "Chrome / Brave Tarzı Tek-Tık Sessiz Güncelleme (/silent): Yeni sürüm algılandığında kurulum sihirbazı açmadan tek tıkla arka planda sessizce günceller, açık sekmeleri korur ve tarayıcıyı yeni sürümle anında yeniden başlatır.",
+            "Yerel Geliştirici Kanalı & 30 Dk Periyodik Kontrol: Bilgisayardaki yerel güncelleme klasörü (C:\\AetherGuncelleme) 8 saniyede bir sıfır internet kullanımıyla izlenir; diğer kullanıcılar için GitHub Releases her 30 dakikada bir otomatik kontrol edilir.",
+            "Ultra Hafif Tek Birleşik Setup (22 MB): Kurulum dosyası 109 MB'dan ~22.6 MB'a indirildi; Book Reader V3 ve Aether Media Player kurulumda isteğe bağlı (on-demand) seçilebilir bileşenler olarak sunulur."
+        ]),
+        new("2.33.0", "2026-12-27", "Aether v2.33.0 — Aether Reader (Book Reader V3) Editoryal Yenileme & Canlı Sürüm Rozeti", "Önceki",
+        [
+            "Editoryal Minimalizm ile Yeniden Tasarlanan Aether Reader: Sıcak Espresso, Pamuk Kağıt, Sepya ve Sinema temaları, terakota (#C86D44) vurgular, kapak görselli seri kütüphanesi, sade üst çubuk ve 'Aa' Okuma Stüdyosu açılır paneli eklendi.",
+            "Gelişmiş EPUB / Manga Motoru: Seçilebilir EPUB/TXT metni (Vurgulama, Sözlük, Sesli Okuma TTS), EPUB İçindekiler (TOC) gezgini ve Manga sayfalarındaki beyaz kenarlıkları akıllıca kırpan Kenar Kırpma eklendi.",
+            "Canlı Sürüm Sayacı & Güncelleme Döngüsü Düzeltmesi: Üst sağ köşeye canlı sürüm ve güncelleme durumu rozeti (vX.Y.Z) eklendi; sürekli eski sürüm öneren güncelleme döngüsü gerçek derleme sürümü kontrolüyle kökten çözüldü."
+        ]),
+        new("2.32.2", "2026-12-27", "Aether v2.32.2 — Akıllı Karanlık Mod Motoru & Çift Karartma Düzeltmesi", "Önceki",
+        [
+            "Doğal Karanlık Site Algılama: Reddit, YouTube ve GitHub gibi zaten doğal karanlık temada çalışan sitelerde parlaklık ölçümü yapılarak çift karartma ve bozuk renk terslemesi önlendi.",
+            "Anlık Aç/Kapa & Site Bazlı Hatırlama: Karanlık Sayfa Zorlama kapatıldığında Chromium CDP ayarı anında sıfırlanıp sayfa yeniden boyanır; site profilleri büyük/küçük harf duyarsız tam alan adı eşleşmesiyle çalışır."
+        ]),
+        new("2.32.1", "2026-12-27", "Aether v2.32.1 — Reddit & Modern Site CSS Kalkan Uyumluluğu", "Önceki",
+        [
+            "Reddit Bozuk Stil (Unstyled HTML) Kök Düzeltmesi: ShieldsService filtre motorundaki orta yol joker (*) kesme hatası giderilerek sıralı wildcard desen eşleşmesi ve kök stil/betik koruma kalkanı eklendi; redditstatic.com ve tüm modern web uygulamalarının CSS/JS dosyaları artık eksiksiz yüklenir."
+        ]),
+        new("2.32.0", "2026-12-27", "Aether v2.32.0 — Kenar Çubuğunda Aether Media Player & Seçilebilir Bileşenli Setup", "Önceki",
         [
             "Kenar Çubuğunda Aether Media Player: Book Reader V2'nin hemen altında tek tıkla Aether Media Player'ı açan kısayol eklendi.",
             "Seçilebilir Kurulum Bileşenleri (Setup.exe): Aether Browser kurulum sihirbazında artık 'Aether Book Reader V2' ve 'Aether Media Player' tikli bileşenler olarak seçilebilir; seçilmeyen bileşenler kenar çubuğunda gizli kalır ve Media Player tek paket içinde isteğe bağlı kurulur."
@@ -529,6 +567,25 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.35.0", "2026-12-27 21:25", "Doğrudan GitHub Güncelleyici", "Chrome/Brave mimarisinde Setup.exe çalıştırmayan doğrudan GitHub Releases arka plan güncelleyici eklendi: ETag (304 Not Modified) ile 3 dakikada bir sıfır kota kontrol, arka planda indirme + PEReader/MetadataReader ile gömülü AetherApp.zip açma & sürüm/bütünlük doğrulama, otomatik yedekli/rollback korumalı atomik yerinde değişim ve 1 tıkla sekmeleri koruyarak yeniden başlatma."),
+        new("2.34.2", "2026-12-27 21:10", "Aether Reader Tam Onarım", "Aether Reader'daki 14 kritik hata kökten giderildi: 4 tam tema (Espresso/Kağıt/Sepya/Sinema) tüm pencereye ve kütüphaneye uygulandı; Aa Stüdyosu'na özel yuvarlatılmış butonlar, dışarı tık/Esc kapatma, Yazı Boyutu (A-/A+), Satır Aralığı, Sütun Genişliği, Sığdırma Modu, Sayfa Boşluğu, Vurgu listesi ve Varsayılanlara Sıfırla eklendi; Zoom/Font/Tema değişiminde kaydırma konumu ve kalıcı kayıt düzeltildi; RichTextBox fare tekerleği, PDF+CBZ yerinde Kenar Kırpma, kırık yer imi ikonu, yatay ScrollBar, karanlık TreeView, UTF-8 güvenli TTS ve tıklanabilir ilerleme çubuğu doğrulandı."),
+        new("2.34.1", "2026-12-27 20:55", "Beta Denetimi & Cila", "Kapsamlı dosya bazlı beta-tester denetimi tamamlandı: 3D Yenilikler slaytları ve Yama Günlüğü v2.34.1'e güncellendi, ilk slayttaki çift başlık ve beyaz <select> menüsü düzeltildi; ?lang=/#sec= ve eski sürüm slaytlarında adres çubuğuna file:///... sızması ile sürüm değiştirirken çift sekme açılması giderildi; Ctrl+Tab HUD gerçek tema vurgu rengine bağlandı; video tam ekranında WebPanelPane/FindBar otomatik gizleme eklendi; Aether Reader dialog ve Oto-Kaydır renkleri sıcak Espresso temasına hizalandı."),
+        new("2.34.0", "2026-12-27 20:15", "Otomatik Güncelleyici", "Chrome/Brave tarzı tek-tık sessiz güncelleyici (/silent), 8 saniyelik Yerel Geliştirici Kanalı izleyici (C:\\AetherGuncelleme), 30 dakikalık periyodik GitHub Releases kontrolü ve ultra hafif (~22.6 MB) tek birleşik Setup.exe yayımlandı."),
+        new("2.33.3", "2026-12-27 19:45", "Sürüm Rozeti & Yayımlama", "Üst araç çubuğuna canlı sürüm ve durum rozeti (VersionBadgeBtn) eklendi; GitHub deposundaki gereksiz 86 MB arşiv temizlenip .gitignore eklendi ve tek kurulum paketine geçildi."),
+        new("2.33.2", "2026-12-27 19:20", "Güncelleme & Kısayol", "Tarayıcının sürekli v2.32.2 güncellemesi önermesine yol açan sürüm karşılaştırma hatası gerçek Assembly sürümü + 3 parçalı normalizasyonla çözüldü; Book Reader masaüstü kısayolu doğru hedefe bağlandı."),
+        new("2.33.0", "2026-12-27 18:55", "Aether Reader V3", "Book Reader V3 (Aether Reader) sıcak Espresso/Kağıt/Sepya/Sinema editoryal tasarımıyla baştan yenilendi: kapak görselli kütüphane, 'Aa' Okuma Stüdyosu, seçilebilir EPUB/TXT metni (Vurgu/Sözlük/TTS), EPUB TOC ve akıllı manga kenar kırpma eklendi."),
+        new("2.32.2", "2026-12-27 17:10", "Karanlık Mod", "Karanlık Sayfa Zorlama motoruna doğal karanlık site parlaklık algılaması, kapatmada anlık CDP sıfırlama + yeniden boyama ve büyük/küçük harf duyarsız tam alan adı eşleşmesi eklendi."),
+        new("2.32.1", "2026-12-27 16:40", "Kalkan & Reddit", "Reddit'in stil dosyalarını engelleyen ShieldsService wildcard kesme hatası (||redditstatic.com/shreddit/*/xpromo-...) sıralı wildcard eşleşmesi ve kök varlık korumasıyla çözüldü."),
+        new("2.32.0", "2026-12-27 14:30", "Media Player & Setup", "Kenar çubuğuna Aether Media Player kısayolu ve kurulum sihirbazına seçilebilir Book Reader / Media Player bileşen onay kutuları eklendi."),
+        new("2.31.3", "2026-12-27 13:50", "Canlı Arka Plan FPS", "Tüm canlı Yeni Sekme arka planları delta-time akıcı motora geçirildi ve Ayarlar'a 30 / 60 / 120 / Sınırsız Hz FPS seçimi eklendi."),
+        new("2.31.0", "2026-12-27 13:15", "Obsidian 3D Arayüz", "Brave Nightly × Obsidian Void karanlık arayüz yükseltmesi, parlayan aktif sekme çizgisi, tek-tık RAM Uyku butonu (☾) ve 3D parallax Yeni Sekme eklendi."),
+        new("2.30.7", "2026-12-25 14:20", "Popunder Kalkanı", "Gömülü video oynatıcı iframe'lerindeki popunder, sahte <a>.click() ve şeffaf tıklama tuzaklarını engelleyen evrensel oynatıcı kalkanı eklendi."),
+        new("2.30.6", "2026-12-25 12:40", "Fare Hareketleri", "İleri/geri fare hareketlerinin 2 kez tetiklenmesine yol açan çift dinleyici çakışması giderilerek tek 220ms korumalı birleşik motora geçirildi."),
+        new("2.30.5", "2026-12-24 00:35", "Yenileme Döngüsü", "War Thunder Live (GSEA) sonsuz oturum/yenileme döngüsü devre kesicisi ve sekme bazlı bağımsız Yükleme/Çarpı (↻/✕) durumu eklendi."),
+        new("2.30.0", "2026-12-23 11:45", "Google Maps HD", "Google Maps 1-tık temiz fotoğraf çekici ve orijinal tam çözünürlüklü (=s0) HD galeri indirici eklendi (v2.30.3'te Trusted Types CSP uyumu tamamlandı)."),
+        new("2.29.3", "2026-12-23 09:30", "Google & Görsel İndirme", "Google arama sonuçlarını engelleyen $urlskip/$removeparam kuralı ve görsel indirirken çift 'Farklı Kaydet' penceresi açılma hatası düzeltildi."),
+        new("2.29.0", "2026-12-23 08:10", "Ctrl+Tab HUD", "Canlı önizlemeli, çoklu monitör ve 16 dil uyumlu yenilikçi MRU Ctrl+Tab Sekme Değiştirici HUD eklendi."),
+        new("2.28.2", "2026-12-22 15:20", "Ayarlar & SSL", "Ayarlar sayfası Brave tarzı sade mat tasarımla sıfırdan yenilendi, 24 kısayolun tamamı eklendi ve 3. parti alt kaynaklardaki SSL uyarı spam'ı kaldırıldı."),
         new("2.16.0", "2026-12-15 12:48", "Büyük Sürüm — Oyuncu & Üretkenlik", "Aether v2.16.0 büyük sürüm güncellemesi yayınlandı: Otomatik Oyun Algılama (45+ PC oyunu algılandığında otomatik Oyun/Eko Modu + arka plan sekmesi dondurma + oyun kapanınca eski moda dönüş), yerleşik SHA-256 gizlilik odaklı YouTube SponsorBlock (geri al destekli otomatik sponsor atlama), geliştirilmiş GDPR Çerez Banner Otomatik Reddedici (OneTrust/Cookiebot/Didomi/Funding Choices) ve Yeni Sekme'ye canlı Epic Games Haftalık Ücretsiz Oyun Radarı eklendi. Tüm oyuncu koruma anahtarları Kalkanlar (Shields) menüsüne entegre edildi."),
         new("2.15.16", "2026-12-15 12:30", "Tarayıcı Modları, Konteyner Temaları & Web Paneli", "Üst çubuğa tek tık Tarayıcı Modları (🌐 Normal, 💼 İş / Ofis, 🎮 Eğlence / Oyun, ✨ Özelleştirilmiş + sınırsız özel mod oluşturma stüdyosu) eklendi: İş/Ofis modunda sade tema, canlı duvar kağıdı/widget/yer imi gizleme, sessiz arayüz ve dikkat dağıtıcı siteler için Odak Koruması; Eğlence/Oyun modunda dinamik tema, widget'lar ve Eko RAM/GPU koruması devreye girer; Normal moda dönünce önceki ayarların eksiksiz geri yüklenir. Ayrıca her konteynıra ayrı tema atama, pencere boyutu/tam ekran hatırlama, web panellerinde masaüstü/mobil geçiş düzeltmesi (CDP Client Hints + m. subdomain yönlendirme) ve web paneli ses düzeyi (%0–%200) kontrolü eklendi."),
         new("2.15.15", "2026-12-15 12:05", "Sekme Grupları, Konteynırlar & Web Panelleri", "Sekme Grupları ve Çoklu Hesap Konteynırları baştan sona onarılıp geliştirildi: aynı gruptaki sekmeler artık otomatik yan yana toplanır, grup içinden açılan veya çoğaltılan sekmeler grubunu korur, sürükle-bırakla gruba girme/çıkma ve grubu herhangi bir sekmenin önüne bırakma çalışır, grup başlık rozeti koyu Fluent temaya alındı, gereksiz sekme başlığı tekrarı kaldırıldı, Dikey Sekmelere grup başlıkları/katlama eklendi, grup sağ tık menüsüne 'Gruba Yeni Sekme Ekle' ve 'Grubu Kapat' eklendi. Konteynırlarda yeni sekme/link açarken hesap izolasyonu artık korunuyor, kurulu Chrome eklentileri konteynır profillerine de otomatik yükleniyor, gizli pencere uyumu düzeltildi, adres çubuğuna renkli konteyner rozeti, sağ tık 'Bağlantıyı Konteynerde Aç' / 'Konteynerde Yeniden Aç' ve özel Konteyner Yöneticisi (ekle/sil/çerez temizle) eklendi. Yan Web Panellerine YouTube ve YouTube Music eklendi."),
@@ -594,7 +651,7 @@ public static class WhatsNewPageGenerator
     public static readonly string[] PlannedRoadmap =
     [
         "Sekme oturumu anlık görüntüsü (Workspace Snapshot) dışa/içe aktarma.",
-        "Yerel AI / Ollama destekli sayfa özetleme ve soru-cevap kenar çubuğu.",
+        "Uçtan uca şifreli profil ve yer imi senkronizasyonu (Aether Sync).",
         "Gelişmiş indirme zamanlayıcı ve hız sınırlayıcı."
     ];
 
@@ -631,9 +688,12 @@ public static class WhatsNewPageGenerator
         var wnHint = LocalizationService.T("wn.hint");
 
         // Dynamically build 3D slides from the selected release's highlights!
+        var introTitle = rel.Title.StartsWith("Aether", StringComparison.OrdinalIgnoreCase)
+            ? rel.Title
+            : $"Aether v{rel.Version} — {rel.Title}";
         var slideEntries = new List<(string Tag, string Title, string Desc, string[] Pills, bool IsFinal, bool TranslateBody)>
         {
-            ($"{rel.Date} • v{rel.Version}", $"Aether v{rel.Version} — {rel.Title}",
+            ($"{rel.Date} • v{rel.Version}", introTitle,
              wnIntroDesc,
              [$"{wnVerPill} v{rel.Version}", $"{rel.Highlights.Length} {wnFeatPill}", wnDeckPill], false, false)
         };
@@ -787,13 +847,19 @@ public static class WhatsNewPageGenerator
   }
   .dot.active { width: 26px; background: var(--accBright); }
   .hint { position: fixed; bottom: 10px; right: 18px; font-size: 11px; color: var(--muted); opacity: .65; }
+  .ver-select {
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 4px 10px; font-size: 12px; outline: none; cursor: pointer;
+    color-scheme: dark;
+  }
+  .ver-select option { background: #14141b; color: #f1f5f9; }
 </style>
 </head>
 <body>
   <header>
     <div style="display:flex;align-items:center;gap:12px;">
       <div class="badge">AETHER v{{rel.Version}} • {{System.Net.WebUtility.HtmlEncode(wnBadge)}}</div>
-      <select onchange="openVersion(this.value)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:4px 10px;font-size:12px;outline:none;cursor:pointer;">
+      <select class="ver-select" onchange="openVersion(this.value)">
         {{verOptionsHtml}}
       </select>
     </div>

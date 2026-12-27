@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -13,6 +14,22 @@ public static class Win11Dwm
     private const int DWMWCP_ROUND = 2;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
 
+    private const int GCLP_HBRBACKGROUND = -10;
+    private const int BLACK_BRUSH = 4;
+    private const uint WM_ERASEBKGND = 0x0014;
+    private const uint WM_NCDESTROY = 0x0082;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
+    private const uint RDW_INVALIDATE = 0x0001;
+    private const uint RDW_ERASE = 0x0004;
+    private const uint RDW_ALLCHILDREN = 0x0080;
+    private const uint RDW_UPDATENOW = 0x0100;
+    private static readonly IntPtr HWND_TOP = IntPtr.Zero;
+    private static readonly UIntPtr SubclassId = new(0xAE7E0001);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
 
@@ -25,6 +42,13 @@ public static class Win11Dwm
         public uint dwFlags;
     }
 
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    private delegate IntPtr SubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, UIntPtr dwRefData);
+
+    // Keep static delegate alive for the lifetime of the process so native callbacks never get GC'd
+    private static readonly SubclassProc BlackBgSubclassProc = OnChildSubclassMessage;
+    private static readonly ConcurrentDictionary<IntPtr, byte> SubclassedHwnds = new();
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
@@ -36,6 +60,57 @@ public static class Win11Dwm
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")]
+    private static extern IntPtr SetClassLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr GetStockObject(int fnObject);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hDC, ref RECT lprc, IntPtr hbr);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("comctl32.dll")]
+    private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass, UIntPtr dwRefData);
+
+    [DllImport("comctl32.dll")]
+    private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, UIntPtr uIdSubclass);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+
+    private static IntPtr OnChildSubclassMessage(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, UIntPtr uIdSubclass, UIntPtr dwRefData)
+    {
+        if (uMsg == WM_ERASEBKGND)
+        {
+            if (wParam != IntPtr.Zero && GetClientRect(hWnd, out var rc))
+            {
+                FillRect(wParam, ref rc, GetStockObject(BLACK_BRUSH));
+                return new IntPtr(1);
+            }
+        }
+        else if (uMsg == WM_NCDESTROY)
+        {
+            SubclassedHwnds.TryRemove(hWnd, out _);
+            try { RemoveWindowSubclass(hWnd, BlackBgSubclassProc, SubclassId); } catch { }
+        }
+        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
 
     public static void SetAppId(string appId = "Aether.MediaPlayer.v1")
     {
@@ -52,6 +127,7 @@ public static class Win11Dwm
             _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             int round = DWMWCP_ROUND;
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            SetClassLongPtr(hwnd, GCLP_HBRBACKGROUND, GetStockObject(BLACK_BRUSH));
         }
         catch { }
     }
@@ -64,6 +140,93 @@ public static class Win11Dwm
             if (hwnd == IntPtr.Zero) return;
             int pref = rounded ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
             _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Replaces default Win32 COLOR_BTNFACE (#F0F0F0) background brush with pure BLACK_BRUSH (#000000)
+    /// and subclasses WM_ERASEBKGND on the host window and every native child HWND (VideoView HwndHost + LibVLC D3D11 vout)
+    /// so off-white corner/letterbox artifacts can never appear during fullscreen, maximize, resize, or HUD hide.
+    /// </summary>
+    public static void ForceBlackHwndTree(Window window)
+    {
+        try
+        {
+            var rootHwnd = new WindowInteropHelper(window).Handle;
+            if (rootHwnd == IntPtr.Zero) return;
+
+            IntPtr blackBrush = GetStockObject(BLACK_BRUSH);
+            SetClassLongPtr(rootHwnd, GCLP_HBRBACKGROUND, blackBrush);
+            uint rootTid = GetWindowThreadProcessId(rootHwnd, out _);
+
+            EnumChildWindows(rootHwnd, (childHwnd, lParam) =>
+            {
+                try
+                {
+                    SetClassLongPtr(childHwnd, GCLP_HBRBACKGROUND, blackBrush);
+                    if (GetWindowThreadProcessId(childHwnd, out uint _) == rootTid && !SubclassedHwnds.ContainsKey(childHwnd))
+                    {
+                        if (SetWindowSubclass(childHwnd, BlackBgSubclassProc, SubclassId, UIntPtr.Zero))
+                            SubclassedHwnds.TryAdd(childHwnd, 1);
+                    }
+                }
+                catch { }
+                return true;
+            }, IntPtr.Zero);
+
+            RedrawWindow(rootHwnd, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Positions <paramref name="window"/> to the exact physical pixel rectangle of its host monitor
+    /// (zero 1px DPI rounding gaps on 100%/125%/150% displays) and triggers a clean frame refresh.
+    /// </summary>
+    public static void ApplyExactMonitorFullscreen(Window window)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
+            {
+                int w = mi.rcMonitor.Right - mi.rcMonitor.Left;
+                int h = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
+                SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.Left, mi.rcMonitor.Top, w, h,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+                ForceBlackHwndTree(window);
+            }
+        }
+        catch { }
+    }
+
+    public static bool HandleBlackEraseBkgnd(IntPtr hwnd, IntPtr hdc)
+    {
+        try
+        {
+            if (hdc != IntPtr.Zero && GetClientRect(hwnd, out var rc))
+            {
+                FillRect(hdc, ref rc, GetStockObject(BLACK_BRUSH));
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    public static void RefreshWindowFrame(Window window)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | 0x0001 | 0x0002); // SWP_NOSIZE | SWP_NOMOVE
+            ForceBlackHwndTree(window);
         }
         catch { }
     }

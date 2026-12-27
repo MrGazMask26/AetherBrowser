@@ -72,6 +72,12 @@ public sealed class SubtitleSearchWindow : Window
             Padding = new Thickness(14, 7, 14, 7)
         };
         searchBtn.Click += async (_, _) => await RunSearchAsync();
+        _queryBox.KeyDown += async (_, ke) =>
+        {
+            if (ke.Key == System.Windows.Input.Key.Enter) { ke.Handled = true; await RunSearchAsync(); }
+            else if (ke.Key == System.Windows.Input.Key.Escape) { ke.Handled = true; Close(); }
+        };
+        PreviewKeyDown += (_, ke) => { if (ke.Key == System.Windows.Input.Key.Escape) { ke.Handled = true; Close(); } };
 
         DockPanel.SetDock(searchBtn, Dock.Right);
         DockPanel.SetDock(_langBox, Dock.Right);

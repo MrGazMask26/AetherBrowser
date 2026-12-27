@@ -27,6 +27,16 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            LogCrash("DispatcherUnhandled", args.Exception);
+            args.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex) LogCrash("DomainUnhandled", ex);
+        };
+
         Win11Dwm.SetAppId();
         PlayerLocalization.InitializeFromAetherBrowser();
 
@@ -45,6 +55,18 @@ public partial class App : Application
         var win = new MainWindow(req);
         MainWindow = win;
         win.Show();
+    }
+
+    public static void LogCrash(string context, Exception ex)
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "crash.log"),
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{context}] {ex}\n{new string('-', 50)}\n");
+        }
+        catch { }
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -74,6 +74,8 @@ public partial class MainWindow : Window
     private double _videoZoom = 1.0;
     private bool _shuffleEnabled;
     private int _repeatMode; // 0 = Off, 1 = Repeat One, 2 = Repeat All
+    private bool _showRemainingTime;
+    private bool _initializingVolume;
 
     private readonly PlayerLaunchRequest _initialRequest;
 
@@ -214,6 +216,7 @@ public partial class MainWindow : Window
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         Win11Dwm.ApplyDarkRounded(this);
+        Win11Dwm.ForceBlackHwndTree(this);
         if (PresentationSource.FromVisual(this) is HwndSource src)
             src.AddHook(WndProc);
         InitLibVlc();
@@ -225,7 +228,16 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        const int WM_ERASEBKGND = 0x0014;
         const int WM_APPCOMMAND = 0x0319;
+        if (msg == WM_ERASEBKGND)
+        {
+            if (Win11Dwm.HandleBlackEraseBkgnd(hwnd, wParam))
+            {
+                handled = true;
+                return new IntPtr(1);
+            }
+        }
         if (msg == WM_APPCOMMAND)
         {
             int cmd = ((int)lParam >> 16) & 0xFFFF;
@@ -270,13 +282,23 @@ public partial class MainWindow : Window
                 "--sub-autodetect-file",
                 "--file-caching=250",
                 "--network-caching=800");
+            int savedVol = Math.Clamp(App.Settings.Data.LastVolume, 0, 200);
             _mp = new LibVLCSharp.Shared.MediaPlayer(_libVlc)
             {
-                Volume = 100
+                Volume = savedVol,
+                EnableMouseInput = false,
+                EnableKeyInput = false
             };
+            _initializingVolume = true;
+            VolumeSlider.Value = savedVol;
+            VolPctText.Text = $"%{savedVol}";
+            MuteBtn.Content = savedVol == 0 ? "🔇" : "🔊";
+            _initializingVolume = false;
+
             _equalizer = new Equalizer();
             VideoView.MediaPlayer = _mp;
 
+            _mp.Vout += (_, _) => Dispatcher.BeginInvoke(() => Win11Dwm.ForceBlackHwndTree(this));
             _mp.Playing += (_, _) => Dispatcher.BeginInvoke(OnMediaPlaying);
             _mp.Paused += (_, _) => Dispatcher.BeginInvoke(() => PlayPauseBtn.Content = "▶");
             _mp.Stopped += (_, _) => Dispatcher.BeginInvoke(() => PlayPauseBtn.Content = "▶");
@@ -288,9 +310,11 @@ public partial class MainWindow : Window
             });
 
             _uiTimer.Start();
+            Win11Dwm.ForceBlackHwndTree(this);
         }
         catch (Exception ex)
         {
+            App.LogCrash("InitLibVlc", ex);
             MessageBox.Show($"Medya motoru başlatılamadı:\n{ex.Message}", "Aether Player", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
@@ -385,12 +409,16 @@ public partial class MainWindow : Window
 
         _currentMedia?.Dispose();
         _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+        _videoRotationDeg = 0;
+        _videoZoom = 1.0;
         SeekSlider.Value = 0;
         TimeText.Text = "00:00 / 00:00";
+        _mp.Scale = 0f;
         _mp.AspectRatio = null;
         _mp.CropGeometry = null;
         _mp.Play(_currentMedia);
         _mp.SetRate((float)_playbackSpeed);
+        Win11Dwm.ForceBlackHwndTree(this);
         ShowControlsTemporarily();
     }
 
@@ -442,6 +470,8 @@ public partial class MainWindow : Window
 
         RefreshChapterCache();
         DrawChapterMarkers();
+        Win11Dwm.ForceBlackHwndTree(this);
+        _ = Task.Delay(140).ContinueWith(_ => Dispatcher.BeginInvoke(() => Win11Dwm.ForceBlackHwndTree(this)));
         ShowControlsTemporarily();
     }
 
@@ -609,7 +639,9 @@ public partial class MainWindow : Window
         if (!_isSeeking && len > 0)
             SeekSlider.Value = Math.Clamp((double)cur / len * 1000.0, 0, 1000);
 
-        TimeText.Text = $"{FormatTime(cur)} / {FormatTime(len)}";
+        TimeText.Text = _showRemainingTime && len > 0
+            ? $"-{FormatTime(Math.Max(0, len - cur))} / {FormatTime(len)}"
+            : $"{FormatTime(cur)} / {FormatTime(len)}";
 
         // A-B Loop check
         if (_abStartMs >= 0 && _abEndMs > _abStartMs && cur >= _abEndMs)
@@ -980,11 +1012,30 @@ public partial class MainWindow : Window
         var dur = TimeSpan.FromMilliseconds(220);
         var ease = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn };
 
+        if (show)
+        {
+            TopBar.Visibility = Visibility.Visible;
+            BottomBar.Visibility = Visibility.Visible;
+        }
         TopBar.IsHitTestVisible = show;
         BottomBar.IsHitTestVisible = show;
 
-        TopBar.BeginAnimation(OpacityProperty, new DoubleAnimation(show ? 1.0 : 0.0, dur) { EasingFunction = ease });
-        BottomBar.BeginAnimation(OpacityProperty, new DoubleAnimation(show ? 1.0 : 0.0, dur) { EasingFunction = ease });
+        var topFade = new DoubleAnimation(show ? 1.0 : 0.0, dur) { EasingFunction = ease };
+        var botFade = new DoubleAnimation(show ? 1.0 : 0.0, dur) { EasingFunction = ease };
+        if (!show)
+        {
+            botFade.Completed += (_, _) =>
+            {
+                if (!_barsVisible)
+                {
+                    TopBar.Visibility = Visibility.Collapsed;
+                    BottomBar.Visibility = Visibility.Collapsed;
+                }
+            };
+        }
+
+        TopBar.BeginAnimation(OpacityProperty, topFade);
+        BottomBar.BeginAnimation(OpacityProperty, botFade);
         TopBarSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(show ? 0 : -14, dur) { EasingFunction = ease });
         BottomBarSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(show ? 0 : 18, dur) { EasingFunction = ease });
     }
@@ -1096,6 +1147,14 @@ public partial class MainWindow : Window
             Top = mon.Top;
             Width = mon.Width;
             Height = mon.Height;
+
+            // Lock to exact physical pixel bounds (eliminates 1919x1079 1px DPI gap & #F0F0F0 Win32 erase edges)
+            Win11Dwm.ApplyExactMonitorFullscreen(this);
+            _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                if (_isFullscreen) Win11Dwm.ApplyExactMonitorFullscreen(this);
+                DrawChapterMarkers();
+            }));
         }
         else
         {
@@ -1113,6 +1172,12 @@ public partial class MainWindow : Window
             }
             WindowState = _preFsState;
             ApplyWindowStateChrome();
+            Win11Dwm.RefreshWindowFrame(this);
+            _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                Win11Dwm.ForceBlackHwndTree(this);
+                DrawChapterMarkers();
+            }));
         }
         ShowControlsTemporarily();
     }
@@ -1125,6 +1190,7 @@ public partial class MainWindow : Window
         RootGrid.Margin = maximized ? new Thickness(7) : new Thickness(0);
         MaxBtn.Content = maximized ? "\uE923" : "\uE922";
         Win11Dwm.SetRoundedCorners(this, !maximized);
+        Win11Dwm.ForceBlackHwndTree(this);
     }
 
     private void Window_StateChanged(object? sender, EventArgs e) => ApplyWindowStateChrome();
@@ -1143,6 +1209,7 @@ public partial class MainWindow : Window
                 fgWin.PreviewMouseWheel += Window_PreviewMouseWheel;
             }
         }
+        Win11Dwm.ForceBlackHwndTree(this);
         OverlayRoot.Focus();
     }
 
@@ -1209,6 +1276,14 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         Add("📂  Dosya Aç (Ctrl+O)", () => OpenFileBtn_Click(this, new RoutedEventArgs()));
         Add("🌐  URL / Yayın Aç (Ctrl+U)", () => OpenUrlBtn_Click(this, new RoutedEventArgs()));
+        if (_cachedChapters is { Length: > 1 })
+        {
+            menu.Items.Add(new Separator());
+            Add("⏮  Önceki Sahne / Bölüm (Alt+←)", () => JumpChapter(-1));
+            Add("⏭  Sonraki Sahne / Bölüm (Alt+→)", () => JumpChapter(+1));
+        }
+        menu.Items.Add(new Separator());
+        Add("⏹  Durdur & Ana Ekrana Dön", StopAndReturnHome);
 
         _isMenuOpen = true;
         menu.Closed += (_, _) => { _isMenuOpen = false; ShowControlsTemporarily(); };
@@ -1238,6 +1313,8 @@ public partial class MainWindow : Window
     {
         DrawChapterMarkers();
         UpdateResponsiveLayout();
+        Win11Dwm.ForceBlackHwndTree(this);
+        if (_videoZoom > 1.01) ApplyVideoZoom(_videoZoom);
     }
 
     private void UpdateResponsiveLayout()
@@ -1423,6 +1500,12 @@ public partial class MainWindow : Window
         if (key == Key.F11)
         {
             ToggleFullscreen();
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.Modifiers == ModifierKeys.Alt && (key == Key.Left || key == Key.Right))
+        {
+            JumpChapter(key == Key.Right ? +1 : -1);
             e.Handled = true;
             return;
         }
@@ -1614,6 +1697,51 @@ public partial class MainWindow : Window
         ShowOsd(_mp.Mute ? "🔇 Sessiz" : $"🔊 Ses: %{_mp.Volume}");
     }
 
+    private void TimeText_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _showRemainingTime = !_showRemainingTime;
+        ShowOsd(_showRemainingTime ? "⏱ Kalan süre gösterimi" : "⏱ Geçen süre gösterimi");
+    }
+
+    private void JumpChapter(int delta)
+    {
+        if (_mp == null || _cachedChapters == null || _cachedChapters.Length <= 1) return;
+        long cur = _mp.Time;
+        int curIdx = 0;
+        for (int i = 0; i < _cachedChapters.Length; i++)
+        {
+            if (_cachedChapters[i].TimeOffset <= cur + 1200) curIdx = i;
+        }
+        int target = Math.Clamp(curIdx + delta, 0, _cachedChapters.Length - 1);
+        var ch = _cachedChapters[target];
+        _mp.Time = ch.TimeOffset;
+        ShowOsd($"📑 {ch.Name ?? $"Bölüm {target + 1}"} ({FormatTime(ch.TimeOffset)})");
+        BroadcastSyncIfActive("seek");
+    }
+
+    private void StopAndReturnHome()
+    {
+        SaveCurrentPosition();
+        CancelNextEpCountdown();
+        try { _mp?.Stop(); } catch { }
+        _currentFilePath = "";
+        _currentDisplayTitle = "";
+        _cachedChapters = null;
+        _activeSkipChapter = null;
+        SkipChapterBtn.Visibility = Visibility.Collapsed;
+        DualSubtitleBorder.Visibility = Visibility.Collapsed;
+        MusicModeOverlay.Visibility = Visibility.Collapsed;
+        MediaInfoBadge.Visibility = Visibility.Collapsed;
+        ChapterMarkersCanvas.Children.Clear();
+        SeekSlider.Value = 0;
+        TimeText.Text = "00:00 / 00:00";
+        Title = "Aether Player";
+        TitleText.Text = "Aether Player";
+        WelcomeOverlay.Visibility = Visibility.Visible;
+        RefreshRecentList();
+        ShowControlsTemporarily();
+    }
+
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_mp == null || VolPctText == null) return;
@@ -1628,6 +1756,10 @@ public partial class MainWindow : Window
             ? new SolidColorBrush(Color.FromRgb(249, 115, 22))
             : new SolidColorBrush(Color.FromRgb(192, 132, 252));
         MuteBtn.Content = v == 0 ? "🔇" : "🔊";
+        if (!_initializingVolume)
+        {
+            App.Settings.Data.LastVolume = v;
+        }
     }
 
     private void SpeedBtn_Click(object sender, RoutedEventArgs e)
@@ -1760,7 +1892,10 @@ public partial class MainWindow : Window
             onSubDelayDelta: AdjustSubtitleDelay,
             onRotateVideo: RotateVideo90,
             onExportClip: asGif => _ = ExportAbClipAsync(asGif),
-            onOpenSubSearch: OpenSubtitleSearch);
+            onOpenSubSearch: OpenSubtitleSearch,
+            onZoomChange: z => { _videoZoom = z; ApplyVideoZoom(z); },
+            currentZoom: _videoZoom,
+            onAudioDelayDelta: AdjustAudioDelay);
         _studioWin.Closed += (_, _) => _studioWin = null;
         _studioWin.Show();
     }
@@ -1845,6 +1980,7 @@ public partial class MainWindow : Window
         _nextEpTimer.Stop();
         _singleClickTimer.Stop();
         SaveCurrentPosition();
+        App.Settings.Save();
         _thumbService.ClearCache();
         try { _studioWin?.Close(); } catch { }
         try { _shortcutsWin?.Close(); } catch { }
@@ -1887,22 +2023,73 @@ public partial class MainWindow : Window
         BroadcastSyncIfActive("seek");
     }
 
+    private void AdjustAudioDelay(int deltaMs)
+    {
+        if (_mp == null) return;
+        try
+        {
+            long newDelayUs = _mp.AudioDelay + (deltaMs * 1000L);
+            _mp.SetAudioDelay(newDelayUs);
+            ShowOsd($"🎧 Ses Gecikmesi: {newDelayUs / 1000} ms");
+        }
+        catch { }
+    }
+
     private void RotateVideo90()
     {
+        if (_libVlc == null || _mp == null || string.IsNullOrEmpty(_currentFilePath) || !File.Exists(_currentFilePath))
+        {
+            ShowOsd("↻ Döndürme için yerel video açık olmalı");
+            return;
+        }
         _videoRotationDeg = (_videoRotationDeg + 90) % 360;
-        ApplyVideoTransform();
+        long resumeAt = Math.Max(0, _mp.Time);
+        bool wasPlaying = _mp.IsPlaying;
+
+        _currentMedia?.Dispose();
+        _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+        if (_videoRotationDeg != 0)
+        {
+            _currentMedia.AddOption(":video-filter=transform");
+            _currentMedia.AddOption($":transform-type={_videoRotationDeg}");
+        }
+        _pendingStartMs = resumeAt;
+        _mp.Play(_currentMedia);
+        if (!wasPlaying) _ = Task.Delay(250).ContinueWith(_ => Dispatcher.BeginInvoke(() => { try { _mp?.Pause(); } catch { } }));
         ShowOsd($"↻ Döndürme: {_videoRotationDeg}°");
     }
 
-    private void ApplyVideoTransform()
+    private void ApplyVideoTransform() => ApplyVideoZoom(_videoZoom);
+
+    private void ApplyVideoZoom(double zoom)
     {
-        var grp = new TransformGroup();
-        if (Math.Abs(_videoZoom - 1.0) > 0.01)
-            grp.Children.Add(new ScaleTransform(_videoZoom, _videoZoom));
-        if (_videoRotationDeg != 0)
-            grp.Children.Add(new RotateTransform(_videoRotationDeg));
-        VideoView.RenderTransformOrigin = new Point(0.5, 0.5);
-        VideoView.RenderTransform = grp;
+        if (_mp == null) return;
+        _videoZoom = Math.Round(Math.Clamp(zoom, 1.0, 2.5), 2);
+        try
+        {
+            if (_videoZoom <= 1.01)
+            {
+                _mp.Scale = 0f; // Auto-fit video cleanly to window
+            }
+            else
+            {
+                uint vw = 0, vh = 0;
+                _mp.Size(0, ref vw, ref vh);
+                if (vw > 0 && vh > 0)
+                {
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    double winW = ActualWidth * dpi.DpiScaleX;
+                    double winH = ActualHeight * dpi.DpiScaleY;
+                    double fitScale = Math.Min(winW / vw, winH / vh);
+                    _mp.Scale = (float)(fitScale * _videoZoom);
+                }
+                else
+                {
+                    _mp.Scale = (float)_videoZoom;
+                }
+            }
+        }
+        catch { }
     }
 
     private void ToggleStatsHud()
@@ -2048,7 +2235,7 @@ public partial class MainWindow : Window
             Margin = new Thickness(0, 12, 0, 0),
             Padding = new Thickness(16, 6, 16, 6)
         };
-        btn.Click += async (_, _) =>
+        async Task SubmitUrlAsync()
         {
             var raw = tb.Text.Trim();
             dlg.Close();
@@ -2066,7 +2253,14 @@ public partial class MainWindow : Window
             _currentMedia = new Media(_libVlc, new Uri(mediaUrl));
             _mp.Play(_currentMedia);
             ShowOsd($"▶ Yayın açıldı: {_currentDisplayTitle}");
+        }
+        btn.Click += async (_, _) => await SubmitUrlAsync();
+        tb.KeyDown += async (_, ke) =>
+        {
+            if (ke.Key == Key.Enter) { ke.Handled = true; await SubmitUrlAsync(); }
+            else if (ke.Key == Key.Escape) { ke.Handled = true; dlg.Close(); }
         };
+        dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
         sp.Children.Add(btn);
         dlg.Content = sp;
         dlg.ShowDialog();

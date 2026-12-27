@@ -790,22 +790,27 @@ public partial class MainWindow
         catch (Exception ex) { MessageBox.Show($"Yedek yüklenemedi: {ex.Message}", "Profil Yedeği"); }
     }
 
-    private void UpdateVersionBadge(string status, string? remoteTag = null)
+    private void UpdateVersionBadge(string status, string? remoteTag = null, int? progressPct = null)
     {
         try
         {
             var cur = GitHubUpdateService.GetInstalledAppVersion();
             if (VersionBadgeText != null)
             {
-                VersionBadgeText.Text = status == "update_available" && !string.IsNullOrWhiteSpace(remoteTag)
-                    ? $"v{cur} → {remoteTag}"
-                    : $"v{cur}";
+                VersionBadgeText.Text = status switch
+                {
+                    "downloading" => progressPct.HasValue ? $"v{cur} • %{progressPct.Value}" : $"v{cur} • …",
+                    "update_available" or "ready" when !string.IsNullOrWhiteSpace(remoteTag) => $"v{cur} → {remoteTag}",
+                    _ => $"v{cur}"
+                };
             }
             if (VersionStatusDot != null)
             {
                 VersionStatusDot.Fill = status switch
                 {
+                    "ready" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 185, 129)),
                     "update_available" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249, 115, 22)),
+                    "downloading" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(168, 85, 247)),
                     "checking" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184)),
                     "error" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(234, 179, 8)),
                     _ => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(52, 211, 153))
@@ -815,10 +820,12 @@ public partial class MainWindow
             {
                 VersionBadgeBtn.ToolTip = status switch
                 {
-                    "update_available" => $"Mevcut Sürüm: v{cur}  •  Yeni Sürüm Hazır: {remoteTag}\nGüncellemek için tıklayın",
+                    "ready" => $"Aether {remoteTag} indirildi ve hazır!\nSekmeleriniz korunarak anında güncellemek için tıklayın",
+                    "downloading" => $"Aether {remoteTag} arka planda indiriliyor (%{progressPct ?? 0})...",
+                    "update_available" => $"Mevcut Sürüm: v{cur}  •  Yeni Sürüm: {remoteTag}\nArka planda indirmek için tıklayın",
                     "checking" => $"Mevcut Sürüm: v{cur}  •  GitHub kontrol ediliyor...",
                     _ => string.IsNullOrWhiteSpace(remoteTag)
-                        ? $"Mevcut Sürüm: v{cur}  •  Güncel\nGüncelleme kontrolü için tıklayın"
+                        ? $"Mevcut Sürüm: v{cur}  •  Güncel\nGitHub güncellemesi kontrol etmek için tıklayın"
                         : $"Mevcut Sürüm: v{cur}  •  Güncel (GitHub: {remoteTag})\nTekrar kontrol etmek için tıklayın"
                 };
             }
@@ -827,64 +834,136 @@ public partial class MainWindow
     }
 
     private GitHubReleaseInfo? _pendingRelease;
+    private StagedUpdateInfo? _stagedUpdate;
+    private bool _isStagingUpdate;
+
+    private void ShowStagedUpdateReadyUi(StagedUpdateInfo staged)
+    {
+        UpdateVersionBadge("ready", staged.TagVersion);
+        UpdateBannerText.Text = $"Aether {staged.TagVersion} indirildi ve doğrulandı — sekmeleriniz korunarak anında güncellenecek.";
+        UpdatePillBtn.Content = $"Yeniden Başlat ({staged.TagVersion})";
+        UpdatePillBtn.IsEnabled = true;
+        UpdatePillBtn.Visibility = Visibility.Visible;
+        if (_isWebFullscreen)
+        {
+            UpdateBanner.Visibility = Visibility.Collapsed;
+            if (staged.TagVersion != _fsNotifiedSignature)
+            {
+                _fsNotifiedSignature = staged.TagVersion;
+                ShowFullscreenUpdateToast();
+            }
+        }
+        else
+        {
+            UpdateBanner.Visibility = Visibility.Visible;
+        }
+    }
 
     private void VersionBadgeBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_pendingRelease != null)
+        if (_stagedUpdate != null)
         {
-            _ = ApplyPendingReleaseSilentlyAsync(_pendingRelease);
+            _ = ApplyStagedUpdateAndRestartAsync(_stagedUpdate);
+            return;
+        }
+        if (_pendingRelease != null && !_isStagingUpdate)
+        {
+            _ = StageAndPrepareReleaseAsync(_pendingRelease, autoApplyAfterStage: false);
             return;
         }
         _ = CheckGitHubUpdatesAsync(manual: true);
     }
 
-    private async Task ApplyPendingReleaseSilentlyAsync(GitHubReleaseInfo rel)
+    private async Task StageAndPrepareReleaseAsync(GitHubReleaseInfo rel, bool autoApplyAfterStage)
+    {
+        if (_isStagingUpdate || _isUpdating) return;
+        _isStagingUpdate = true;
+        try
+        {
+            UpdateVersionBadge("downloading", rel.TagVersion, 0);
+            int lastPct = -10;
+            var (ok, staged, err) = await GitHubUpdateService.StageInPlaceUpdateAsync(rel, pct =>
+            {
+                if (pct - lastPct >= 8 || pct == 100)
+                {
+                    lastPct = pct;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        UpdateVersionBadge("downloading", rel.TagVersion, pct);
+                        if (UpdateBanner.Visibility == Visibility.Visible)
+                            UpdateBannerText.Text = $"Aether {rel.TagVersion} arka planda indiriliyor ve doğrulanıyor: %{pct}";
+                    });
+                }
+            });
+
+            if (ok && staged != null)
+            {
+                _stagedUpdate = staged;
+                _hasPendingUpdate = true;
+                ShowStagedUpdateReadyUi(staged);
+                App.ActivityLog.Log("UPDATE", "SUCCESS", $"Aether {staged.TagVersion} arka planda indirildi ve doğrulandı (v{staged.VerifiedFileVersion}).");
+                if (autoApplyAfterStage)
+                {
+                    await ApplyStagedUpdateAndRestartAsync(staged);
+                }
+                else
+                {
+                    ShowQuickToast($"Aether {staged.TagVersion} hazır — uygulamak için 'Yeniden Başlat'a tıklayın.");
+                }
+            }
+            else
+            {
+                UpdateVersionBadge("update_available", rel.TagVersion);
+                App.ActivityLog.Log("UPDATE", "WARN", $"Arka plan güncelleme hazırlanamadı ({rel.TagVersion}): {err}");
+                if (autoApplyAfterStage)
+                    ShowQuickToast($"Güncelleme indirilemedi: {err}");
+            }
+        }
+        catch (Exception ex)
+        {
+            UpdateVersionBadge("update_available", rel.TagVersion);
+            App.ActivityLog.Log("UPDATE", "ERROR", $"Güncelleme hatası: {ex.Message}");
+        }
+        finally
+        {
+            _isStagingUpdate = false;
+        }
+    }
+
+    private async Task ApplyStagedUpdateAndRestartAsync(StagedUpdateInfo staged)
     {
         if (_isUpdating) return;
         _isUpdating = true;
         try
         {
-            bool isLocal = rel.SetupDownloadUrl?.StartsWith("local://", StringComparison.OrdinalIgnoreCase) == true;
-            UpdateBannerText.Text = isLocal
-                ? $"Yerel güncelleme uygulanıyor ({rel.TagVersion})..."
-                : $"Güncelleme indiriliyor ({rel.TagVersion})...";
-            UpdatePillBtn.Content = "Güncelleniyor...";
+            UpdateBannerText.Text = $"Aether {staged.TagVersion} uygulanıyor — sekmeler kaydediliyor...";
+            UpdatePillBtn.Content = "Uygulanıyor...";
             UpdatePillBtn.IsEnabled = false;
-            ShowQuickToast(UpdateBannerText.Text);
 
-            int lastReported = -10;
-            bool ok = await GitHubUpdateService.DownloadAndLaunchSetupAsync(rel, pct =>
+            // Persist all open windows' tabs & session cleanly before shutting down
+            foreach (var w in App.OpenWindows.ToList())
             {
-                if (pct - lastReported >= 10 || pct == 100)
-                {
-                    lastReported = pct;
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        UpdateBannerText.Text = $"Güncelleme indiriliyor ({rel.TagVersion}): %{pct}";
-                        UpdatePillBtn.Content = $"%{pct}";
-                    });
-                }
-            }, silent: true);
-
-            if (ok)
-            {
-                UpdateBannerText.Text = $"Aether {rel.TagVersion} kuruluyor — yeniden başlatılıyor...";
-                try { PersistCurrentSession(); } catch { }
-                await Task.Delay(450);
-                Application.Current.Shutdown();
+                try { w.PersistCurrentSession(); } catch { }
             }
-            else
+            App.Settings.Save();
+
+            bool launched = GitHubUpdateService.LaunchAtomicInPlaceSwap(staged);
+            if (!launched)
             {
                 _isUpdating = false;
-                UpdatePillBtn.Content = "Güncelle";
+                UpdatePillBtn.Content = $"Yeniden Başlat ({staged.TagVersion})";
                 UpdatePillBtn.IsEnabled = true;
-                ShowQuickToast("Güncelleme doğrudan başlatılamadı — sürüm sayfası açıldı.");
+                ShowQuickToast("Güncelleme uygulayıcısı başlatılamadı.");
+                return;
             }
+
+            await Task.Delay(220);
+            Application.Current.Shutdown();
         }
         catch (Exception ex)
         {
             _isUpdating = false;
-            UpdatePillBtn.Content = "Güncelle";
+            UpdatePillBtn.Content = $"Yeniden Başlat ({staged.TagVersion})";
             UpdatePillBtn.IsEnabled = true;
             ShowQuickToast($"Güncelleme hatası: {ex.Message}");
         }
@@ -892,10 +971,17 @@ public partial class MainWindow
 
     private async Task CheckGitHubUpdatesAsync(bool manual = false)
     {
-        UpdateVersionBadge("checking");
+        if (_isStagingUpdate || _isUpdating) return;
+        if (_stagedUpdate != null && !manual)
+        {
+            ShowStagedUpdateReadyUi(_stagedUpdate);
+            return;
+        }
+
+        if (manual) UpdateVersionBadge("checking");
         var rawRepo = App.Settings.Data.GitHubUpdateRepo;
         var slug = GitHubUpdateService.NormalizeRepoSlug(rawRepo);
-        var check = await GitHubUpdateService.CheckLatestReleaseDetailedAsync(slug);
+        var check = await GitHubUpdateService.CheckLatestReleaseDetailedAsync(slug, bypassETag: manual);
         if (check.Status == "no_repo")
         {
             UpdateVersionBadge("up_to_date");
@@ -905,8 +991,11 @@ public partial class MainWindow
         }
         if (check.Status != "update_available" || check.Release == null)
         {
-            _pendingRelease = null;
-            UpdateVersionBadge(check.Status == "error" ? "error" : "up_to_date", check.Release?.TagVersion);
+            if (_stagedUpdate == null)
+            {
+                _pendingRelease = null;
+                UpdateVersionBadge(check.Status == "error" ? "error" : "up_to_date", check.Release?.TagVersion);
+            }
             if (manual) ShowQuickToast(check.Message);
             return;
         }
@@ -914,19 +1003,20 @@ public partial class MainWindow
         var rel = check.Release;
         _pendingRelease = rel;
         _hasPendingUpdate = true;
-        UpdateVersionBadge("update_available", rel.TagVersion);
 
-        bool isLocal = rel.SetupDownloadUrl?.StartsWith("local://", StringComparison.OrdinalIgnoreCase) == true;
-        UpdateBannerText.Text = isLocal
-            ? $"Yeni Aether geliştirici sürümü hazır ({rel.TagVersion}) — tek tıkla sessizce güncelleyin."
-            : $"Aether için yeni sürüm hazır ({rel.TagVersion}) — tek tıkla sessizce güncelleyin.";
-        UpdatePillBtn.Content = $"Güncelle ({rel.TagVersion})";
-        UpdatePillBtn.Visibility = Visibility.Visible;
-        if (!_isWebFullscreen)
-            UpdateBanner.Visibility = Visibility.Visible;
+        // If this exact version is already staged & verified on disk, show Ready immediately!
+        var existingStaged = GitHubUpdateService.TryGetValidStagedUpdate(rel.TagVersion);
+        if (existingStaged != null)
+        {
+            _stagedUpdate = existingStaged;
+            ShowStagedUpdateReadyUi(existingStaged);
+            if (manual) ShowQuickToast($"Aether {existingStaged.TagVersion} zaten indirildi — uygulamak için 'Yeniden Başlat'a tıklayın.");
+            return;
+        }
 
-        if (manual)
-            await ApplyPendingReleaseSilentlyAsync(rel);
+        // Automatically stage (download + extract + verify in pure C#) silently in the background!
+        if (manual) ShowQuickToast($"Yeni sürüm bulundu ({rel.TagVersion}) — arka planda indiriliyor...");
+        await StageAndPrepareReleaseAsync(rel, autoApplyAfterStage: false);
     }
 
     private void ImportChromiumBookmarks()

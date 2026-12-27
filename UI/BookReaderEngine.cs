@@ -73,9 +73,12 @@ public sealed class BookReaderStoreData
     public string EyeCareFilter { get; set; } = "none"; // "none" | "sepia" | "dim" | "amber"
     public string NovelTheme { get; set; } = "espresso"; // "espresso" | "paper" | "sepia" | "cinema"
     public string NovelFontFamily { get; set; } = "Georgia";
+    public double NovelFontSize { get; set; } = 17.5;
     public double NovelLineHeight { get; set; } = 1.72;
     public double NovelMaxWidth { get; set; } = 740;
     public bool NovelJustify { get; set; } = true;
+    public string ImageFitMode { get; set; } = "width"; // "width" | "contain" | "original"
+    public int WebtoonPageGap { get; set; } = 0; // 0 (seamless) or 10
     public int PagesReadToday { get; set; }
     public string StatsDate { get; set; } = "";
 }
@@ -269,13 +272,19 @@ public sealed class BookChapterSession : IDisposable
 
         if (rawBytes == null || rawBytes.Length == 0 || ct.IsCancellationRequested || _disposed) return null;
 
-        var decoded = BookReaderEngine.DecodeFrozenBitmap(rawBytes, autoCrop: AutoCropMargins && !IsPdf);
+        var decoded = BookReaderEngine.DecodeFrozenBitmap(rawBytes, autoCrop: AutoCropMargins);
         if (decoded == null) return null;
 
         _decoded[pageIndex] = decoded;
         _lastTouch[pageIndex] = Environment.TickCount64;
         TrimCacheIfNeeded(keepAround: pageIndex);
         return decoded;
+    }
+
+    public void ClearDecodedCache()
+    {
+        _decoded.Clear();
+        _lastTouch.Clear();
     }
 
     public void TrimCacheIfNeeded(int keepAround)
@@ -1020,14 +1029,17 @@ public static class BookReaderEngine
                 if (!string.IsNullOrWhiteSpace(cleaned))
                 {
                     chapNum++;
+                    if (sb.Length > 0) { sb.Append("\n\n──────────\n\n"); paraCount++; }
                     var tocTitle = !string.IsNullOrWhiteSpace(heading) && heading.Length <= 80
                         ? RepairMojibake(heading)
                         : $"Bölüm {chapNum}";
                     toc.Add(new EpubTocEntry(tocTitle, paraCount));
 
-                    if (sb.Length > 0) { sb.Append("\n\n──────────\n\n"); paraCount++; }
                     sb.Append(cleaned);
-                    paraCount += cleaned.Split(["\n\n"], StringSplitOptions.RemoveEmptyEntries).Length;
+                    var nonEmptyParas = cleaned.Replace("\r\n", "\n")
+                        .Split(["\n\n"], StringSplitOptions.RemoveEmptyEntries)
+                        .Count(p => !string.IsNullOrWhiteSpace(p));
+                    paraCount += nonEmptyParas;
                 }
             }
             return (sb.Length > 0 ? RepairMojibake(sb.ToString()) : "EPUB içinde okunabilir metin bulunamadı.", toc);

@@ -315,8 +315,10 @@ public sealed class TabSwitcherWindow : Window
     {
         try
         {
-            if (Application.Current?.TryFindResource("AccentBrush") is SolidColorBrush scb)
-                return scb.Color;
+            if (Application.Current?.TryFindResource("AccentBrightBrush") is SolidColorBrush bright)
+                return bright.Color;
+            if (Application.Current?.TryFindResource("Accent1Brush") is SolidColorBrush acc1)
+                return acc1.Color;
         }
         catch { }
         return Color.FromRgb(124, 92, 255);

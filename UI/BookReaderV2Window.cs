@@ -35,29 +35,46 @@ public class BookReaderV2Window : Window
     // Top Toolbar
     private readonly Border _toolbarHost;
     private readonly ToggleButtonLike _libToggleBtn;
+    private readonly Button _homeBtn;
     private readonly Button _resumeBtn;
     private readonly Button _prevChBtn;
     private readonly ComboBox _chapterCombo;
     private readonly Button _nextChBtn;
-    private readonly Button _modeBtn;
+    private readonly Button _modeWebtoonBtn;
+    private readonly Button _modeSingleBtn;
+    private readonly Button _modeDoubleBtn;
     private readonly Button _rtlBtn;
     private readonly Button _coverOffsetBtn;
-    private readonly Button _eyeCareBtn;
+    private readonly Button _fitModeBtn;
+    private readonly Button _gapBtn;
     private readonly Button _bookmarkBtn;
-    private readonly Button _novelThemeBtn;
     private readonly Button _autoScrollBtn;
     private readonly Slider _autoSpeedSlider;
     private readonly TextBlock _autoSpeedLbl;
     private readonly Slider _zoomSlider;
     private readonly TextBlock _zoomLbl;
+    private readonly TextBlock _fontSizeLbl;
+    private readonly Button _justifyBtn;
+    private readonly Dictionary<string, Button> _themeSwatchBtns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Button> _eyeCareBtns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Button> _fontBtns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<double, Button> _lineHeightBtns = new();
+    private readonly Dictionary<double, Button> _widthBtns = new();
+    private readonly Button _highlightsBtn;
 
     // Left Library Panel
     private readonly ColumnDefinition _libCol;
     private readonly ColumnDefinition _splitterCol;
     private readonly Border _libraryPanel;
     private readonly GridSplitter _splitter;
+    private readonly Border _searchWrap;
     private readonly TextBox _librarySearchBox;
     private readonly TreeView _libraryTree;
+    private TextBlock? _welcomeTitleTb;
+    private TextBlock? _welcomeSubTb;
+    private TextBlock? _welcomeSectionTb;
+    private Border? _welcomeDivider;
+    private readonly List<Button> _chromeIconBtns = [];
 
     // Main Reader Viewport
     private readonly Grid _viewportHost;
@@ -69,12 +86,14 @@ public class BookReaderV2Window : Window
     private readonly Border _zenToast;
     private readonly TextBlock _zenToastText;
     private readonly DispatcherTimer _zenToastTimer;
+    private readonly Grid _aaBackdrop;
     private readonly Border _aaPopover;
     private readonly WrapPanel _coverShelfPanel;
     private readonly Button _autoCropBtn;
     private readonly Button _tocBtn;
     private readonly Button _ttsBtn;
     private Process? _ttsProcess;
+    private string? _ttsTempFile;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
@@ -98,7 +117,9 @@ public class BookReaderV2Window : Window
     private bool _mangaRtl;
     private bool _coverOffset;
     private string _eyeCareFilter = "none";
-    private string _novelTheme = "night";
+    private string _novelTheme = "espresso";
+    private string _imageFitMode = "width";
+    private int _webtoonPageGap;
     private readonly List<TextBlock> _novelParagraphBlocks = [];
     private string _lastNovelSearch = "";
     private int _lastNovelSearchIndex = -1;
@@ -111,12 +132,16 @@ public class BookReaderV2Window : Window
     private bool _preFocusLibVisible = true;
     private bool _suppressChapterCombo;
     private bool _suppressProgressSave;
+    private bool _suppressZoomEvent;
+    private double _pagedAutoScrollAccumSec;
 
     // Async & Timers
     private CancellationTokenSource? _chapterCts;
     private CancellationTokenSource? _preloadCts;
     private readonly DispatcherTimer _progressSaveTimer;
     private readonly DispatcherTimer _decodeDebounceTimer;
+    private readonly DispatcherTimer _resizeReflowTimer;
+    private readonly DispatcherTimer _zoomApplyTimer;
 
     // 60/120Hz Smooth Inertial Scroll & Auto-Scroll
     private ScrollViewer? _webtoonScrollViewer;
@@ -141,9 +166,14 @@ public class BookReaderV2Window : Window
         _mangaRtl = _store.MangaRtl;
         _coverOffset = _store.CoverPageOffset;
         _eyeCareFilter = string.IsNullOrWhiteSpace(_store.EyeCareFilter) ? "none" : _store.EyeCareFilter;
-        _novelTheme = string.IsNullOrWhiteSpace(_store.NovelTheme) ? "night" : _store.NovelTheme;
+        _novelTheme = NormalizeThemeKey(_store.NovelTheme);
+        _imageFitMode = string.IsNullOrWhiteSpace(_store.ImageFitMode) ? "width" : _store.ImageFitMode;
+        _webtoonPageGap = _store.WebtoonPageGap > 0 ? 10 : 0;
+        if (_store.NovelFontSize < 12 || _store.NovelFontSize > 30) _store.NovelFontSize = 17.5;
+        if (_store.NovelLineHeight < 1.3 || _store.NovelLineHeight > 2.2) _store.NovelLineHeight = 1.72;
+        if (_store.NovelMaxWidth < 480 || _store.NovelMaxWidth > 1080) _store.NovelMaxWidth = 740;
         _zoomScale = Math.Clamp(_store.PreferredZoom <= 0 ? 1.0 : _store.PreferredZoom, 0.4, 2.0);
-        _autoScrollSpeed = Math.Clamp(_store.AutoScrollSpeed <= 0 ? 3.0 : _store.AutoScrollSpeed, 1.0, 10.0);
+        _autoScrollSpeed = Math.Clamp(_store.AutoScrollSpeed <= 0 ? 3.0 : _store.AutoScrollSpeed, 0.5, 10.0);
 
         Title = "Aether Reader";
         Width = 1280;
@@ -162,6 +192,16 @@ public class BookReaderV2Window : Window
 
         _decodeDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
         _decodeDebounceTimer.Tick += (_, _) => { _decodeDebounceTimer.Stop(); _ = PumpVisiblePagesAsync(); };
+
+        _resizeReflowTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+        _resizeReflowTimer.Tick += (_, _) => { _resizeReflowTimer.Stop(); ReflowCurrentViewport(); };
+
+        _zoomApplyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        _zoomApplyTimer.Tick += (_, _) =>
+        {
+            _zoomApplyTimer.Stop();
+            ApplyZoomCommit();
+        };
 
         _zenToastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2100) };
         _zenToastTimer.Tick += (_, _) => { _zenToastTimer.Stop(); HideZenToast(); };
@@ -183,10 +223,15 @@ public class BookReaderV2Window : Window
         DockPanel.SetDock(_toolbarHost, Dock.Top);
 
         var libBtn = MakeIconBtn("\uE700", "Kütüphane kenar çubuğunu göster/gizle (B)");
-        libBtn.Margin = new Thickness(0, 0, 6, 0);
+        libBtn.Margin = new Thickness(0, 0, 4, 0);
         _libToggleBtn = new ToggleButtonLike(libBtn, true);
         libBtn.Click += (_, _) => ToggleLibrarySidebar();
         bar.Children.Add(libBtn);
+
+        _homeBtn = MakeIconBtn("\uE80F", "Kütüphane vitrinine (Ana Ekran) dön");
+        _homeBtn.Margin = new Thickness(0, 0, 6, 0);
+        _homeBtn.Click += (_, _) => ReturnToLibraryHome();
+        bar.Children.Add(_homeBtn);
 
         var openFileBtn = MakeEditorialBtn("Dosya", "EPUB, PDF, CBZ, ZIP veya TXT dosyası aç (Ctrl+O)");
         openFileBtn.Margin = new Thickness(0, 0, 5, 0);
@@ -267,23 +312,30 @@ public class BookReaderV2Window : Window
         DockPanel.SetDock(aaBtn, Dock.Right);
         bar.Children.Add(aaBtn);
 
-        // Controls hosted inside the Aa Reading Studio Popover (keeping all fields wired cleanly)
-        _modeBtn = MakeEditorialBtn(ModeButtonText(_mode), "Okuma modunu değiştir: Webtoon / Tek Sayfa / Çift Sayfa (M)");
-        _modeBtn.Click += (_, _) => CycleReadingMode();
+        // Controls hosted inside the Aa Reading Studio Popover (all cleanly synced & styled)
+        _modeWebtoonBtn = MakeEditorialBtn("Webtoon", "Dikey kesintisiz akış (M)");
+        _modeWebtoonBtn.Click += (_, _) => SwitchReadingMode(BookReadingMode.Webtoon);
 
-        _rtlBtn = MakeEditorialBtn(_mangaRtl ? "Yön: RTL" : "Yön: LTR", "Çift Sayfada Manga Sağdan-Sola (RTL) okuma yönü (R)");
-        _rtlBtn.Visibility = _mode == BookReadingMode.DoublePage ? Visibility.Visible : Visibility.Collapsed;
+        _modeSingleBtn = MakeEditorialBtn("Tek Sayfa", "Sayfa sayfa görünüm (M)");
+        _modeSingleBtn.Click += (_, _) => SwitchReadingMode(BookReadingMode.SinglePage);
+
+        _modeDoubleBtn = MakeEditorialBtn("Çift Sayfa", "Manga iki sayfa yan yana (M)");
+        _modeDoubleBtn.Click += (_, _) => SwitchReadingMode(BookReadingMode.DoublePage);
+
+        _rtlBtn = MakeEditorialBtn("Yön: RTL", "Çift Sayfada Manga Sağdan-Sola (RTL) okuma yönü (R)");
         _rtlBtn.Click += (_, _) => ToggleMangaRtl();
 
-        _coverOffsetBtn = MakeEditorialBtn(_coverOffset ? "Kapak: Tek" : "Kapak: Çift", "1. sayfayı (kapak) tek göster");
-        _coverOffsetBtn.Visibility = _mode == BookReadingMode.DoublePage ? Visibility.Visible : Visibility.Collapsed;
+        _coverOffsetBtn = MakeEditorialBtn("Kapak: Tek", "1. sayfayı (kapak) tek göster");
         _coverOffsetBtn.Click += (_, _) => ToggleCoverOffset();
 
-        _autoCropBtn = MakeEditorialBtn(_store.AutoCropMargins ? "Kenar Kırpma: Açık" : "Kenar Kırpma: Kapalı", "Manga taramalarındaki boş beyaz kenarları otomatik kırp");
+        _autoCropBtn = MakeEditorialBtn("Kenar Kırpma", "Manga ve PDF sayfalarındaki boş beyaz kenarları otomatik kırp");
         _autoCropBtn.Click += (_, _) => ToggleAutoCropMargins();
 
-        _eyeCareBtn = MakeEditorialBtn(EyeCareButtonText(_eyeCareFilter), "Göz Koruma Filtresi");
-        _eyeCareBtn.Click += (_, _) => CycleEyeCareFilter();
+        _fitModeBtn = MakeEditorialBtn("Sığdır: Genişlik", "Görsel sığdırma modu: Genişliğe Sığdır / Ekrana Sığdır / Orijinal");
+        _fitModeBtn.Click += (_, _) => CycleImageFitMode();
+
+        _gapBtn = MakeEditorialBtn("Boşluk: 0px", "Webtoon modunda sayfalar arası boşluk (0px kesintisiz / 10px ayrık)");
+        _gapBtn.Click += (_, _) => ToggleWebtoonPageGap();
 
         _autoScrollBtn = MakeEditorialBtn("Oto-Kaydır (A)", "Otomatik akıcı kaydırmayı başlat/durdur (A)");
         _autoScrollBtn.Click += (_, _) => ToggleAutoScroll();
@@ -294,6 +346,7 @@ public class BookReaderV2Window : Window
             Maximum = 10.0,
             TickFrequency = 0.5,
             IsSnapToTickEnabled = true,
+            IsMoveToPointEnabled = true,
             Value = Math.Clamp(_autoScrollSpeed, 0.5, 10.0),
             Width = 140,
             VerticalAlignment = VerticalAlignment.Center
@@ -310,13 +363,33 @@ public class BookReaderV2Window : Window
         };
         _autoSpeedSlider.ValueChanged += (_, args) => SetAutoScrollSpeed(args.NewValue, showToast: _focusMode);
 
-        _novelThemeBtn = MakeEditorialBtn("Tema", "Okuma teması");
-        _novelThemeBtn.Click += (_, _) => CycleNovelTheme();
+        _fontSizeLbl = new TextBlock
+        {
+            Text = $"{(int)Math.Round(_store.NovelFontSize)}px",
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = MakeBrush("#E3DDD3"),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            Width = 40,
+            TextAlignment = TextAlignment.Center
+        };
 
-        _tocBtn = MakeEditorialBtn("İçindekiler (TOC)", "EPUB bölüm listesi");
+        _justifyBtn = MakeEditorialBtn("İki Yana Hizala", "Paragraf hizalaması (Sola / İki Yana)");
+        _justifyBtn.Click += (_, _) =>
+        {
+            _store.NovelJustify = !_store.NovelJustify;
+            BookReaderEngine.SaveStore(_store);
+            SyncAaStudioVisualStates();
+            ReRenderNovelPreservingScroll();
+        };
+
+        _tocBtn = MakeEditorialBtn("İçindekiler", "EPUB bölüm listesi (TOC)");
         _tocBtn.Click += (_, _) => OpenEpubTocMenu();
 
-        _ttsBtn = MakeEditorialBtn("Sesli Oku (TTS)", "Metni Windows ses motoruyla sesli oku / durdur");
+        _highlightsBtn = MakeEditorialBtn("Vurgular", "Kaydedilen metin vurgularını görüntüle");
+        _highlightsBtn.Click += (_, _) => OpenHighlightsMenu();
+
+        _ttsBtn = MakeEditorialBtn("Sesli Oku", "Metni Windows ses motoruyla sesli oku / durdur");
         _ttsBtn.Click += (_, _) => ToggleReadAloudTts();
 
         _zoomLbl = new TextBlock
@@ -327,19 +400,27 @@ public class BookReaderV2Window : Window
             FontFamily = new FontFamily("Consolas"),
             FontSize = 11.5,
             Width = 44,
-            TextAlignment = TextAlignment.Right
+            TextAlignment = TextAlignment.Right,
+            Cursor = Cursors.Hand,
+            ToolTip = "%100'e sıfırlamak için tıklayın"
         };
+        _zoomLbl.MouseLeftButtonUp += (_, _) => SetZoomImmediate(1.0);
 
         _zoomSlider = new Slider
         {
             Minimum = 0.4,
             Maximum = 2.0,
+            IsMoveToPointEnabled = true,
             Value = _zoomScale,
             Width = 140,
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Yakınlaştırma (%40 – %200, Ctrl+Tekerlek)"
         };
-        _zoomSlider.ValueChanged += (_, args) => ApplyZoom(args.NewValue);
+        _zoomSlider.ValueChanged += (_, args) =>
+        {
+            if (_suppressZoomEvent) return;
+            OnZoomSliderChanged(args.NewValue);
+        };
 
         root.Children.Add(_toolbarHost);
 
@@ -389,13 +470,27 @@ public class BookReaderV2Window : Window
             Minimum = 0,
             Maximum = 100,
             Value = 0,
-            Width = 140,
-            Height = 4,
+            Width = 156,
+            Height = 6,
             Margin = new Thickness(10, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Background = MakeBrush("#2E2A27"),
             Foreground = MakeBrush("#C86D44"),
-            BorderThickness = new Thickness(0)
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            ToolTip = "İlerleme çubuğuna tıklayarak konuma atlayın"
+        };
+        _progressBar.MouseLeftButtonUp += (_, me) =>
+        {
+            if (_session == null || _progressBar.ActualWidth <= 1) return;
+            double ratio = Math.Clamp(me.GetPosition(_progressBar).X / _progressBar.ActualWidth, 0, 1);
+            if (_session.IsNovel)
+                JumpToPageOrRatio(0, ratio);
+            else if (_session.PageEntries.Count > 0)
+            {
+                int page = (int)Math.Round(ratio * (_session.PageEntries.Count - 1));
+                JumpToPageOrRatio(page, _mode == BookReadingMode.Webtoon ? ratio : null);
+            }
         };
         DockPanel.SetDock(_progressBar, Dock.Right);
         bottomDock.Children.Add(_progressBar);
@@ -449,7 +544,7 @@ public class BookReaderV2Window : Window
         DockPanel.SetDock(libHdr, Dock.Top);
         libDock.Children.Add(libHdr);
 
-        var searchWrap = new Border
+        _searchWrap = new Border
         {
             Margin = new Thickness(10, 0, 10, 10),
             Background = MakeBrush("#161412"),
@@ -483,9 +578,9 @@ public class BookReaderV2Window : Window
         };
         searchGrid.Children.Add(_librarySearchBox);
         searchGrid.Children.Add(searchHint);
-        searchWrap.Child = searchGrid;
-        DockPanel.SetDock(searchWrap, Dock.Top);
-        libDock.Children.Add(searchWrap);
+        _searchWrap.Child = searchGrid;
+        DockPanel.SetDock(_searchWrap, Dock.Top);
+        libDock.Children.Add(_searchWrap);
 
         _libraryTree = new TreeView
         {
@@ -523,6 +618,12 @@ public class BookReaderV2Window : Window
 
         // Main Viewport Host
         _viewportHost = new Grid { Background = MakeBrush("#171514") };
+        _viewportHost.SizeChanged += (_, _) =>
+        {
+            if (_session == null) return;
+            _resizeReflowTimer.Stop();
+            _resizeReflowTimer.Start();
+        };
         Grid.SetColumn(_viewportHost, 2);
 
         // 1. Virtualized Webtoon Strip ItemsControl
@@ -542,6 +643,7 @@ public class BookReaderV2Window : Window
         };
         _singleAndNovelScroll.ScrollChanged += OnSingleOrNovelScrollChanged;
         _singleAndNovelScroll.PreviewMouseWheel += OnSmoothWheelScroll;
+        _singleAndNovelScroll.MouseLeftButtonUp += OnPagedViewportClick;
         _viewportHost.Children.Add(_singleAndNovelScroll);
 
         // 3. Editorial Cover-Shelf Welcome View
@@ -554,9 +656,23 @@ public class BookReaderV2Window : Window
         _viewportHost.Children.Add(_eyeCareOverlay);
         ApplyEyeCareOverlay();
 
-        // 3.8 Editorial Aa Reading & Typography Studio Popover
+        // 3.8 Editorial Aa Reading & Typography Studio Popover + Click-Outside Backdrop
         _aaPopover = BuildAaStudioPopover();
-        _viewportHost.Children.Add(_aaPopover);
+        _aaBackdrop = new Grid
+        {
+            Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+            Visibility = Visibility.Collapsed
+        };
+        _aaBackdrop.MouseDown += (_, me) =>
+        {
+            if (ReferenceEquals(me.OriginalSource, _aaBackdrop))
+            {
+                CloseAaPopover();
+                me.Handled = true;
+            }
+        };
+        _aaBackdrop.Children.Add(_aaPopover);
+        _viewportHost.Children.Add(_aaBackdrop);
 
         // 4. Floating Zen/Focus HUD Toast
         _zenToastText = new TextBlock
@@ -600,11 +716,14 @@ public class BookReaderV2Window : Window
                 _ = OpenSourceAsync(files[0]);
         };
         PreviewKeyDown += OnReaderKeyDown;
+        PreviewMouseDown += OnReaderMouseDown;
         Closing += (_, _) => CleanupOnClose();
 
         Loaded += (_, _) =>
         {
             AttachWebtoonScrollViewer();
+            ApplyReaderTheme(_novelTheme, showToast: false);
+            SyncAaStudioVisualStates();
             RefreshLibrary();
             UpdateResumeButton();
             if (!string.IsNullOrWhiteSpace(initialPath))
@@ -707,21 +826,23 @@ public class BookReaderV2Window : Window
         // Editorial Header
         var hdrRow = new DockPanel { Margin = new Thickness(0, 0, 0, 22) };
         var titleStack = new StackPanel();
-        titleStack.Children.Add(new TextBlock
+        _welcomeTitleTb = new TextBlock
         {
             Text = "Kütüphane",
             FontFamily = new FontFamily("Georgia, Cambria, Segoe UI"),
             FontSize = 30,
             FontWeight = FontWeights.Normal,
             Foreground = MakeBrush("#EFE9E0")
-        });
-        titleStack.Children.Add(new TextBlock
+        };
+        titleStack.Children.Add(_welcomeTitleTb);
+        _welcomeSubTb = new TextBlock
         {
             Text = "EPUB • PDF • CBZ • ZIP • TXT • Manga Klasörleri — Dosyayı doğrudan sürükleyip bırakabilirsiniz.",
             Foreground = MakeBrush("#9A9086"),
             FontSize = 12.5,
             Margin = new Thickness(0, 5, 0, 0)
-        });
+        };
+        titleStack.Children.Add(_welcomeSubTb);
         DockPanel.SetDock(titleStack, Dock.Left);
         hdrRow.Children.Add(titleStack);
 
@@ -745,21 +866,23 @@ public class BookReaderV2Window : Window
         content.Children.Add(hdrRow);
 
         // 1px Hairline Divider
-        content.Children.Add(new Border
+        _welcomeDivider = new Border
         {
             Height = 1,
             Background = MakeBrush("#2C2825"),
             Margin = new Thickness(0, 0, 0, 22)
-        });
+        };
+        content.Children.Add(_welcomeDivider);
 
-        content.Children.Add(new TextBlock
+        _welcomeSectionTb = new TextBlock
         {
             Text = "SON OKUNANLAR",
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = MakeBrush("#8E857B"),
             Margin = new Thickness(0, 0, 0, 14)
-        });
+        };
+        content.Children.Add(_welcomeSectionTb);
 
         content.Children.Add(_coverShelfPanel);
         scroll.Content = content;
@@ -797,6 +920,13 @@ public class BookReaderV2Window : Window
             return;
         }
 
+        bool isLight = NormalizeThemeKey(_novelTheme) is "paper" or "sepia";
+        var cardBg = isLight ? "#FBF8F2" : "#1F1C1A";
+        var cardBd = isLight ? "#D5CCB9" : "#2E2A27";
+        var coverBg = isLight ? "#EAE3D6" : "#141210";
+        var titleFg = isLight ? "#24211E" : "#ECE6DC";
+        var subFg = isLight ? "#6B635B" : "#9A9086";
+
         foreach (var kv in recentBySeries)
         {
             var path = kv.Key;
@@ -819,18 +949,19 @@ public class BookReaderV2Window : Window
             {
                 Width = 154,
                 Margin = new Thickness(0, 0, 18, 22),
-                Background = MakeBrush("#1F1C1A"),
-                BorderBrush = MakeBrush("#2E2A27"),
+                Background = MakeBrush(cardBg),
+                BorderBrush = MakeBrush(cardBd),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
                 Cursor = Cursors.Hand
             };
+            var normalBorder = MakeBrush(cardBd);
             card.MouseEnter += (_, _) => card.BorderBrush = MakeBrush("#C86D44");
-            card.MouseLeave += (_, _) => card.BorderBrush = MakeBrush("#2E2A27");
+            card.MouseLeave += (_, _) => card.BorderBrush = normalBorder;
             card.MouseLeftButtonUp += (_, _) => _ = OpenSourceAsync(path);
 
             var stack = new StackPanel();
-            var coverHost = new Grid { Height = 204, Background = MakeBrush("#141210") };
+            var coverHost = new Grid { Height = 204, Background = MakeBrush(coverBg) };
             var fallback = new TextBlock
             {
                 Text = ext,
@@ -846,7 +977,7 @@ public class BookReaderV2Window : Window
             stack.Children.Add(coverHost);
 
             // Thin 2px terracotta reading progress bar
-            var pTrack = new Grid { Height = 2, Background = MakeBrush("#2C2825") };
+            var pTrack = new Grid { Height = 2, Background = MakeBrush(cardBd) };
             pTrack.Children.Add(new Border
             {
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -861,7 +992,7 @@ public class BookReaderV2Window : Window
                 Text = displayTitle,
                 FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = MakeBrush("#ECE6DC"),
+                Foreground = MakeBrush(titleFg),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 ToolTip = displayTitle
             });
@@ -869,7 +1000,7 @@ public class BookReaderV2Window : Window
             {
                 Text = subtitle,
                 FontSize = 10.5,
-                Foreground = MakeBrush("#9A9086"),
+                Foreground = MakeBrush(subFg),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 3, 0, 0)
             });
@@ -909,7 +1040,7 @@ public class BookReaderV2Window : Window
             : App.Settings.Data.DownloadsDir;
         var dlg = new OpenFileDialog
         {
-            Title = "Book Reader V2 — Kitap / Bölüm Seç",
+            Title = "Aether Reader — Kitap / Bölüm Seç",
             Filter = "Okunabilir Dosyalar (*.epub;*.pdf;*.cbz;*.zip;*.txt)|*.epub;*.pdf;*.cbz;*.zip;*.txt|EPUB Kitaplar (*.epub)|*.epub|PDF Kitaplar (*.pdf)|*.pdf|CBZ Arşivleri (*.cbz;*.zip)|*.cbz;*.zip|Novel (*.txt)|*.txt|Tüm Dosyalar|*.*",
             InitialDirectory = Directory.Exists(initDir) ? initDir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
         };
@@ -921,7 +1052,7 @@ public class BookReaderV2Window : Window
     {
         var dlg = new OpenFolderDialog
         {
-            Title = "Book Reader V2 — Seri veya Kütüphane Klasörü Seç"
+            Title = "Aether Reader — Seri veya Kütüphane Klasörü Seç"
         };
         if (dlg.ShowDialog() == true)
             _ = OpenSourceAsync(dlg.FolderName);
@@ -1082,7 +1213,9 @@ public class BookReaderV2Window : Window
 
         UpdateResumeButton();
         if (_focusMode && startFromTop)
-            ShowZenToast($"📖 {_session.DisplayName}");
+            ShowZenToast(_session.DisplayName);
+
+        SyncAaStudioVisualStates();
 
         // 4. Kick off background Next-Chapter Preloader!
         StartNextChapterPreload();
@@ -1192,17 +1325,19 @@ public class BookReaderV2Window : Window
             if (ct.IsCancellationRequested) return;
 
             var spread = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 10) };
-            double halfW = Math.Max(260, (_viewportHost.ActualWidth > 100 ? _viewportHost.ActualWidth - 48 : 960) * 0.48 * _zoomScale);
+            double vpW = _viewportHost.ActualWidth > 120 ? _viewportHost.ActualWidth - 48 : 960;
+            double vpH = _viewportHost.ActualHeight > 120 ? _viewportHost.ActualHeight - 28 : 740;
+            double halfW = Math.Max(260, vpW * 0.48 * _zoomScale);
+            double? maxH = _imageFitMode == "contain" ? Math.Max(240, vpH * _zoomScale) : null;
             if (_mangaRtl)
             {
-                // Japanese Manga RTL spread: next page (bmp2) on LEFT, current page (bmp1) on RIGHT!
-                if (bmp2 != null) spread.Children.Add(MakeSingleImageControl(bmp2, halfW, new Thickness(0, 0, 4, 0)));
-                if (bmp1 != null) spread.Children.Add(MakeSingleImageControl(bmp1, halfW, new Thickness(4, 0, 0, 0)));
+                if (bmp2 != null) spread.Children.Add(MakeSingleImageControl(bmp2, halfW, maxH, new Thickness(0, 0, 4, 0)));
+                if (bmp1 != null) spread.Children.Add(MakeSingleImageControl(bmp1, halfW, maxH, new Thickness(4, 0, 0, 0)));
             }
             else
             {
-                if (bmp1 != null) spread.Children.Add(MakeSingleImageControl(bmp1, halfW, new Thickness(0, 0, 4, 0)));
-                if (bmp2 != null) spread.Children.Add(MakeSingleImageControl(bmp2, halfW, new Thickness(4, 0, 0, 0)));
+                if (bmp1 != null) spread.Children.Add(MakeSingleImageControl(bmp1, halfW, maxH, new Thickness(0, 0, 4, 0)));
+                if (bmp2 != null) spread.Children.Add(MakeSingleImageControl(bmp2, halfW, maxH, new Thickness(4, 0, 0, 0)));
             }
             _singleAndNovelPanel.Children.Add(spread);
 
@@ -1215,7 +1350,12 @@ public class BookReaderV2Window : Window
             var bmp = await _session.GetOrDecodePageAsync(_currentPageIndex, ct);
             if (ct.IsCancellationRequested) return;
             if (bmp != null)
-                _singleAndNovelPanel.Children.Add(MakeSingleImageControl(bmp, targetW, new Thickness(0, 10, 0, 10)));
+            {
+                double vpH = _viewportHost.ActualHeight > 120 ? _viewportHost.ActualHeight - 28 : 740;
+                double imgW = _imageFitMode == "original" ? Math.Max(260, bmp.PixelWidth * _zoomScale) : targetW;
+                double? maxH = _imageFitMode == "contain" ? Math.Max(240, vpH * _zoomScale) : null;
+                _singleAndNovelPanel.Children.Add(MakeSingleImageControl(bmp, imgW, maxH, new Thickness(0, 10, 0, 10)));
+            }
 
             int pct = (int)Math.Round(((_currentPageIndex + 1.0) / total) * 100);
             _progressBar.Value = Math.Clamp(pct, 0, 100);
@@ -1237,7 +1377,7 @@ public class BookReaderV2Window : Window
         }, ct);
     }
 
-    private static Image MakeSingleImageControl(System.Windows.Media.Imaging.BitmapImage bmp, double maxW, Thickness margin)
+    private static Image MakeSingleImageControl(System.Windows.Media.Imaging.BitmapImage bmp, double maxW, double? maxH, Thickness margin)
     {
         var img = new Image
         {
@@ -1246,50 +1386,88 @@ public class BookReaderV2Window : Window
             Stretch = Stretch.Uniform,
             Margin = margin
         };
+        if (maxH.HasValue) img.MaxHeight = maxH.Value;
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         return img;
     }
 
-    private (string Bg, string Border, string Fg, string Label) GetNovelThemePalette() => _novelTheme switch
+    private static string NormalizeThemeKey(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
     {
-        "paper" => ("#F6F3EC", "#DDD6C9", "#24211E", "Pamuk Kağıt"),
-        "sepia" => ("#ECE2CE", "#D1C2A5", "#2E251B", "Sepya"),
-        "cinema" or "amoled" => ("#111111", "#262626", "#D8D3CA", "Sinema"),
-        _ => ("#171514", "#2E2A27", "#E3DDD3", "Espresso")
+        "paper" => "paper",
+        "sepia" => "sepia",
+        "cinema" or "amoled" => "cinema",
+        _ => "espresso"
     };
 
-    private void CycleNovelTheme()
+    private (string Bg, string Chrome, string Sidebar, string Border, string Fg, string Muted, string Label) GetReaderThemePalette() => NormalizeThemeKey(_novelTheme) switch
     {
-        _novelTheme = _novelTheme switch
-        {
-            "espresso" or "night" => "paper",
-            "paper" => "sepia",
-            "sepia" => "cinema",
-            _ => "espresso"
-        };
-        ApplyNovelTheme(_novelTheme);
-    }
+        "paper" => ("#F6F3EC", "#EBE5DA", "#EFEAE0", "#D5CCB9", "#24211E", "#6B635B", "Pamuk Kağıt"),
+        "sepia" => ("#ECE2CE", "#E1D4BB", "#E5D9C3", "#CBB99B", "#2E251B", "#6D5E4C", "Sepya"),
+        "cinema" => ("#0E0E0F", "#151517", "#121214", "#28282C", "#DFDCD6", "#8F8C86", "Sinema"),
+        _ => ("#171514", "#1E1B19", "#1B1917", "#2E2A27", "#E3DDD3", "#9A9086", "Espresso")
+    };
 
-    private void ApplyNovelTheme(string theme)
+    private void ApplyReaderTheme(string theme, bool showToast = true)
     {
-        _novelTheme = theme;
+        _novelTheme = NormalizeThemeKey(theme);
         _store.NovelTheme = _novelTheme;
         BookReaderEngine.SaveStore(_store);
-        var (bg, _, _, label) = GetNovelThemePalette();
+
+        var (bg, chrome, sidebar, border, fg, muted, label) = GetReaderThemePalette();
+        Background = MakeBrush(bg);
+        Foreground = MakeBrush(fg);
         _viewportHost.Background = MakeBrush(bg);
+        _welcomeDropZone.Background = MakeBrush(bg);
+        _toolbarHost.Background = MakeBrush(chrome);
+        _toolbarHost.BorderBrush = MakeBrush(border);
+        _bottomBar.Background = MakeBrush(chrome);
+        _bottomBar.BorderBrush = MakeBrush(border);
+        _libraryPanel.Background = MakeBrush(sidebar);
+        _libraryPanel.BorderBrush = MakeBrush(border);
+        _splitter.Background = MakeBrush(border);
+        _statusLbl.Foreground = MakeBrush(muted);
+
+        bool isLight = _novelTheme is "paper" or "sepia";
+        _librarySearchBox.Foreground = MakeBrush(isLight ? "#24211E" : "#E3DDD3");
+        _libraryTree.Foreground = MakeBrush(isLight ? "#2C2824" : "#D6CFC6");
+        _searchWrap.Background = MakeBrush(isLight ? "#FFFFFF" : "#161412");
+        _searchWrap.BorderBrush = MakeBrush(border);
+
+        if (_welcomeTitleTb != null) _welcomeTitleTb.Foreground = MakeBrush(fg);
+        if (_welcomeSubTb != null) _welcomeSubTb.Foreground = MakeBrush(muted);
+        if (_welcomeSectionTb != null) _welcomeSectionTb.Foreground = MakeBrush(muted);
+        if (_welcomeDivider != null) _welcomeDivider.Background = MakeBrush(border);
+
+        var iconFg = MakeBrush(isLight ? "#3B342E" : "#D6CFC6");
+        foreach (var ib in _chromeIconBtns)
+            if (!ReferenceEquals(ib, _bookmarkBtn)) ib.Foreground = iconFg;
+        UpdateBookmarkButton();
+
+        if (_webtoonPageGap > 0) ApplyWebtoonItemGap();
+        if (_welcomeDropZone.Visibility == Visibility.Visible) PopulateCoverShelf();
+        RefreshLibrary();
+
+        SyncAaStudioVisualStates();
         if (_session?.IsNovel == true && _session.NovelText != null)
+            ReRenderNovelPreservingScroll();
+
+        if (showToast) ShowZenToast("Tema: " + label);
+    }
+
+    private void ReRenderNovelPreservingScroll()
+    {
+        if (_session?.IsNovel != true || _session.NovelText == null) return;
+        double prevRatio = _singleAndNovelScroll.ScrollableHeight > 0
+            ? _singleAndNovelScroll.VerticalOffset / _singleAndNovelScroll.ScrollableHeight
+            : 0;
+        RenderNovel(_session.NovelText);
+        var sessionRef = _session;
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            double prevRatio = _singleAndNovelScroll.ScrollableHeight > 0
-                ? _singleAndNovelScroll.VerticalOffset / _singleAndNovelScroll.ScrollableHeight
-                : 0;
-            RenderNovel(_session.NovelText);
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-            {
-                if (_singleAndNovelScroll.ScrollableHeight > 0)
-                    _singleAndNovelScroll.ScrollToVerticalOffset(_singleAndNovelScroll.ScrollableHeight * prevRatio);
-            });
-        }
-        ShowZenToast("Tema: " + label);
+            if (!ReferenceEquals(_session, sessionRef)) return;
+            if (_singleAndNovelScroll.ScrollableHeight > 0)
+                _singleAndNovelScroll.ScrollToVerticalOffset(_singleAndNovelScroll.ScrollableHeight * prevRatio);
+        });
     }
 
     private void RenderNovel(string rawText)
@@ -1298,24 +1476,31 @@ public class BookReaderV2Window : Window
         _novelParagraphBlocks.Clear();
         _lastNovelSearchIndex = -1;
 
-        var (bg, _, fg, label) = GetNovelThemePalette();
-        _novelThemeBtn.Content = "Tema: " + label;
+        var (bg, _, _, _, fg, _, _) = GetReaderThemePalette();
         _viewportHost.Background = MakeBrush(bg);
 
-        double fontPt = Math.Max(13, 17.5 * _zoomScale);
-        double maxW = Math.Clamp((_store.NovelMaxWidth <= 0 ? 740 : _store.NovelMaxWidth) * Math.Max(0.85, Math.Min(1.25, _zoomScale)), 480, 1080);
-        double lineMul = Math.Clamp(_store.NovelLineHeight <= 0 ? 1.72 : _store.NovelLineHeight, 1.35, 2.2);
+        double baseFont = Math.Clamp(_store.NovelFontSize <= 0 ? 17.5 : _store.NovelFontSize, 12, 30);
+        double fontPt = Math.Clamp(baseFont * _zoomScale, 11, 38);
+        double cfgW = Math.Clamp(_store.NovelMaxWidth <= 0 ? 740 : _store.NovelMaxWidth, 480, 1080);
+        double availW = _viewportHost.ActualWidth > 180 ? _viewportHost.ActualWidth - 48 : cfgW;
+        double maxW = Math.Max(320, Math.Min(cfgW, availW));
+        double lineMul = Math.Clamp(_store.NovelLineHeight <= 0 ? 1.72 : _store.NovelLineHeight, 1.3, 2.2);
         var fgBrush = MakeBrush(fg);
         var ff = new FontFamily(string.IsNullOrWhiteSpace(_store.NovelFontFamily) ? "Georgia, Cambria" : _store.NovelFontFamily);
 
-        // Editorial FlowDocument inside ReadOnly RichTextBox: selectable text, copy, highlight, translate, zero card prison!
+        var savedHighlights = (_session != null && _store.Highlights.TryGetValue(_session.SourcePath, out var hlList))
+            ? hlList
+            : null;
+        var hlBgBrush = new SolidColorBrush(Color.FromArgb(68, 200, 109, 68));
+        hlBgBrush.Freeze();
+
         var doc = new FlowDocument
         {
             FontFamily = ff,
             FontSize = fontPt,
             Foreground = fgBrush,
             Background = Brushes.Transparent,
-            PagePadding = new Thickness(32, 42, 32, 80),
+            PagePadding = new Thickness(28, 40, 28, 84),
             TextAlignment = _store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left
         };
 
@@ -1326,16 +1511,28 @@ public class BookReaderV2Window : Window
             if (string.IsNullOrEmpty(trimmed)) continue;
 
             bool isDivider = trimmed.StartsWith("────");
-            var p = new Paragraph(new Run(trimmed))
+            var p = new Paragraph
             {
                 LineHeight = fontPt * lineMul,
                 Margin = new Thickness(0, 0, 0, Math.Round(fontPt * 0.78)),
                 TextAlignment = isDivider ? TextAlignment.Center : (_store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left)
             };
-            if (isDivider) p.Foreground = MakeBrush("#8E857B");
+
+            if (isDivider)
+            {
+                p.Inlines.Add(new Run(trimmed) { Foreground = MakeBrush("#8E857B") });
+            }
+            else if (savedHighlights is { Count: > 0 })
+            {
+                AppendParagraphWithHighlights(p, trimmed, savedHighlights, hlBgBrush);
+            }
+            else
+            {
+                p.Inlines.Add(new Run(trimmed));
+            }
             doc.Blocks.Add(p);
 
-            // Keep lightweight mirror for Ctrl+F search
+            // Keep lightweight mirror for Ctrl+F search & TOC jump
             _novelParagraphBlocks.Add(new TextBlock { Text = trimmed, Tag = p });
         }
 
@@ -1351,6 +1548,8 @@ public class BookReaderV2Window : Window
             SelectionBrush = MakeBrush("#C86D44"),
             SelectionOpacity = 0.35
         };
+        // Forward wheel events so smooth scrolling & Ctrl+Wheel zoom work cleanly over the novel!
+        rtb.PreviewMouseWheel += OnSmoothWheelScroll;
 
         // Editorial Selection Context Menu: Copy, Highlight, Dictionary/Translate, Read Aloud
         var cm = new ContextMenu();
@@ -1362,14 +1561,16 @@ public class BookReaderV2Window : Window
             if (rtb.Selection.IsEmpty || _session == null) return;
             var txt = rtb.Selection.Text.Trim();
             if (string.IsNullOrEmpty(txt)) return;
-            rtb.Selection.ApplyPropertyValue(TextElement.BackgroundProperty, new SolidColorBrush(Color.FromArgb(65, 200, 109, 68)));
+            rtb.Selection.ApplyPropertyValue(TextElement.BackgroundProperty, hlBgBrush);
             if (!_store.Highlights.TryGetValue(_session.SourcePath, out var list))
             {
                 list = [];
                 _store.Highlights[_session.SourcePath] = list;
             }
-            list.Add(new BookHighlightRecord { Text = txt, CreatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+            if (!list.Any(x => x.Text.Equals(txt, StringComparison.OrdinalIgnoreCase)))
+                list.Add(new BookHighlightRecord { Text = txt, CreatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
             BookReaderEngine.SaveStore(_store);
+            SyncAaStudioVisualStates();
             ShowZenToast("Vurgu kaydedildi");
         };
         var miDict = new MenuItem { Header = "Sözlük / Çevir" };
@@ -1399,6 +1600,35 @@ public class BookReaderV2Window : Window
         int estMin = Math.Max(1, (int)Math.Ceiling(wordCount / 220.0));
         _statusLbl.Text = $"{_session?.DisplayName}  •  {wordCount:N0} kelime (~{estMin} dk)";
         UpdateBookmarkButton();
+    }
+
+    private static void AppendParagraphWithHighlights(Paragraph p, string text, List<BookHighlightRecord> highlights, Brush hlBg)
+    {
+        int pos = 0;
+        while (pos < text.Length)
+        {
+            int bestIdx = -1;
+            int bestLen = 0;
+            foreach (var h in highlights)
+            {
+                if (string.IsNullOrWhiteSpace(h.Text) || h.Text.Length < 2) continue;
+                int idx = text.IndexOf(h.Text, pos, StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0 && (bestIdx < 0 || idx < bestIdx))
+                {
+                    bestIdx = idx;
+                    bestLen = h.Text.Length;
+                }
+            }
+            if (bestIdx < 0)
+            {
+                p.Inlines.Add(new Run(text[pos..]));
+                break;
+            }
+            if (bestIdx > pos)
+                p.Inlines.Add(new Run(text[pos..bestIdx]));
+            p.Inlines.Add(new Run(text.Substring(bestIdx, bestLen)) { Background = hlBg });
+            pos = bestIdx + bestLen;
+        }
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -1627,17 +1857,22 @@ public class BookReaderV2Window : Window
 
     private void ToggleAutoScroll()
     {
+        if (!_autoScrolling && _session == null)
+        {
+            ShowZenToast("Önce bir kitap veya bölüm açın");
+            return;
+        }
         _autoScrolling = !_autoScrolling;
-        _autoScrollBtn.Content = _autoScrolling ? $"⏸ Oto ({_autoScrollSpeed:0.0}x)" : "⏬ Oto-Kaydır";
-        _autoScrollBtn.Background = _autoScrolling ? MakeBrush("#312E81") : (Brush)Application.Current.Resources["SurfaceBrush"];
+        _pagedAutoScrollAccumSec = 0;
+        SyncAaStudioVisualStates();
         if (_autoScrolling)
         {
             EnsureRenderLoopHooked();
-            if (_focusMode) ShowZenToast($"⏬ Otomatik Kaydırma Açık (Hız: {_autoScrollSpeed:0.0}x)");
+            ShowZenToast($"Otomatik Kaydırma Açık ({_autoScrollSpeed:0.0}x)");
         }
-        else if (_focusMode)
+        else
         {
-            ShowZenToast("⏸ Otomatik Kaydırma Durduruldu");
+            ShowZenToast("Otomatik Kaydırma Durduruldu");
         }
     }
 
@@ -1658,9 +1893,9 @@ public class BookReaderV2Window : Window
             _autoSpeedSlider.Value = clamped;
         _autoSpeedLbl.Text = $"{clamped:0.0}x";
         if (_autoScrolling)
-            _autoScrollBtn.Content = $"⏸ Oto ({clamped:0.0}x)";
+            _autoScrollBtn.Content = $"Durdur ({clamped:0.0}x)";
         if (showToast)
-            ShowZenToast($"⏬ Oto-Kaydırma Hızı: {clamped:0.0}x");
+            ShowZenToast($"Oto-Kaydırma Hızı: {clamped:0.0}x");
     }
 
     private void EnsureRenderLoopHooked()
@@ -1689,6 +1924,22 @@ public class BookReaderV2Window : Window
         {
             _smoothScrollVelocity = 0;
             if (!_autoScrolling) UnhookRenderLoop();
+            return;
+        }
+
+        // In Single/Double Page mode with no vertical overflow, auto-advance pages smoothly on timer!
+        if (_autoScrolling && _session is { IsNovel: false } && _mode != BookReadingMode.Webtoon && sv.ScrollableHeight <= 4)
+        {
+            double pageIntervalSec = Math.Clamp(12.0 - (_autoScrollSpeed * 0.95), 1.5, 11.5);
+            _pagedAutoScrollAccumSec += dt;
+            if (_pagedAutoScrollAccumSec >= pageIntervalSec)
+            {
+                _pagedAutoScrollAccumSec = 0;
+                int before = _currentPageIndex;
+                StepPage(+1);
+                if (_currentPageIndex == before)
+                    ToggleAutoScroll();
+            }
             return;
         }
 
@@ -1760,6 +2011,7 @@ public class BookReaderV2Window : Window
             ? Math.Clamp(sv.VerticalOffset / sv.ScrollableHeight, 0, 1)
             : 0;
         int approx = Math.Clamp((int)Math.Round(ratio * (_webtoonPages.Count - 1)) + 1, 1, _webtoonPages.Count);
+        _currentPageIndex = approx - 1;
         int pct = (int)Math.Round(ratio * 100);
         _progressBar.Value = pct;
         _statusLbl.Text = $"{_session.DisplayName}  •  Sayfa {approx} / {_webtoonPages.Count} (Webtoon • %{pct})";
@@ -1768,27 +2020,62 @@ public class BookReaderV2Window : Window
     private double ComputeTargetPageWidth()
     {
         double vpW = _viewportHost.ActualWidth > 120 ? _viewportHost.ActualWidth - 40 : 920;
-        double baseW = Math.Min(920, Math.Max(360, vpW));
+        double baseW = _imageFitMode == "width"
+            ? Math.Max(360, vpW * 0.94)
+            : Math.Min(920, Math.Max(360, vpW));
         return Math.Max(260, baseW * _zoomScale);
     }
 
-    private void ApplyZoom(double newScale)
+    private void SetZoomImmediate(double newScale)
+    {
+        _zoomScale = Math.Clamp(newScale, 0.4, 2.0);
+        _suppressZoomEvent = true;
+        _zoomSlider.Value = _zoomScale;
+        _suppressZoomEvent = false;
+        _zoomLbl.Text = $"%{(int)Math.Round(_zoomScale * 100)}";
+        ApplyZoomCommit();
+    }
+
+    private void OnZoomSliderChanged(double newScale)
     {
         _zoomScale = Math.Clamp(newScale, 0.4, 2.0);
         _zoomLbl.Text = $"%{(int)Math.Round(_zoomScale * 100)}";
-        _store.PreferredZoom = _zoomScale;
+        _zoomApplyTimer.Stop();
+        _zoomApplyTimer.Start();
+    }
 
+    private void ApplyZoomCommit()
+    {
+        _store.PreferredZoom = Math.Round(_zoomScale, 3);
+        BookReaderEngine.SaveStore(_store);
+        ReflowCurrentViewport();
+    }
+
+    private void ReflowCurrentViewport()
+    {
         if (_session == null) return;
         if (_session.IsNovel)
         {
-            RenderNovel(_session.NovelText ?? "");
+            ReRenderNovelPreservingScroll();
             return;
         }
 
         double targetW = ComputeTargetPageWidth();
         if (_mode == BookReadingMode.Webtoon)
         {
+            var sv = _webtoonScrollViewer;
+            double prevRatio = (sv != null && sv.ScrollableHeight > 0)
+                ? Math.Clamp(sv.VerticalOffset / sv.ScrollableHeight, 0, 1)
+                : 0;
             foreach (var vm in _webtoonPages) vm.DisplayWidth = targetW;
+            if (sv != null && prevRatio > 0.001)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                {
+                    if (_webtoonScrollViewer != null && _webtoonScrollViewer.ScrollableHeight > 0)
+                        _webtoonScrollViewer.ScrollToVerticalOffset(_webtoonScrollViewer.ScrollableHeight * prevRatio);
+                });
+            }
         }
         else
         {
@@ -1798,21 +2085,45 @@ public class BookReaderV2Window : Window
 
     private void CycleReadingMode()
     {
-        _mode = _mode switch
+        var next = _mode switch
         {
             BookReadingMode.Webtoon => BookReadingMode.SinglePage,
             BookReadingMode.SinglePage => BookReadingMode.DoublePage,
             _ => BookReadingMode.Webtoon
         };
-        _modeBtn.Content = ModeButtonText(_mode);
-        _rtlBtn.Visibility = _mode == BookReadingMode.DoublePage ? Visibility.Visible : Visibility.Collapsed;
-        _coverOffsetBtn.Visibility = _mode == BookReadingMode.DoublePage ? Visibility.Visible : Visibility.Collapsed;
+        SwitchReadingMode(next);
+    }
+
+    private void SwitchReadingMode(BookReadingMode newMode)
+    {
+        if (_mode == newMode)
+        {
+            SyncAaStudioVisualStates();
+            return;
+        }
+        // Snapshot current page before switching
+        int keepPage = _currentPageIndex;
+        if (_session != null && !_session.IsNovel && _mode == BookReadingMode.Webtoon && _webtoonPages.Count > 0 && _webtoonScrollViewer is { ScrollableHeight: > 0 } wsv)
+        {
+            double r = Math.Clamp(wsv.VerticalOffset / wsv.ScrollableHeight, 0, 1);
+            keepPage = Math.Clamp((int)Math.Round(r * (_webtoonPages.Count - 1)), 0, _webtoonPages.Count - 1);
+        }
+
+        _mode = newMode;
         _store.PreferredMode = _mode.ToString();
         BookReaderEngine.SaveStore(_store);
+        SyncAaStudioVisualStates();
 
         if (_session != null && !_session.IsNovel)
-            _ = RenderCurrentImageModeAsync(startFromTop: false, saved: null, ct: _chapterCts?.Token ?? CancellationToken.None);
-        if (_focusMode) ShowZenToast($"Mod: {ModeButtonText(_mode)}");
+        {
+            _currentPageIndex = Math.Clamp(keepPage, 0, Math.Max(0, _session.PageEntries.Count - 1));
+            double ratio = _session.PageEntries.Count > 1
+                ? (double)_currentPageIndex / (_session.PageEntries.Count - 1)
+                : 0;
+            var syntheticSaved = new BookProgressRecord { Page = _currentPageIndex, ScrollRatio = ratio };
+            _ = RenderCurrentImageModeAsync(startFromTop: false, saved: syntheticSaved, ct: _chapterCts?.Token ?? CancellationToken.None);
+        }
+        ShowZenToast($"Okuma Modu: {ModeButtonText(_mode)}");
     }
 
     private void ToggleMangaRtl()
@@ -1820,10 +2131,10 @@ public class BookReaderV2Window : Window
         _mangaRtl = !_mangaRtl;
         _store.MangaRtl = _mangaRtl;
         BookReaderEngine.SaveStore(_store);
-        _rtlBtn.Content = _mangaRtl ? "⇄ RTL" : "⇄ LTR";
+        SyncAaStudioVisualStates();
         if (_session != null && !_session.IsNovel && _mode == BookReadingMode.DoublePage)
             _ = RenderSingleOrDoublePageAsync(_chapterCts?.Token ?? CancellationToken.None);
-        ShowZenToast(_mangaRtl ? "⇄ Manga Okuma Yönü: Sağdan Sola (RTL)" : "⇄ Okuma Yönü: Soldan Sağa (LTR)");
+        ShowZenToast(_mangaRtl ? "Manga Okuma Yönü: Sağdan Sola (RTL)" : "Okuma Yönü: Soldan Sağa (LTR)");
     }
 
     private void ToggleCoverOffset()
@@ -1831,37 +2142,102 @@ public class BookReaderV2Window : Window
         _coverOffset = !_coverOffset;
         _store.CoverPageOffset = _coverOffset;
         BookReaderEngine.SaveStore(_store);
-        _coverOffsetBtn.Content = _coverOffset ? "📘 Kapak: Tek" : "📘 Kapak: Çift";
+        SyncAaStudioVisualStates();
         if (_session != null && !_session.IsNovel && _mode == BookReadingMode.DoublePage)
         {
             if (_coverOffset && _currentPageIndex > 0 && _currentPageIndex % 2 == 0) _currentPageIndex--;
             _ = RenderSingleOrDoublePageAsync(_chapterCts?.Token ?? CancellationToken.None);
         }
-        ShowZenToast(_coverOffset ? "📘 Kapak Sayfası: 1. Sayfa Tek (2-3, 4-5)" : "📘 Kapak Sayfası: Standart Çift (1-2, 3-4)");
+        ShowZenToast(_coverOffset ? "Kapak: 1. Sayfa Tek (2-3, 4-5)" : "Kapak: Standart Çift (1-2, 3-4)");
+    }
+
+    private void CycleImageFitMode()
+    {
+        _imageFitMode = _imageFitMode switch
+        {
+            "width" => "contain",
+            "contain" => "original",
+            _ => "width"
+        };
+        _store.ImageFitMode = _imageFitMode;
+        BookReaderEngine.SaveStore(_store);
+        SyncAaStudioVisualStates();
+        ReflowCurrentViewport();
+        ShowZenToast($"Sığdırma: {FitModeLabel(_imageFitMode)}");
+    }
+
+    private static string FitModeLabel(string f) => f switch
+    {
+        "contain" => "Ekrana Sığdır",
+        "original" => "Orijinal (1:1)",
+        _ => "Genişliğe Sığdır"
+    };
+
+    private void ToggleWebtoonPageGap()
+    {
+        _webtoonPageGap = _webtoonPageGap == 0 ? 10 : 0;
+        _store.WebtoonPageGap = _webtoonPageGap;
+        BookReaderEngine.SaveStore(_store);
+        SyncAaStudioVisualStates();
+        ApplyWebtoonItemGap();
+        ShowZenToast(_webtoonPageGap == 0 ? "Sayfa Boşluğu: 0px (Kesintisiz)" : "Sayfa Boşluğu: 10px (Ayrık)");
+    }
+
+    private void ApplyWebtoonItemGap()
+    {
+        var itemGrid = new FrameworkElementFactory(typeof(Grid));
+        itemGrid.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        itemGrid.SetBinding(FrameworkElement.MinHeightProperty, new Binding(nameof(BookPageViewModel.PlaceholderHeight)));
+        itemGrid.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(BookPageViewModel.DisplayWidth)));
+        itemGrid.SetValue(Panel.BackgroundProperty, Brushes.Transparent);
+        itemGrid.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+        itemGrid.SetValue(FrameworkElement.UseLayoutRoundingProperty, true);
+        itemGrid.SetValue(FrameworkElement.MarginProperty, _webtoonPageGap == 0 ? new Thickness(0, 0, 0, -1) : new Thickness(0, 0, 0, _webtoonPageGap));
+        itemGrid.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler(OnPageContainerRealized));
+
+        var imgFactory = new FrameworkElementFactory(typeof(Image));
+        imgFactory.SetBinding(Image.SourceProperty, new Binding(nameof(BookPageViewModel.Image)));
+        imgFactory.SetBinding(FrameworkElement.WidthProperty, new Binding(nameof(BookPageViewModel.DisplayWidth)));
+        imgFactory.SetBinding(FrameworkElement.HeightProperty, new Binding(nameof(BookPageViewModel.ExactRenderHeight)));
+        imgFactory.SetValue(Image.StretchProperty, Stretch.Fill);
+        imgFactory.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);
+        imgFactory.SetValue(RenderOptions.BitmapScalingModeProperty, BitmapScalingMode.HighQuality);
+        imgFactory.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+        imgFactory.SetValue(FrameworkElement.UseLayoutRoundingProperty, true);
+        imgFactory.SetValue(FrameworkElement.MarginProperty, new Thickness(0));
+        itemGrid.AppendChild(imgFactory);
+
+        _webtoonList.ItemTemplate = new DataTemplate(typeof(BookPageViewModel)) { VisualTree = itemGrid };
     }
 
     private void CycleEyeCareFilter()
     {
-        _eyeCareFilter = _eyeCareFilter switch
+        var next = _eyeCareFilter switch
         {
             "none" => "sepia",
             "sepia" => "dim",
             "dim" => "amber",
             _ => "none"
         };
+        SetEyeCareFilter(next);
+    }
+
+    private void SetEyeCareFilter(string filter)
+    {
+        _eyeCareFilter = filter;
         _store.EyeCareFilter = _eyeCareFilter;
         BookReaderEngine.SaveStore(_store);
-        _eyeCareBtn.Content = EyeCareButtonText(_eyeCareFilter);
         ApplyEyeCareOverlay();
-        ShowZenToast($"🎨 Göz Koruma Filtresi: {EyeCareButtonText(_eyeCareFilter)}");
+        SyncAaStudioVisualStates();
+        ShowZenToast($"Göz Koruma: {EyeCareButtonText(_eyeCareFilter)}");
     }
 
     private static string EyeCareButtonText(string f) => f switch
     {
-        "sepia" => "🎨 Sepya",
-        "dim" => "🎨 Gece",
-        "amber" => "🎨 Kehribar",
-        _ => "🎨 Normal"
+        "sepia" => "Sepya",
+        "dim" => "Kısık",
+        "amber" => "Kehribar",
+        _ => "Normal"
     };
 
     private void ApplyEyeCareOverlay()
@@ -1888,18 +2264,82 @@ public class BookReaderV2Window : Window
 
     private static string ModeButtonText(BookReadingMode mode) => mode switch
     {
-        BookReadingMode.Webtoon => "📜 Webtoon",
-        BookReadingMode.SinglePage => "📄 Tek Sayfa",
-        BookReadingMode.DoublePage => "📖 Çift Sayfa",
-        _ => "📜 Webtoon"
+        BookReadingMode.Webtoon => "Webtoon",
+        BookReadingMode.SinglePage => "Tek Sayfa",
+        BookReadingMode.DoublePage => "Çift Sayfa",
+        _ => "Webtoon"
     };
+
+    private void ReturnToLibraryHome()
+    {
+        CloseAaPopover();
+        StopTts();
+        if (_autoScrolling) ToggleAutoScroll();
+        SaveCurrentProgress();
+        _chapterCts?.Cancel();
+        _preloadCts?.Cancel();
+        _session?.Dispose();
+        _session = null;
+        _webtoonPages.Clear();
+        _singleAndNovelPanel.Children.Clear();
+        _webtoonList.Visibility = Visibility.Collapsed;
+        _singleAndNovelScroll.Visibility = Visibility.Collapsed;
+        _prevChBtn.Visibility = Visibility.Collapsed;
+        _chapterCombo.Visibility = Visibility.Collapsed;
+        _nextChBtn.Visibility = Visibility.Collapsed;
+        _prevPageBtn.Visibility = Visibility.Collapsed;
+        _nextPageBtn.Visibility = Visibility.Collapsed;
+        _preloadLbl.Text = "";
+        _progressBar.Value = 0;
+        _statusLbl.Text = "Aether Reader hazır — Bir kitap veya seri seçin.";
+        Title = "Aether Reader";
+        _welcomeDropZone.Visibility = Visibility.Visible;
+        PopulateCoverShelf();
+        RefreshLibrary();
+        UpdateBookmarkButton();
+        SyncAaStudioVisualStates();
+    }
+
+    private void OnPagedViewportClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_session == null || _session.IsNovel || _mode == BookReadingMode.Webtoon) return;
+        if (_aaBackdrop.Visibility == Visibility.Visible) return;
+        double x = e.GetPosition(_viewportHost).X;
+        double w = _viewportHost.ActualWidth;
+        if (w <= 100) return;
+        if (x < w * 0.22)
+        {
+            StepPage(_mode == BookReadingMode.DoublePage && _mangaRtl ? +1 : -1);
+            e.Handled = true;
+        }
+        else if (x > w * 0.78)
+        {
+            StepPage(_mode == BookReadingMode.DoublePage && _mangaRtl ? -1 : +1);
+            e.Handled = true;
+        }
+    }
+
+    private void OnReaderMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.XButton1)
+        {
+            if (_session is { IsNovel: false } && _mode != BookReadingMode.Webtoon) StepPage(-1);
+            else OpenSibling(-1);
+            e.Handled = true;
+        }
+        else if (e.ChangedButton == MouseButton.XButton2)
+        {
+            if (_session is { IsNovel: false } && _mode != BookReadingMode.Webtoon) StepPage(+1);
+            else OpenSibling(+1);
+            e.Handled = true;
+        }
+    }
 
     private void UpdatePageNavVisibility()
     {
         bool paged = _session != null && !_session.IsNovel && _mode != BookReadingMode.Webtoon;
         _prevPageBtn.Visibility = paged ? Visibility.Visible : Visibility.Collapsed;
         _nextPageBtn.Visibility = paged ? Visibility.Visible : Visibility.Collapsed;
-        _novelThemeBtn.Visibility = _session?.IsNovel == true ? Visibility.Visible : Visibility.Collapsed;
         UpdateBookmarkButton();
         if (paged && _session != null)
         {
@@ -1981,7 +2421,7 @@ public class BookReaderV2Window : Window
             _singleAndNovelScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
             WindowStyle = WindowStyle.None;
             WindowState = WindowState.Maximized;
-            ShowZenToast("🌙 Odak Okuma Modu  •  Çıkmak için ESC  •  Bölüm: [ / ] veya Ctrl+←/→");
+            ShowZenToast("Odak Okuma Modu  •  Çıkmak için ESC  •  Bölüm: [ / ] veya Ctrl+←/→");
         }
         else
         {
@@ -2049,6 +2489,10 @@ public class BookReaderV2Window : Window
             case Key.F11:
             case Key.F:
                 ToggleFocusMode();
+                e.Handled = true;
+                break;
+            case Key.Escape when _aaBackdrop.Visibility == Visibility.Visible:
+                CloseAaPopover();
                 e.Handled = true;
                 break;
             case Key.Escape when _focusMode:
@@ -2196,19 +2640,31 @@ public class BookReaderV2Window : Window
                     FontWeight = FontWeights.SemiBold,
                     IsExpanded = true
                 };
+                bool isLightLib = NormalizeThemeKey(_novelTheme) is "paper" or "sepia";
+                var recItemFg = MakeBrush(isLightLib ? "#24211E" : "#D6CFC6");
                 foreach (var kv in recent)
                 {
-                    string badge = BookReaderEngine.FormatProgressBadge(_store, kv.Key);
-                    string name = CleanDisplayName(Path.GetFileNameWithoutExtension(kv.Key));
-                    if (string.IsNullOrWhiteSpace(name)) name = CleanDisplayName(Path.GetFileName(kv.Key));
-                    recentRoot.Items.Add(new TreeViewItem
+                    var itemPath = kv.Key;
+                    string badge = BookReaderEngine.FormatProgressBadge(_store, itemPath);
+                    string name = CleanDisplayName(Path.GetFileNameWithoutExtension(itemPath));
+                    if (string.IsNullOrWhiteSpace(name)) name = CleanDisplayName(Path.GetFileName(itemPath));
+                    var rItem = new TreeViewItem
                     {
                         Header = $"{name}{badge}",
-                        Tag = kv.Key,
-                        ToolTip = kv.Key,
-                        Foreground = MakeBrush("#D6CFC6"),
+                        Tag = itemPath,
+                        ToolTip = itemPath,
+                        Foreground = recItemFg,
                         FontWeight = FontWeights.Normal
-                    });
+                    };
+                    rItem.MouseLeftButtonUp += (_, me) =>
+                    {
+                        if (rItem.IsSelected && (_session == null || !_session.SourcePath.Equals(itemPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _ = OpenSourceAsync(itemPath);
+                            me.Handled = true;
+                        }
+                    };
+                    recentRoot.Items.Add(rItem);
                 }
                 _libraryTree.Items.Add(recentRoot);
             }
@@ -2242,15 +2698,28 @@ public class BookReaderV2Window : Window
 
     private TreeViewItem BuildTreeViewItem(LibraryNodeItem node, bool expand)
     {
+        bool isLight = NormalizeThemeKey(_novelTheme) is "paper" or "sepia";
         var tvi = new TreeViewItem
         {
             Header = node.Label,
             Tag = node.IsReadable ? node.FullPath : null,
             ToolTip = node.FullPath,
-            Foreground = node.IsReadable ? MakeBrush("#E2E8F0") : MakeBrush("#94A3B8"),
+            Foreground = node.IsReadable ? MakeBrush(isLight ? "#24211E" : "#E3DDD3") : MakeBrush(isLight ? "#6B635B" : "#9A9086"),
             FontWeight = node.IsReadable ? FontWeights.Normal : FontWeights.SemiBold,
             IsExpanded = expand
         };
+        if (node.IsReadable && !string.IsNullOrWhiteSpace(node.FullPath))
+        {
+            var openPath = node.FullPath;
+            tvi.MouseLeftButtonUp += (_, me) =>
+            {
+                if (tvi.IsSelected && (_session == null || !_session.SourcePath.Equals(openPath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _ = OpenSourceAsync(openPath);
+                    me.Handled = true;
+                }
+            };
+        }
         if (!string.IsNullOrWhiteSpace(node.FullPath))
         {
             var path = node.FullPath;
@@ -2309,7 +2778,7 @@ public class BookReaderV2Window : Window
             if (string.IsNullOrWhiteSpace(stem)) stem = Path.GetFileName(last);
             if (stem.Length > 20) stem = stem[..20] + "…";
             int pct = _store.Books.TryGetValue(last, out var rec) ? rec.Percent : 0;
-            _resumeBtn.Content = pct > 0 ? $"▶ Devam: {stem} (%{pct})" : $"▶ Devam: {stem}";
+            _resumeBtn.Content = pct > 0 ? $"Devam: {stem} (%{pct})" : $"Devam: {stem}";
             _resumeBtn.ToolTip = $"Kaldığın yerden devam et: {last}";
             _resumeBtn.Visibility = Visibility.Visible;
         }
@@ -2372,13 +2841,13 @@ public class BookReaderV2Window : Window
     {
         var dlg = new Window
         {
-            Title = "Book Reader V2 — Kontrol Tuşları & Kısayollar",
+            Title = "Aether Reader — Kontrol Tuşları & Kısayollar",
             Owner = this,
             Width = 560,
             Height = 520,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = MakeBrush("#0B0E17"),
-            Foreground = Brushes.White,
+            Background = MakeBrush("#141210"),
+            Foreground = MakeBrush("#EAE4DC"),
             ResizeMode = ResizeMode.NoResize
         };
 
@@ -2418,21 +2887,21 @@ public class BookReaderV2Window : Window
         };
 
         var body = new StackPanel { Margin = new Thickness(18, 14, 18, 16) };
-        body.Children.Add(new TextBlock { Text = "⌨ Book Reader V2 — Kontrol Tuşları", FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 12) });
+        body.Children.Add(new TextBlock { Text = "Aether Reader — Kontrol Tuşları", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = MakeBrush("#EAE4DC"), Margin = new Thickness(0, 0, 0, 12) });
 
         foreach (var (secTitle, rows) in sections)
         {
             var card = new Border
             {
-                Background = MakeBrush("#131826"),
-                BorderBrush = MakeBrush("#242D44"),
+                Background = MakeBrush("#1A1715"),
+                BorderBrush = MakeBrush("#2E2925"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(12, 10, 12, 10),
                 Margin = new Thickness(0, 0, 0, 10)
             };
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = secTitle, FontWeight = FontWeights.Bold, FontSize = 12.5, Foreground = MakeBrush("#A5B4FC"), Margin = new Thickness(0, 0, 0, 6) });
+            sp.Children.Add(new TextBlock { Text = secTitle, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = MakeBrush("#C86D44"), Margin = new Thickness(0, 0, 0, 6) });
             foreach (var (key, desc) in rows)
             {
                 var row = new Grid { Margin = new Thickness(0, 2, 0, 2) };
@@ -2441,17 +2910,17 @@ public class BookReaderV2Window : Window
 
                 var pill = new Border
                 {
-                    Background = MakeBrush("#1E293B"),
-                    BorderBrush = MakeBrush("#334155"),
+                    Background = MakeBrush("#24201D"),
+                    BorderBrush = MakeBrush("#3A332E"),
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(7, 2, 7, 2),
                     HorizontalAlignment = HorizontalAlignment.Left,
-                    Child = new TextBlock { Text = key, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = MakeBrush("#93C5FD") }
+                    Child = new TextBlock { Text = key, FontFamily = new FontFamily("Consolas"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = MakeBrush("#E2A88B") }
                 };
                 row.Children.Add(pill);
 
-                var d = new TextBlock { Text = desc, FontSize = 12, Foreground = MakeBrush("#CBD5E1"), VerticalAlignment = VerticalAlignment.Center };
+                var d = new TextBlock { Text = desc, FontSize = 12, Foreground = MakeBrush("#C7BFB5"), VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(d, 1);
                 row.Children.Add(d);
                 sp.Children.Add(row);
@@ -2470,13 +2939,21 @@ public class BookReaderV2Window : Window
 
     private void UpdateBookmarkButton()
     {
+        bool isLightBm = NormalizeThemeKey(_novelTheme) is "paper" or "sepia";
+        var normalBmFg = MakeBrush(isLightBm ? "#3B342E" : "#D6CFC6");
         if (_session == null)
         {
-            _bookmarkBtn.Content = "★";
+            _bookmarkBtn.Content = "\uE728";
+            _bookmarkBtn.Foreground = normalBmFg;
+            _bookmarkBtn.ToolTip = "Yer İmleri (Ctrl+D)";
             return;
         }
         int cnt = _store.Bookmarks.TryGetValue(_session.SourcePath, out var list) ? list.Count : 0;
-        _bookmarkBtn.Content = cnt > 0 ? $"★ {cnt}" : "★";
+        _bookmarkBtn.Content = cnt > 0 ? "\uE735" : "\uE728";
+        _bookmarkBtn.Foreground = cnt > 0 ? MakeBrush("#C86D44") : normalBmFg;
+        _bookmarkBtn.ToolTip = cnt > 0
+            ? $"Yer İmleri ({cnt} kayıtlı) — Sol tık: liste • Ctrl+D: ekle/kaldır"
+            : "Yer İmleri — Sol tık: liste • Ctrl+D: ekle/kaldır";
     }
 
     private void ToggleCurrentBookmark()
@@ -2603,8 +3080,8 @@ public class BookReaderV2Window : Window
             Width = 340,
             Height = 148,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = MakeBrush("#0F131E"),
-            Foreground = Brushes.White,
+            Background = MakeBrush("#141210"),
+            Foreground = MakeBrush("#EAE4DC"),
             ResizeMode = ResizeMode.NoResize
         };
         var sp = new StackPanel { Margin = new Thickness(16, 14, 16, 14) };
@@ -2613,17 +3090,17 @@ public class BookReaderV2Window : Window
             Text = _session.IsNovel
                 ? "Gitmek istediğin yüzdeyi yaz (örn: %50):"
                 : $"Sayfa numarası (1 – {total}) veya yüzde (örn: %50):",
-            Foreground = MakeBrush("#CBD5E1"),
+            Foreground = MakeBrush("#B8AFA6"),
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 8)
         });
         var box = new TextBox
         {
             Text = _session.IsNovel ? "" : (_currentPageIndex + 1).ToString(),
-            Background = MakeBrush("#181E2E"),
-            Foreground = Brushes.White,
-            CaretBrush = Brushes.White,
-            BorderBrush = MakeBrush("#334155"),
+            Background = MakeBrush("#1E1B18"),
+            Foreground = MakeBrush("#EAE4DC"),
+            CaretBrush = MakeBrush("#EAE4DC"),
+            BorderBrush = MakeBrush("#36312C"),
             Padding = new Thickness(8, 6, 8, 6),
             FontSize = 13
         };
@@ -2672,25 +3149,25 @@ public class BookReaderV2Window : Window
             Width = 380,
             Height = 152,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = MakeBrush("#0F131E"),
-            Foreground = Brushes.White,
+            Background = MakeBrush("#141210"),
+            Foreground = MakeBrush("#EAE4DC"),
             ResizeMode = ResizeMode.NoResize
         };
         var sp = new StackPanel { Margin = new Thickness(16, 14, 16, 14) };
         var info = new TextBlock
         {
             Text = "Aranacak kelime veya cümle:",
-            Foreground = MakeBrush("#CBD5E1"),
+            Foreground = MakeBrush("#B8AFA6"),
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 8)
         };
         var box = new TextBox
         {
             Text = _lastNovelSearch,
-            Background = MakeBrush("#181E2E"),
-            Foreground = Brushes.White,
-            CaretBrush = Brushes.White,
-            BorderBrush = MakeBrush("#334155"),
+            Background = MakeBrush("#1E1B18"),
+            Foreground = MakeBrush("#EAE4DC"),
+            CaretBrush = MakeBrush("#EAE4DC"),
+            BorderBrush = MakeBrush("#36312C"),
             Padding = new Thickness(8, 6, 8, 6),
             FontSize = 13
         };
@@ -2762,6 +3239,8 @@ public class BookReaderV2Window : Window
         UnhookRenderLoop();
         _progressSaveTimer.Stop();
         _decodeDebounceTimer.Stop();
+        _resizeReflowTimer.Stop();
+        _zoomApplyTimer.Stop();
         _zenToastTimer.Stop();
         SaveCurrentProgress();
         _chapterCts?.Cancel();
@@ -2788,23 +3267,171 @@ public class BookReaderV2Window : Window
 
     private void ToggleAaPopover()
     {
-        _aaPopover.Visibility = _aaPopover.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (_aaBackdrop.Visibility == Visibility.Visible)
+            CloseAaPopover();
+        else
+        {
+            SyncAaStudioVisualStates();
+            _aaBackdrop.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void CloseAaPopover()
+    {
+        _aaBackdrop.Visibility = Visibility.Collapsed;
+    }
+
+    private static void SetPillActive(Button btn, bool active)
+    {
+        btn.Background = MakeBrush(active ? "#332219" : "#24201D");
+        btn.BorderBrush = MakeBrush(active ? "#C86D44" : "#36312C");
+        btn.Foreground = MakeBrush(active ? "#F7DDD0" : "#E3DDD3");
+    }
+
+    private void SyncAaStudioVisualStates()
+    {
+        // 1. Themes
+        var activeTheme = NormalizeThemeKey(_novelTheme);
+        foreach (var kv in _themeSwatchBtns)
+        {
+            bool on = kv.Key.Equals(activeTheme, StringComparison.OrdinalIgnoreCase);
+            kv.Value.BorderBrush = MakeBrush(on ? "#C86D44" : "#4A433D");
+            kv.Value.BorderThickness = new Thickness(on ? 2 : 1);
+        }
+
+        // 2. Reading Mode & Image Controls
+        SetPillActive(_modeWebtoonBtn, _mode == BookReadingMode.Webtoon);
+        SetPillActive(_modeSingleBtn, _mode == BookReadingMode.SinglePage);
+        SetPillActive(_modeDoubleBtn, _mode == BookReadingMode.DoublePage);
+
+        bool isDouble = _mode == BookReadingMode.DoublePage;
+        _rtlBtn.Visibility = isDouble ? Visibility.Visible : Visibility.Collapsed;
+        _coverOffsetBtn.Visibility = isDouble ? Visibility.Visible : Visibility.Collapsed;
+        _rtlBtn.Content = _mangaRtl ? "Yön: RTL" : "Yön: LTR";
+        SetPillActive(_rtlBtn, _mangaRtl);
+        _coverOffsetBtn.Content = _coverOffset ? "Kapak: Tek" : "Kapak: Çift";
+        SetPillActive(_coverOffsetBtn, _coverOffset);
+
+        _autoCropBtn.Content = _store.AutoCropMargins ? "Kenar Kırpma: Açık" : "Kenar Kırpma: Kapalı";
+        SetPillActive(_autoCropBtn, _store.AutoCropMargins);
+
+        _fitModeBtn.Content = "Sığdır: " + FitModeLabel(_imageFitMode);
+        SetPillActive(_fitModeBtn, _imageFitMode != "width");
+
+        _gapBtn.Visibility = _mode == BookReadingMode.Webtoon ? Visibility.Visible : Visibility.Collapsed;
+        _gapBtn.Content = _webtoonPageGap == 0 ? "Boşluk: 0px" : "Boşluk: 10px";
+        SetPillActive(_gapBtn, _webtoonPageGap > 0);
+
+        // 3. Eye Care
+        foreach (var kv in _eyeCareBtns)
+            SetPillActive(kv.Value, kv.Key.Equals(_eyeCareFilter, StringComparison.OrdinalIgnoreCase));
+
+        // 4. Typography
+        var curFont = string.IsNullOrWhiteSpace(_store.NovelFontFamily) ? "Georgia" : _store.NovelFontFamily;
+        foreach (var kv in _fontBtns)
+            SetPillActive(kv.Value, curFont.StartsWith(kv.Key.Split(' ')[0], StringComparison.OrdinalIgnoreCase));
+
+        _fontSizeLbl.Text = $"{(int)Math.Round(_store.NovelFontSize)}px";
+
+        foreach (var kv in _lineHeightBtns)
+            SetPillActive(kv.Value, Math.Abs(_store.NovelLineHeight - kv.Key) < 0.08);
+
+        foreach (var kv in _widthBtns)
+            SetPillActive(kv.Value, Math.Abs(_store.NovelMaxWidth - kv.Key) < 35);
+
+        _justifyBtn.Content = _store.NovelJustify ? "Hiza: İki Yana" : "Hiza: Sola";
+        SetPillActive(_justifyBtn, _store.NovelJustify);
+
+        int hlCount = (_session != null && _store.Highlights.TryGetValue(_session.SourcePath, out var hls)) ? hls.Count : 0;
+        _highlightsBtn.Content = hlCount > 0 ? $"Vurgular ({hlCount})" : "Vurgular";
+
+        // 5. Auto-Scroll
+        _autoScrollBtn.Content = _autoScrolling ? $"Durdur ({_autoScrollSpeed:0.0}x)" : "Oto-Kaydır (A)";
+        SetPillActive(_autoScrollBtn, _autoScrolling);
+    }
+
+    private void AdjustNovelFontSize(double delta)
+    {
+        _store.NovelFontSize = Math.Clamp(Math.Round(_store.NovelFontSize + delta, 1), 12, 30);
+        BookReaderEngine.SaveStore(_store);
+        SyncAaStudioVisualStates();
+        ReRenderNovelPreservingScroll();
+    }
+
+    private void ResetReaderPreferences()
+    {
+        _store.NovelTheme = "espresso";
+        _store.PreferredMode = nameof(BookReadingMode.Webtoon);
+        _store.MangaRtl = false;
+        _store.CoverPageOffset = false;
+        _store.AutoCropMargins = false;
+        _store.ImageFitMode = "width";
+        _store.WebtoonPageGap = 0;
+        _store.EyeCareFilter = "none";
+        _store.NovelFontFamily = "Georgia";
+        _store.NovelFontSize = 17.5;
+        _store.NovelLineHeight = 1.72;
+        _store.NovelMaxWidth = 740;
+        _store.NovelJustify = true;
+        _store.PreferredZoom = 1.0;
+        _store.AutoScrollSpeed = 3.0;
+        BookReaderEngine.SaveStore(_store);
+
+        _mangaRtl = false;
+        _coverOffset = false;
+        _imageFitMode = "width";
+        _webtoonPageGap = 0;
+        _eyeCareFilter = "none";
+        ApplyEyeCareOverlay();
+        ApplyWebtoonItemGap();
+        SetAutoScrollSpeed(3.0, showToast: false);
+        ApplyReaderTheme("espresso", showToast: false);
+        SetZoomImmediate(1.0);
+        if (_session != null) _session.AutoCropMargins = false;
+        if (_mode != BookReadingMode.Webtoon) SwitchReadingMode(BookReadingMode.Webtoon);
+        SyncAaStudioVisualStates();
+        ShowZenToast("Okuma ayarları varsayılanlara sıfırlandı");
     }
 
     private Border BuildAaStudioPopover()
     {
         var panel = new StackPanel();
 
+        // Popover Header with Close button
+        var hdr = new DockPanel { Margin = new Thickness(0, 2, 0, 4) };
+        hdr.Children.Add(new TextBlock
+        {
+            Text = "Okuma & Tipografi Stüdyosu",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = MakeBrush("#EFE9E0"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var closeBtn = new Button
+        {
+            Content = "\uE711",
+            ToolTip = "Kapat (Esc)",
+            Style = (Style)Resources["EditorialIconButtonStyle"],
+            Foreground = MakeBrush("#D6CFC6"),
+            Width = 24,
+            Height = 24,
+            FontSize = 10.5
+        };
+        closeBtn.Click += (_, _) => CloseAaPopover();
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        hdr.Children.Add(closeBtn);
+        panel.Children.Add(hdr);
+
         TextBlock SecHdr(string t) => new()
         {
             Text = t,
-            FontSize = 10.5,
+            FontSize = 10,
             FontWeight = FontWeights.SemiBold,
             Foreground = MakeBrush("#8E857B"),
             Margin = new Thickness(0, 10, 0, 6)
         };
 
-        // 1. Theme Swatches (Warm Paper, Sepia, Espresso, Cinema)
+        // 1. Theme Swatches (Custom Rounded Style — zero Windows Aero rectangles!)
         panel.Children.Add(SecHdr("KAĞIT & TEMA"));
         var themeRow = new WrapPanel();
         (string Key, string Name, string Bg, string Fg)[] themes =
@@ -2812,8 +3439,9 @@ public class BookReaderV2Window : Window
             ("espresso", "Espresso", "#171514", "#E3DDD3"),
             ("paper", "Kağıt", "#F6F3EC", "#24211E"),
             ("sepia", "Sepya", "#ECE2CE", "#2E251B"),
-            ("cinema", "Sinema", "#111111", "#E5E5E5")
+            ("cinema", "Sinema", "#0E0E0F", "#E5E5E5")
         ];
+        _themeSwatchBtns.Clear();
         foreach (var th in themes)
         {
             var t = th;
@@ -2824,35 +3452,65 @@ public class BookReaderV2Window : Window
                 Foreground = MakeBrush(t.Fg),
                 BorderBrush = MakeBrush("#4A433D"),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 5, 10, 5),
+                Padding = new Thickness(11, 5, 11, 5),
                 Margin = new Thickness(0, 0, 6, 6),
                 FontSize = 11.5,
-                Cursor = Cursors.Hand
+                Style = (Style)Resources["ThemeSwatchStyle"]
             };
-            sw.Click += (_, _) => ApplyNovelTheme(t.Key);
+            sw.Click += (_, _) => ApplyReaderTheme(t.Key);
+            _themeSwatchBtns[t.Key] = sw;
             themeRow.Children.Add(sw);
         }
         panel.Children.Add(themeRow);
 
-        // 2. Reading Mode & Manga Controls
-        panel.Children.Add(SecHdr("OKUMA MODU & MANGA"));
+        // 2. Reading Mode & Manga / Image Controls
+        panel.Children.Add(SecHdr("OKUMA MODU & GÖRÜNTÜ"));
         var modeRow = new WrapPanel();
-        _modeBtn.Margin = new Thickness(0, 0, 6, 6);
-        _rtlBtn.Margin = new Thickness(0, 0, 6, 6);
-        _coverOffsetBtn.Margin = new Thickness(0, 0, 6, 6);
-        _autoCropBtn.Margin = new Thickness(0, 0, 6, 6);
-        _eyeCareBtn.Margin = new Thickness(0, 0, 6, 6);
-        modeRow.Children.Add(_modeBtn);
+        _modeWebtoonBtn.Margin = new Thickness(0, 0, 5, 6);
+        _modeSingleBtn.Margin = new Thickness(0, 0, 5, 6);
+        _modeDoubleBtn.Margin = new Thickness(0, 0, 5, 6);
+        _rtlBtn.Margin = new Thickness(0, 0, 5, 6);
+        _coverOffsetBtn.Margin = new Thickness(0, 0, 5, 6);
+        _autoCropBtn.Margin = new Thickness(0, 0, 5, 6);
+        _fitModeBtn.Margin = new Thickness(0, 0, 5, 6);
+        _gapBtn.Margin = new Thickness(0, 0, 5, 6);
+        modeRow.Children.Add(_modeWebtoonBtn);
+        modeRow.Children.Add(_modeSingleBtn);
+        modeRow.Children.Add(_modeDoubleBtn);
         modeRow.Children.Add(_rtlBtn);
         modeRow.Children.Add(_coverOffsetBtn);
         modeRow.Children.Add(_autoCropBtn);
-        modeRow.Children.Add(_eyeCareBtn);
+        modeRow.Children.Add(_fitModeBtn);
+        modeRow.Children.Add(_gapBtn);
         panel.Children.Add(modeRow);
+
+        // 2.5 Eye Care Filter Pills
+        panel.Children.Add(SecHdr("GÖZ KORUMA FİLTRESİ"));
+        var eyeRow = new WrapPanel();
+        _eyeCareBtns.Clear();
+        (string Key, string Label)[] eyeModes =
+        [
+            ("none", "Normal"),
+            ("sepia", "Sepya"),
+            ("dim", "Kısık"),
+            ("amber", "Kehribar")
+        ];
+        foreach (var em in eyeModes)
+        {
+            var m = em;
+            var eb = MakeEditorialBtn(m.Label, $"Göz koruma filtresi: {m.Label}");
+            eb.Margin = new Thickness(0, 0, 5, 6);
+            eb.Click += (_, _) => SetEyeCareFilter(m.Key);
+            _eyeCareBtns[m.Key] = eb;
+            eyeRow.Children.Add(eb);
+        }
+        panel.Children.Add(eyeRow);
 
         // 3. Typography (EPUB / Novel)
         panel.Children.Add(SecHdr("TİPOGRAFİ (EPUB / NOVEL)"));
-        var fontRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var fontRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
         string[] fonts = ["Georgia", "Cambria", "Palatino Linotype", "Segoe UI"];
+        _fontBtns.Clear();
         foreach (var fName in fonts)
         {
             var fn = fName;
@@ -2863,26 +3521,86 @@ public class BookReaderV2Window : Window
             {
                 _store.NovelFontFamily = fn;
                 BookReaderEngine.SaveStore(_store);
-                if (_session?.IsNovel == true && _session.NovelText != null) RenderNovel(_session.NovelText);
+                SyncAaStudioVisualStates();
+                ReRenderNovelPreservingScroll();
             };
+            _fontBtns[fn] = fb;
             fontRow.Children.Add(fb);
         }
         panel.Children.Add(fontRow);
 
-        var novelTools = new WrapPanel();
-        var justBtn = MakeEditorialBtn(_store.NovelJustify ? "Hiza: İki Yana" : "Hiza: Sola", "Paragraf hizalaması");
-        justBtn.Margin = new Thickness(0, 0, 6, 6);
-        justBtn.Click += (_, _) =>
+        // Font Size + Line Height Row
+        var sizeRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+        sizeRow.Children.Add(new TextBlock { Text = "Yazı Boyutu", Foreground = MakeBrush("#B4ABA0"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Width = 86 });
+        var sizeBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        var decFont = MakeEditorialBtn("A-", "Yazı boyutunu küçült");
+        decFont.Padding = new Thickness(9, 3, 9, 3);
+        decFont.Click += (_, _) => AdjustNovelFontSize(-1.5);
+        var incFont = MakeEditorialBtn("A+", "Yazı boyutunu büyüt");
+        incFont.Padding = new Thickness(9, 3, 9, 3);
+        incFont.Click += (_, _) => AdjustNovelFontSize(+1.5);
+        sizeBtns.Children.Add(decFont);
+        sizeBtns.Children.Add(_fontSizeLbl);
+        sizeBtns.Children.Add(incFont);
+        sizeRow.Children.Add(sizeBtns);
+        panel.Children.Add(sizeRow);
+
+        // Line Height Row
+        var lhRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        lhRow.Children.Add(new TextBlock { Text = "Satır Aralığı", Foreground = MakeBrush("#B4ABA0"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Width = 86 });
+        var lhWrap = new StackPanel { Orientation = Orientation.Horizontal };
+        _lineHeightBtns.Clear();
+        foreach (var (lhVal, lhLbl) in new (double, string)[] { (1.42, "Sıkı"), (1.72, "Rahat"), (2.05, "Geniş") })
         {
-            _store.NovelJustify = !_store.NovelJustify;
-            justBtn.Content = _store.NovelJustify ? "Hiza: İki Yana" : "Hiza: Sola";
-            BookReaderEngine.SaveStore(_store);
-            if (_session?.IsNovel == true && _session.NovelText != null) RenderNovel(_session.NovelText);
-        };
-        _tocBtn.Margin = new Thickness(0, 0, 6, 6);
-        _ttsBtn.Margin = new Thickness(0, 0, 6, 6);
-        novelTools.Children.Add(justBtn);
+            var v = lhVal;
+            var lb = MakeEditorialBtn(lhLbl, $"Satır aralığı: {v:0.0}x");
+            lb.Padding = new Thickness(9, 3, 9, 3);
+            lb.Margin = new Thickness(0, 0, 5, 0);
+            lb.Click += (_, _) =>
+            {
+                _store.NovelLineHeight = v;
+                BookReaderEngine.SaveStore(_store);
+                SyncAaStudioVisualStates();
+                ReRenderNovelPreservingScroll();
+            };
+            _lineHeightBtns[v] = lb;
+            lhWrap.Children.Add(lb);
+        }
+        lhRow.Children.Add(lhWrap);
+        panel.Children.Add(lhRow);
+
+        // Column Width Row
+        var wRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        wRow.Children.Add(new TextBlock { Text = "Sütun Genişliği", Foreground = MakeBrush("#B4ABA0"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Width = 86 });
+        var wWrap = new StackPanel { Orientation = Orientation.Horizontal };
+        _widthBtns.Clear();
+        foreach (var (wVal, wLbl) in new (double, string)[] { (620, "Dar"), (740, "Normal"), (920, "Geniş") })
+        {
+            var v = wVal;
+            var wb = MakeEditorialBtn(wLbl, $"Metin sütunu genişliği: {v:0}px");
+            wb.Padding = new Thickness(9, 3, 9, 3);
+            wb.Margin = new Thickness(0, 0, 5, 0);
+            wb.Click += (_, _) =>
+            {
+                _store.NovelMaxWidth = v;
+                BookReaderEngine.SaveStore(_store);
+                SyncAaStudioVisualStates();
+                ReRenderNovelPreservingScroll();
+            };
+            _widthBtns[v] = wb;
+            wWrap.Children.Add(wb);
+        }
+        wRow.Children.Add(wWrap);
+        panel.Children.Add(wRow);
+
+        var novelTools = new WrapPanel();
+        _justifyBtn.Margin = new Thickness(0, 0, 5, 6);
+        _tocBtn.Margin = new Thickness(0, 0, 5, 6);
+        _highlightsBtn.Margin = new Thickness(0, 0, 5, 6);
+        _ttsBtn.Margin = new Thickness(0, 0, 5, 6);
+        novelTools.Children.Add(_justifyBtn);
         novelTools.Children.Add(_tocBtn);
+        novelTools.Children.Add(_highlightsBtn);
         novelTools.Children.Add(_ttsBtn);
         panel.Children.Add(novelTools);
 
@@ -2895,7 +3613,7 @@ public class BookReaderV2Window : Window
         zoomRow.Children.Add(_zoomSlider);
         panel.Children.Add(zoomRow);
 
-        var autoRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var autoRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         _autoScrollBtn.Margin = new Thickness(0, 0, 8, 0);
         DockPanel.SetDock(_autoScrollBtn, Dock.Left);
         DockPanel.SetDock(_autoSpeedLbl, Dock.Right);
@@ -2904,19 +3622,35 @@ public class BookReaderV2Window : Window
         autoRow.Children.Add(_autoSpeedSlider);
         panel.Children.Add(autoRow);
 
+        // 5. Footer Reset
+        panel.Children.Add(new Border { Height = 1, Background = MakeBrush("#2E2A27"), Margin = new Thickness(0, 2, 0, 8) });
+        var resetBtn = MakeEditorialBtn("Varsayılanlara Sıfırla", "Tüm okuma, tema, tipografi ve yakınlaştırma ayarlarını sıfırla");
+        resetBtn.HorizontalAlignment = HorizontalAlignment.Right;
+        resetBtn.FontSize = 11;
+        resetBtn.Foreground = MakeBrush("#B4ABA0");
+        resetBtn.Click += (_, _) => ResetReaderPreferences();
+        panel.Children.Add(resetBtn);
+
+        var scroller = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = 620,
+            Content = panel
+        };
+
         return new Border
         {
-            Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 10, 12, 0),
-            Width = 326,
-            Background = MakeBrush("#F41F1C1A"),
+            Width = 342,
+            Background = MakeBrush("#F71E1B19"),
             BorderBrush = MakeBrush("#3D3631"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(16, 8, 16, 14),
-            Child = panel
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 12, 16, 12),
+            Child = scroller
         };
     }
 
@@ -2924,11 +3658,28 @@ public class BookReaderV2Window : Window
     {
         _store.AutoCropMargins = !_store.AutoCropMargins;
         BookReaderEngine.SaveStore(_store);
-        _autoCropBtn.Content = _store.AutoCropMargins ? "Kenar Kırpma: Açık" : "Kenar Kırpma: Kapalı";
+        SyncAaStudioVisualStates();
         if (_session != null && !_session.IsNovel)
         {
             _session.AutoCropMargins = _store.AutoCropMargins;
-            _ = OpenResolvedChapterAsync(_session.SourcePath, explicitSiblings: _siblings, startFromTop: false);
+            _session.ClearDecodedCache();
+            if (_mode == BookReadingMode.Webtoon)
+            {
+                var sv = _webtoonScrollViewer;
+                double prevRatio = (sv != null && sv.ScrollableHeight > 0)
+                    ? Math.Clamp(sv.VerticalOffset / sv.ScrollableHeight, 0, 1)
+                    : 0;
+                foreach (var vm in _webtoonPages) vm.Image = null;
+                _ = PumpVisiblePagesAsync().ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+                {
+                    if (_webtoonScrollViewer != null && _webtoonScrollViewer.ScrollableHeight > 0 && prevRatio > 0.001)
+                        _webtoonScrollViewer.ScrollToVerticalOffset(_webtoonScrollViewer.ScrollableHeight * prevRatio);
+                }));
+            }
+            else
+            {
+                _ = RenderSingleOrDoublePageAsync(_chapterCts?.Token ?? CancellationToken.None);
+            }
         }
         ShowZenToast(_store.AutoCropMargins ? "Akıllı beyaz kenar kırpma: Açık" : "Akıllı beyaz kenar kırpma: Kapalı");
     }
@@ -2947,15 +3698,56 @@ public class BookReaderV2Window : Window
             var mi = new MenuItem { Header = e.Title };
             mi.Click += (_, _) =>
             {
-                if (e.ParagraphIndex >= 0 && e.ParagraphIndex < _novelParagraphBlocks.Count)
+                int idx = Math.Clamp(e.ParagraphIndex, 0, Math.Max(0, _novelParagraphBlocks.Count - 1));
+                if (idx >= 0 && idx < _novelParagraphBlocks.Count)
                 {
-                    if (_novelParagraphBlocks[e.ParagraphIndex].Tag is Paragraph p) p.BringIntoView();
-                    else _novelParagraphBlocks[e.ParagraphIndex].BringIntoView();
+                    if (_novelParagraphBlocks[idx].Tag is Paragraph p) p.BringIntoView();
+                    else _novelParagraphBlocks[idx].BringIntoView();
                 }
-                _aaPopover.Visibility = Visibility.Collapsed;
+                CloseAaPopover();
             };
             menu.Items.Add(mi);
         }
+        menu.IsOpen = true;
+    }
+
+    private void OpenHighlightsMenu()
+    {
+        if (_session == null || !_session.IsNovel)
+        {
+            ShowZenToast("Vurgular yalnızca EPUB / TXT kitaplarında kullanılır");
+            return;
+        }
+        if (!_store.Highlights.TryGetValue(_session.SourcePath, out var list) || list.Count == 0)
+        {
+            ShowZenToast("Bu kitapta henüz vurgu yok — metin seçip sağ tıklayın");
+            return;
+        }
+        var menu = new ContextMenu { PlacementTarget = _highlightsBtn, Placement = PlacementMode.Bottom };
+        foreach (var h in list.ToList())
+        {
+            var rec = h;
+            var snippet = rec.Text.Length > 48 ? rec.Text[..48] + "…" : rec.Text;
+            var mi = new MenuItem { Header = snippet };
+            mi.Click += (_, _) =>
+            {
+                var found = _novelParagraphBlocks.FirstOrDefault(b => b.Text.Contains(rec.Text, StringComparison.OrdinalIgnoreCase));
+                if (found?.Tag is Paragraph p) p.BringIntoView();
+                CloseAaPopover();
+            };
+            menu.Items.Add(mi);
+        }
+        menu.Items.Add(new Separator());
+        var clear = new MenuItem { Header = "Bu Kitabın Tüm Vurgularını Temizle" };
+        clear.Click += (_, _) =>
+        {
+            _store.Highlights.Remove(_session.SourcePath);
+            BookReaderEngine.SaveStore(_store);
+            SyncAaStudioVisualStates();
+            ReRenderNovelPreservingScroll();
+            ShowZenToast("Vurgular temizlendi");
+        };
+        menu.Items.Add(clear);
         menu.IsOpen = true;
     }
 
@@ -2972,8 +3764,19 @@ public class BookReaderV2Window : Window
             ShowZenToast("Sesli okuma yalnızca EPUB / TXT metin kitaplarında çalışır");
             return;
         }
-        var sample = _session.NovelText.Length > 2500 ? _session.NovelText[..2500] : _session.NovelText;
-        StartTts(sample);
+        // Start reading from roughly the current scroll position instead of always from page 1!
+        var text = _session.NovelText;
+        double ratio = _singleAndNovelScroll.ScrollableHeight > 0
+            ? Math.Clamp(_singleAndNovelScroll.VerticalOffset / _singleAndNovelScroll.ScrollableHeight, 0, 0.95)
+            : 0;
+        int startPos = (int)(text.Length * ratio);
+        if (startPos > 0)
+        {
+            int nextSpace = text.IndexOf(' ', startPos);
+            if (nextSpace > 0 && nextSpace - startPos < 80) startPos = nextSpace + 1;
+        }
+        var slice = text.Substring(startPos, Math.Min(4000, text.Length - startPos));
+        StartTts(slice);
     }
 
     private void StartTts(string text)
@@ -2981,16 +3784,24 @@ public class BookReaderV2Window : Window
         StopTts();
         try
         {
-            var clean = text.Replace("\"", " ").Replace("'", " ").Replace("\r", " ").Replace("\n", " ");
+            _ttsTempFile = Path.Combine(Path.GetTempPath(), $"aether_tts_{Guid.NewGuid():N}.txt");
+            File.WriteAllText(_ttsTempFile, text, new System.Text.UTF8Encoding(true));
+            var safePath = _ttsTempFile.Replace("'", "''");
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
-                Arguments = $"-NoProfile -Command \"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak('{clean}')\"",
+                Arguments = $"-NoProfile -Command \"Add-Type -AssemblyName System.Speech; $t = Get-Content -LiteralPath '{safePath}' -Raw -Encoding UTF8; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak($t)\"",
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
             _ttsProcess = Process.Start(psi);
+            if (_ttsProcess != null)
+            {
+                _ttsProcess.EnableRaisingEvents = true;
+                _ttsProcess.Exited += (_, _) => Dispatcher.BeginInvoke(StopTts);
+            }
             _ttsBtn.Content = "Sesli Okumayı Durdur";
+            SetPillActive(_ttsBtn, true);
             ShowZenToast("Sesli okuma başladı");
         }
         catch { ShowZenToast("Sesli okuma başlatılamadı"); }
@@ -3001,7 +3812,13 @@ public class BookReaderV2Window : Window
         try { if (_ttsProcess != null && !_ttsProcess.HasExited) _ttsProcess.Kill(); } catch { }
         try { _ttsProcess?.Dispose(); } catch { }
         _ttsProcess = null;
-        if (_ttsBtn != null) _ttsBtn.Content = "Sesli Oku (TTS)";
+        try { if (!string.IsNullOrEmpty(_ttsTempFile) && File.Exists(_ttsTempFile)) File.Delete(_ttsTempFile); } catch { }
+        _ttsTempFile = null;
+        if (_ttsBtn != null)
+        {
+            _ttsBtn.Content = "Sesli Oku";
+            SetPillActive(_ttsBtn, false);
+        }
     }
 
     private void ApplyEditorialWindowResources()
@@ -3075,6 +3892,39 @@ public class BookReaderV2Window : Window
                             </Setter.Value>
                         </Setter>
                     </Style>
+                    <Style x:Key="ThemeSwatchStyle" TargetType="Button">
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="bd" Property="BorderBrush" Value="#C86D44"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="Foreground" Value="#D6CFC6"/>
+                        <Setter Property="Padding" Value="4,3"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="0"/>
+                        <Style.Resources>
+                            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#38C86D44"/>
+                            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#FFFFFF"/>
+                            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#26C86D44"/>
+                            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#EFE9E0"/>
+                        </Style.Resources>
+                    </Style>
                     <Style TargetType="ScrollBar">
                         <Setter Property="Width" Value="7"/>
                         <Setter Property="MinWidth" Value="7"/>
@@ -3103,6 +3953,38 @@ public class BookReaderV2Window : Window
                                 </ControlTemplate>
                             </Setter.Value>
                         </Setter>
+                        <Style.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter Property="Width" Value="Auto"/>
+                                <Setter Property="MinWidth" Value="0"/>
+                                <Setter Property="Height" Value="7"/>
+                                <Setter Property="MinHeight" Value="7"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ScrollBar">
+                                            <Grid Background="Transparent" Margin="2,1">
+                                                <Track x:Name="PART_Track" IsDirectionReversed="False">
+                                                    <Track.Thumb>
+                                                        <Thumb>
+                                                            <Thumb.Template>
+                                                                <ControlTemplate TargetType="Thumb">
+                                                                    <Border x:Name="tb" Background="#36E3DDD3" CornerRadius="3"/>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="tb" Property="Background" Value="#AAC86D44"/>
+                                                                        </Trigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Thumb.Template>
+                                                        </Thumb>
+                                                    </Track.Thumb>
+                                                </Track>
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </Style.Triggers>
                     </Style>
                     <Style TargetType="Slider">
                         <Setter Property="Focusable" Value="False"/>
@@ -3192,7 +4074,13 @@ public class BookReaderV2Window : Window
                                                 </ControlTemplate>
                                             </ToggleButton.Template>
                                         </ToggleButton>
-                                        <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" Margin="9,4,24,4" VerticalAlignment="Center"/>
+                                        <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" Margin="9,4,24,4" VerticalAlignment="Center">
+                                            <ContentPresenter.Resources>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                </Style>
+                                            </ContentPresenter.Resources>
+                                        </ContentPresenter>
                                         <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
                                             <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260" Margin="0,3,0,0"
                                                     Background="#F51C1917" BorderBrush="#3D3631" BorderThickness="1" CornerRadius="5" Padding="3">
@@ -3252,22 +4140,27 @@ public class BookReaderV2Window : Window
         Style = (Style)Resources["EditorialButtonStyle"]
     };
 
-    private Button MakeIconBtn(string glyph, string tip) => new()
+    private Button MakeIconBtn(string glyph, string tip)
     {
-        Content = glyph,
-        ToolTip = tip,
-        Style = (Style)Resources["EditorialIconButtonStyle"]
-    };
+        var b = new Button
+        {
+            Content = glyph,
+            ToolTip = tip,
+            Style = (Style)Resources["EditorialIconButtonStyle"]
+        };
+        _chromeIconBtns.Add(b);
+        return b;
+    }
 
     // ═══════════════════════════════════════════════════════════
     // HELPERS
     // ═══════════════════════════════════════════════════════════
 
-    private static Button MakePill(string text, string tip) => new()
+    private Button MakePill(string text, string tip) => new()
     {
         Content = text,
         ToolTip = tip,
-        Style = (Style)Application.Current.Resources["PillButton"]
+        Style = (TryFindResource("EditorialButtonStyle") as Style) ?? (Application.Current.TryFindResource("PillButton") as Style)
     };
 
     private static SolidColorBrush MakeBrush(string hex)

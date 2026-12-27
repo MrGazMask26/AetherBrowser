@@ -44,7 +44,10 @@ public sealed class StudioWindow : Window
         Action<int> onSubDelayDelta,
         Action? onRotateVideo = null,
         Action<bool>? onExportClip = null,
-        Action? onOpenSubSearch = null)
+        Action? onOpenSubSearch = null,
+        Action<double>? onZoomChange = null,
+        double currentZoom = 1.0,
+        Action<int>? onAudioDelayDelta = null)
     {
         Owner = owner;
         _mp = mp;
@@ -57,13 +60,14 @@ public sealed class StudioWindow : Window
         _onOpenSubSearch = onOpenSubSearch;
 
         Title = PlayerLocalization.T("btn.studio");
-        Width = 550;
-        Height = 620;
+        Width = 560;
+        Height = 650;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(14, 14, 20));
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
         ResizeMode = ResizeMode.NoResize;
         Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(this);
+        PreviewKeyDown += (_, ke) => { if (ke.Key == System.Windows.Input.Key.Escape) { Close(); ke.Handled = true; } };
 
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(18) };
         var root = new StackPanel();
@@ -196,6 +200,8 @@ public sealed class StudioWindow : Window
         root.Children.Add(MakeVideoSlider("Kontrast", 0.5, 1.8, SafeAdj(VideoAdjustOption.Contrast, 0.5, 1.8), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Contrast, (float)v); }));
         root.Children.Add(MakeVideoSlider("Doygunluk", 0.0, 2.2, SafeAdj(VideoAdjustOption.Saturation, 0.0, 2.2), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Saturation, (float)v); }));
         root.Children.Add(MakeVideoSlider("Gama", 0.5, 2.0, SafeAdj(VideoAdjustOption.Gamma, 0.5, 2.0), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Gamma, (float)v); }));
+        if (onZoomChange != null)
+            root.Children.Add(MakeVideoSlider("Yakınlaştır", 1.0, 2.5, Math.Clamp(currentZoom, 1.0, 2.5), v => onZoomChange(v)));
 
         var resetVidBtn = new Button
         {
@@ -216,13 +222,14 @@ public sealed class StudioWindow : Window
                 _mp.SetAdjustInt(VideoAdjustOption.Enable, 0);
                 _mp.AspectRatio = null;
                 _mp.CropGeometry = null;
+                onZoomChange?.Invoke(1.0);
             }
             catch { }
         };
         root.Children.Add(resetVidBtn);
 
-        // ── Section 4: Subtitle Sync & Dual Subtitle ──
-        root.Children.Add(MakeHeader("💬 Çift Altyazı & Senkron Ayarı"));
+        // ── Section 4: Subtitle & Audio Sync + Dual Subtitle ──
+        root.Children.Add(MakeHeader("💬 Çift Altyazı & Ses/Altyazı Senkron Ayarı"));
         var subRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
         var loadDual = new Button { Content = "+ İkincil Altyazı Yükle (TR+EN)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6) };
         loadDual.Click += (_, _) =>
@@ -233,9 +240,9 @@ public sealed class StudioWindow : Window
         var clearDual = new Button { Content = "✕ İkincil Altyazıyı Kapat", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6) };
         clearDual.Click += (_, _) => _onClearDualSub();
 
-        var delayMinus = new Button { Content = "G (-50ms)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
+        var delayMinus = new Button { Content = "Altyazı -50ms (G)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
         delayMinus.Click += (_, _) => _onSubDelayDelta(-50);
-        var delayPlus = new Button { Content = "H (+50ms)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
+        var delayPlus = new Button { Content = "Altyazı +50ms (H)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
         delayPlus.Click += (_, _) => _onSubDelayDelta(+50);
 
         var onlineSubBtn = new Button { Content = "🌐 Online Altyazı Ara (Ctrl+D)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6) };
@@ -245,6 +252,15 @@ public sealed class StudioWindow : Window
         subRow.Children.Add(clearDual);
         subRow.Children.Add(delayMinus);
         subRow.Children.Add(delayPlus);
+        if (onAudioDelayDelta != null)
+        {
+            var audMinus = new Button { Content = "Ses -50ms", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
+            audMinus.Click += (_, _) => onAudioDelayDelta(-50);
+            var audPlus = new Button { Content = "Ses +50ms", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
+            audPlus.Click += (_, _) => onAudioDelayDelta(+50);
+            subRow.Children.Add(audMinus);
+            subRow.Children.Add(audPlus);
+        }
         root.Children.Add(subRow);
 
         scroll.Content = root;

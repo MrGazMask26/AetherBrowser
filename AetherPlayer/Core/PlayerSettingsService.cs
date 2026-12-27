@@ -13,6 +13,7 @@ public sealed class PlayerSettingsData
     public string DoubleClickAction { get; set; } = "fullscreen"; // fullscreen | play_pause
     public string WheelAction { get; set; } = "volume";           // volume | seek
     public bool AutoSkipIntro { get; set; } = false;
+    public int LastVolume { get; set; } = 100;
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -103,6 +104,7 @@ public sealed class PlayerSettingsService
         Data.LongSeekSeconds = 30;
         Data.DoubleClickAction = "fullscreen";
         Data.WheelAction = "volume";
+        Data.AutoSkipIntro = false;
         Data.Shortcuts.Clear();
         EnsureDefaults();
         Save();

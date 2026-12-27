@@ -1483,7 +1483,7 @@ public static class SettingsPageGenerator
 
       <div class="card">
         <div class="row" style="border-bottom:none;padding:2px 0;">
-          <div class="row-info"><b id="curVerTitle">Aether v2.16.1</b><span>Her güncellemeden sonra yeni özellikler 3D etkileşimli slayt sekmesinde otomatik gösterilir</span></div>
+          <div class="row-info"><b id="curVerTitle">Aether v{{GitHubUpdateService.GetInstalledAppVersion()}}</b><span>Her güncellemeden sonra yeni özellikler 3D etkileşimli slayt sekmesinde otomatik gösterilir</span></div>
           <button class="action-btn primary" onclick="send('open_whatsnew')">3D Yenilikler Slaytını Aç</button>
         </div>
       </div>
@@ -1839,7 +1839,7 @@ public static class SettingsPageGenerator
 
   // Render Changelog & Planned Roadmap
   const curVerEl = document.getElementById('curVerTitle');
-  if (curVerEl) curVerEl.textContent = `Mevcut Sürüm: Aether v${STATE.currentReleaseId || '2.6.0'}`;
+  if (curVerEl) curVerEl.textContent = `Mevcut Sürüm: Aether v${STATE.currentReleaseId || '{{GitHubUpdateService.GetInstalledAppVersion()}}'}`;
   const patchBox = document.getElementById('patchLogBox');
   if (patchBox && Array.isArray(STATE.patchHistory)) {
     patchBox.innerHTML = STATE.patchHistory.map(p => `

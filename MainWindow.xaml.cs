@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _sleepTimer;
     private readonly DispatcherTimer _sessionSaveTimer;
     private readonly DispatcherTimer _updateWatchTimer;
+    private DispatcherTimer? _ghPeriodicTimer;
     private readonly DispatcherTimer _clipboardPollTimer;
     private string _bootCodeSignature = "";
     private string _dismissedSignature = "";
@@ -41,6 +42,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _quickToastTimer;
     private bool _isWebFullscreen;
     private WindowState _preFullscreenState = WindowState.Normal;
+    private bool _preFullscreenWebPanelVisible;
+    private bool _preFullscreenFindBarVisible;
     private int _activeIndex = -1;
     private bool _isLoading;
     private bool _selectAllOnMouseUp;
@@ -77,12 +80,21 @@ public partial class MainWindow : Window
         {
             UpdateVersionBadge("up_to_date");
             _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
-            if (!IsPrivate && (!string.IsNullOrWhiteSpace(App.Settings.Data.GitHubUpdateRepo) || Directory.Exists(@"C:\AetherGuncelleme")))
+            if (!IsPrivate && !string.IsNullOrWhiteSpace(App.Settings.Data.GitHubUpdateRepo))
             {
-                _ = Task.Delay(4000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckGitHubUpdatesAsync(manual: false)));
-                var ghPeriodicTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
-                ghPeriodicTimer.Tick += (_, _) => _ = CheckGitHubUpdatesAsync(manual: false);
-                ghPeriodicTimer.Start();
+                // Restore already-staged update if downloaded in a previous session
+                var preStaged = GitHubUpdateService.TryGetValidStagedUpdate();
+                if (preStaged != null)
+                {
+                    _stagedUpdate = preStaged;
+                    _hasPendingUpdate = true;
+                    ShowStagedUpdateReadyUi(preStaged);
+                }
+
+                _ = Task.Delay(3500).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckGitHubUpdatesAsync(manual: false)));
+                _ghPeriodicTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(3) };
+                _ghPeriodicTimer.Tick += (_, _) => _ = CheckGitHubUpdatesAsync(manual: false);
+                _ghPeriodicTimer.Start();
             }
         };
 
@@ -983,6 +995,10 @@ public partial class MainWindow : Window
         {
             ApplyAestheticPreferences();
             ApplyVerticalTabsMode(App.Settings.Data.VerticalTabs);
+            if (_preFullscreenWebPanelVisible) WebPanelPane.Visibility = Visibility.Visible;
+            if (_preFullscreenFindBarVisible) FindBarBorder.Visibility = Visibility.Visible;
+            _preFullscreenWebPanelVisible = false;
+            _preFullscreenFindBarVisible = false;
             if (WindowState == WindowState.Maximized && _preFullscreenState == WindowState.Maximized)
             {
                 // Force WM_GETMINMAXINFO recalculation back from full monitor to work area (above taskbar)
@@ -1022,6 +1038,10 @@ public partial class MainWindow : Window
                 VerticalTabsPane.Visibility = Visibility.Collapsed;
                 MediaCenterPane.Visibility = Visibility.Collapsed;
                 SidebarRail.Visibility = Visibility.Collapsed;
+                _preFullscreenWebPanelVisible = WebPanelPane.Visibility == Visibility.Visible;
+                _preFullscreenFindBarVisible = FindBarBorder.Visibility == Visibility.Visible;
+                WebPanelPane.Visibility = Visibility.Collapsed;
+                FindBarBorder.Visibility = Visibility.Collapsed;
                 if (WindowState == WindowState.Maximized)
                 {
                     // Force WM_GETMINMAXINFO recalculation so fullscreen covers full monitor (including taskbar)
@@ -3140,12 +3160,49 @@ public partial class MainWindow : Window
 
     private BrowserTab? _lastOmniboxTab;
 
+    private static string GetInternalPageKind(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "newtab";
+        var clean = url;
+        int q = clean.IndexOf('?');
+        if (q >= 0) clean = clean[..q];
+        int h = clean.IndexOf('#');
+        if (h >= 0) clean = clean[..h];
+        int slash = clean.LastIndexOfAny(['/', '\\']);
+        var file = slash >= 0 ? clean[(slash + 1)..] : clean;
+        if (file.Equals("newtab.html", StringComparison.OrdinalIgnoreCase)) return "newtab";
+        if (file.Equals("settings.html", StringComparison.OrdinalIgnoreCase)) return "settings";
+        if (file.Equals("whatsnew.html", StringComparison.OrdinalIgnoreCase) ||
+            (file.StartsWith("whatsnew_", StringComparison.OrdinalIgnoreCase) && file.EndsWith(".html", StringComparison.OrdinalIgnoreCase)))
+            return "whatsnew";
+        return "";
+    }
+
+    private static string? ExtractWhatsNewVersionFromUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        var clean = url;
+        int q = clean.IndexOf('?');
+        if (q >= 0) clean = clean[..q];
+        int h = clean.IndexOf('#');
+        if (h >= 0) clean = clean[..h];
+        int slash = clean.LastIndexOfAny(['/', '\\']);
+        var file = slash >= 0 ? clean[(slash + 1)..] : clean;
+        if (file.StartsWith("whatsnew_", StringComparison.OrdinalIgnoreCase) && file.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+        {
+            var raw = file["whatsnew_".Length..^".html".Length];
+            return raw.Replace('_', '.');
+        }
+        return null;
+    }
+
     private string FormatDisplayUrlForTab(BrowserTab tab)
     {
         var url = tab.CurrentUrl ?? "";
-        if (string.IsNullOrEmpty(url) || url.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase)) return "";
-        if (url.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase)) return "aether://settings";
-        if (url.EndsWith("whatsnew.html", StringComparison.OrdinalIgnoreCase)) return "aether://whatsnew";
+        var kind = GetInternalPageKind(url);
+        if (kind == "newtab") return "";
+        if (kind == "settings") return "aether://settings";
+        if (kind == "whatsnew") return "aether://whatsnew";
         return url;
     }
 
@@ -3154,9 +3211,10 @@ public partial class MainWindow : Window
         bool switchedTab = !ReferenceEquals(_lastOmniboxTab, tab);
         _lastOmniboxTab = tab;
 
-        bool isNewTab = string.IsNullOrEmpty(tab.CurrentUrl) || tab.CurrentUrl.EndsWith("newtab.html", StringComparison.OrdinalIgnoreCase);
-        bool isSettings = tab.CurrentUrl.EndsWith("settings.html", StringComparison.OrdinalIgnoreCase);
-        bool isWhatsNew = tab.CurrentUrl.EndsWith("whatsnew.html", StringComparison.OrdinalIgnoreCase);
+        var kind = GetInternalPageKind(tab.CurrentUrl);
+        bool isNewTab = kind == "newtab";
+        bool isSettings = kind == "settings";
+        bool isWhatsNew = kind == "whatsnew";
 
         // Brave/Chrome standard: never overwrite what the user is actively typing on the SAME tab!
         if (switchedTab || !UrlBox.IsKeyboardFocusWithin)
@@ -7223,12 +7281,39 @@ public partial class MainWindow : Window
             }
             else if (action == "open_whatsnew")
             {
-                AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings), switchTo: true);
+                var uri = WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings);
+                var existing = _tabs.FirstOrDefault(t => GetInternalPageKind(t.CurrentUrl) == "whatsnew");
+                if (existing != null)
+                {
+                    SwitchToTab(_tabs.IndexOf(existing));
+                    existing.Navigate($"{uri}?t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                }
+                else
+                {
+                    AddNewTab(uri, switchTo: true);
+                }
             }
             else if (action == "open_whatsnew_version")
             {
                 var ver = root.TryGetProperty("value", out var vp) ? vp.GetString() : null;
-                AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings, ver), switchTo: true);
+                var uri = WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings, ver);
+                if (GetInternalPageKind(tab.CurrentUrl) == "whatsnew")
+                {
+                    tab.Navigate($"{uri}?t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                }
+                else
+                {
+                    var existing = _tabs.FirstOrDefault(t => GetInternalPageKind(t.CurrentUrl) == "whatsnew");
+                    if (existing != null)
+                    {
+                        SwitchToTab(_tabs.IndexOf(existing));
+                        existing.Navigate($"{uri}?t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                    }
+                    else
+                    {
+                        AddNewTab(uri, switchTo: true);
+                    }
+                }
             }
             else if (action == "save_and_check_github_update")
             {
@@ -7265,8 +7350,11 @@ public partial class MainWindow : Window
                     {
                         if (t.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
                             _ = w.RefreshSettingsTabPreservingStateAsync(t, $"lang={LocalizationService.CurrentCode}");
-                        else if (t.CurrentUrl.Contains("whatsnew", StringComparison.OrdinalIgnoreCase))
-                            t.Navigate($"{WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings)}?lang={LocalizationService.CurrentCode}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                        else if (GetInternalPageKind(t.CurrentUrl) == "whatsnew")
+                        {
+                            var openVer = ExtractWhatsNewVersionFromUrl(t.CurrentUrl);
+                            t.Navigate($"{WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings, openVer)}?lang={LocalizationService.CurrentCode}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                        }
                     }
                 }
                 ShowQuickToast(LocalizationService.T("toast.lang_changed"));
@@ -8837,8 +8925,6 @@ public partial class MainWindow : Window
         catch { return ""; }
     }
 
-    private string? _pendingLocalDevSetupPath;
-
     private void CheckForAvailableUpdate()
     {
         if (Interlocked.Exchange(ref _updateCheckRunning, 1) != 0) return;
@@ -8849,42 +8935,7 @@ public partial class MainWindow : Window
         {
             try
             {
-                // 1. Developer PC Local Channel (works even from %LOCALAPPDATA%\AetherBrowser\Aether.exe!)
-                var installedVer = GitHubUpdateService.GetInstalledAppVersion();
-                var localDev = GitHubUpdateService.TryFindNewerLocalDevSetup(installedVer);
-                if (localDev != null && File.Exists(localDev.HtmlUrl))
-                {
-                    var devSig = "LOCALDEV|" + localDev.TagVersion + "|" + File.GetLastWriteTimeUtc(localDev.HtmlUrl).Ticks;
-                    if (devSig != dismissedSig)
-                    {
-                        Dispatcher.BeginInvoke(() =>
-                        {
-                            if (devSig == _dismissedSignature) return;
-                            _pendingRelease = localDev;
-                            _pendingLocalDevSetupPath = localDev.HtmlUrl;
-                            _lastDetectedSignature = devSig;
-                            _hasPendingUpdate = true;
-                            UpdateVersionBadge("update_available", localDev.TagVersion);
-                            UpdateBannerText.Text = $"Yeni Aether geliştirici sürümü hazır ({localDev.TagVersion}) — tek tıkla sessizce güncelleyin.";
-                            UpdatePillBtn.Content = $"Güncelle ({localDev.TagVersion})";
-                            UpdatePillBtn.Visibility = Visibility.Visible;
-                            if (_isWebFullscreen)
-                            {
-                                UpdateBanner.Visibility = Visibility.Collapsed;
-                                if (devSig != _fsNotifiedSignature)
-                                {
-                                    _fsNotifiedSignature = devSig;
-                                    ShowFullscreenUpdateToast();
-                                }
-                                return;
-                            }
-                            UpdateBanner.Visibility = Visibility.Visible;
-                        });
-                        return;
-                    }
-                }
-
-                // 2. Fallback: live source-code watcher when running inside scratch project folder
+                // Live source-code watcher ONLY when running directly inside scratch dev folder (not installed %LOCALAPPDATA%)
                 if (string.IsNullOrEmpty(bootSig)) return;
                 var cur = ComputeSourceSignature();
                 if (string.IsNullOrEmpty(cur) || cur == bootSig || cur == dismissedSig) return;
@@ -8955,15 +9006,15 @@ public partial class MainWindow : Window
     {
         if (_isUpdating) return;
 
-        // Chrome/Brave-style 1-click silent self-update (works for BOTH GitHub Releases and Local Dev Channel!)
-        if (_pendingRelease != null)
+        // Instant Chrome/Brave-style atomic in-place update from already-staged GitHub Release!
+        if (_stagedUpdate != null)
         {
-            await ApplyPendingReleaseSilentlyAsync(_pendingRelease);
+            await ApplyStagedUpdateAndRestartAsync(_stagedUpdate);
             return;
         }
-        if (!string.IsNullOrEmpty(_pendingLocalDevSetupPath) && File.Exists(_pendingLocalDevSetupPath))
+        if (_pendingRelease != null)
         {
-            await ApplyPendingReleaseSilentlyAsync(new GitHubReleaseInfo("local", "Aether", _pendingLocalDevSetupPath, "local://" + _pendingLocalDevSetupPath, Path.GetFileName(_pendingLocalDevSetupPath)));
+            await StageAndPrepareReleaseAsync(_pendingRelease, autoApplyAfterStage: true);
             return;
         }
 
@@ -9072,6 +9123,7 @@ public partial class MainWindow : Window
         _sleepTimer.Stop();
         _sessionSaveTimer.Stop();
         _updateWatchTimer.Stop();
+        _ghPeriodicTimer?.Stop();
         _clipboardPollTimer.Stop();
         _fsUpdateToastTimer?.Stop();
         _quickToastTimer?.Stop();

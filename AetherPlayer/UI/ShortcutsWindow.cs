@@ -214,10 +214,13 @@ public sealed class ShortcutsWindow : Window
 
     private void OnRecorderKeyDown(object sender, KeyEventArgs e)
     {
-        if (_recordingActionId == null) return;
-        e.Handled = true;
-
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (_recordingActionId == null)
+        {
+            if (key == Key.Escape) { e.Handled = true; Close(); }
+            return;
+        }
+        e.Handled = true;
         if (key == Key.Escape)
         {
             var id = _recordingActionId;
