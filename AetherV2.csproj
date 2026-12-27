@@ -10,10 +10,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>Aether</AssemblyName>
+    <AssemblyTitle>Aether Browser</AssemblyTitle>
     <RootNamespace>AetherV2</RootNamespace>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>2.35.0</Version>
-    <Product>Aether Browser v2</Product>
+    <Version>2.35.1</Version>
+    <Product>Aether Browser</Product>
     <Company>Aether</Company>
     <Description>Aether v2 — Native C# / .NET 9 + Edge WebView2 Desktop Browser</Description>
   </PropertyGroup>

@@ -24,11 +24,15 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.35.0";
+    public const string CurrentReleaseId = "2.35.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.35.0", "2026-12-27", "Aether v2.35.0 — Setup'sız Doğrudan GitHub Arka Plan Güncelleyici (Chrome/Brave Mimari)", "Güncel",
+        new("2.35.1", "2026-12-27", "Aether v2.35.1 — Tek Görev Çubuğu Simgesi & 'Aether Browser' Uygulama Kimliği", "Güncel",
+        [
+            "Çift Görev Çubuğu Simgesi & İsim Birliği Kökünden Çözüldü: Uygulama adı (AssemblyTitle, Product, Pencere Başlığı ve Windows MUI önbelleği) her yerde 'Aether Browser' olarak birleştirildi; Başlat Menüsü, Masaüstü ve Görev Çubuğuna sabitlenmiş kısayollara System.AppUserModel.ID ('Aether.Browser.2') işlenerek sabitli simge ile çalışan pencerenin tek simgede birleşmesi sağlandı."
+        ]),
+        new("2.35.0", "2026-12-27", "Aether v2.35.0 — Setup'sız Doğrudan GitHub Arka Plan Güncelleyici (Chrome/Brave Mimari)", "Önceki",
         [
             "Setup.exe Çalıştırmadan Doğrudan Yerinde Güncelleme (In-Place): GitHub Releases'e yeni sürüm yayınlandığında açık tarayıcı bunu otomatik algılar (ETag 304 ile 0 kota & 3 dk'da bir kontrol), paketi arka planda sessizce indirir, PE metaverisinden AetherApp.zip'i doğrudan C# ile açıp doğrular — hiçbir kurulum sihirbazı veya SmartScreen uyarısı çıkmaz.",
             "Atomik Değişim, Otomatik Geri Alma (Rollback) & 1 Tıkla Yeniden Başlat: Güncelleme arka planda hazır olduğunda üst çubukta 'Yeniden Başlat (vX.Y.Z)' görünür; tıklayınca tüm açık sekmeler kaydedilir, eski dosyalar yedeklenerek yeni sürüm ~1 saniyede uygulanır (hata olursa otomatik eski sürüme döner) ve tarayıcı sekmelerinle geri açılır."
@@ -567,6 +571,7 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.35.1", "2026-12-27 21:45", "Görev Çubuğu & Kimlik", "Sabitlenmiş 'Aether Browser' kısayolu ile çalışan 'Aether' penceresinin görev çubuğunda iki ayrı simge oluşturması çözüldü: AssemblyTitle/Product/MainWindow Title 'Aether Browser' yapıldı, Windows MUI önbelleği güncellendi ve tüm .lnk kısayollarına (Görev Çubuğu, Başlat, Masaüstü) System.AppUserModel.ID ('Aether.Browser.2') işlendi."),
         new("2.35.0", "2026-12-27 21:25", "Doğrudan GitHub Güncelleyici", "Chrome/Brave mimarisinde Setup.exe çalıştırmayan doğrudan GitHub Releases arka plan güncelleyici eklendi: ETag (304 Not Modified) ile 3 dakikada bir sıfır kota kontrol, arka planda indirme + PEReader/MetadataReader ile gömülü AetherApp.zip açma & sürüm/bütünlük doğrulama, otomatik yedekli/rollback korumalı atomik yerinde değişim ve 1 tıkla sekmeleri koruyarak yeniden başlatma."),
         new("2.34.2", "2026-12-27 21:10", "Aether Reader Tam Onarım", "Aether Reader'daki 14 kritik hata kökten giderildi: 4 tam tema (Espresso/Kağıt/Sepya/Sinema) tüm pencereye ve kütüphaneye uygulandı; Aa Stüdyosu'na özel yuvarlatılmış butonlar, dışarı tık/Esc kapatma, Yazı Boyutu (A-/A+), Satır Aralığı, Sütun Genişliği, Sığdırma Modu, Sayfa Boşluğu, Vurgu listesi ve Varsayılanlara Sıfırla eklendi; Zoom/Font/Tema değişiminde kaydırma konumu ve kalıcı kayıt düzeltildi; RichTextBox fare tekerleği, PDF+CBZ yerinde Kenar Kırpma, kırık yer imi ikonu, yatay ScrollBar, karanlık TreeView, UTF-8 güvenli TTS ve tıklanabilir ilerleme çubuğu doğrulandı."),
         new("2.34.1", "2026-12-27 20:55", "Beta Denetimi & Cila", "Kapsamlı dosya bazlı beta-tester denetimi tamamlandı: 3D Yenilikler slaytları ve Yama Günlüğü v2.34.1'e güncellendi, ilk slayttaki çift başlık ve beyaz <select> menüsü düzeltildi; ?lang=/#sec= ve eski sürüm slaytlarında adres çubuğuna file:///... sızması ile sürüm değiştirirken çift sekme açılması giderildi; Ctrl+Tab HUD gerçek tema vurgu rengine bağlandı; video tam ekranında WebPanelPane/FindBar otomatik gizleme eklendi; Aether Reader dialog ve Oto-Kaydır renkleri sıcak Espresso temasına hizalandı."),

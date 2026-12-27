@@ -184,6 +184,9 @@ public static class Win11Dwm
     [DllImport("shell32.dll")]
     private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore ppv);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetPropertyStoreFromParsingName(string pszPath, IntPtr pbc, uint flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore ppv);
+
     [DllImport("ole32.dll")]
     private static extern int PropVariantClear(ref PROPVARIANT pvar);
 
@@ -192,6 +195,29 @@ public static class Win11Dwm
         var pv = new PROPVARIANT { vt = 31 /* VT_LPWSTR */, ptr = Marshal.StringToCoTaskMemUni(value) };
         try { store.SetValue(ref key, ref pv); }
         finally { _ = PropVariantClear(ref pv); }
+    }
+
+    public static void StampShortcutAppUserModelId(string lnkPath, string appId = AppId)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(lnkPath) || !File.Exists(lnkPath)) return;
+            Guid iid = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            const uint GPS_READWRITE = 0x2;
+            if (SHGetPropertyStoreFromParsingName(lnkPath, IntPtr.Zero, GPS_READWRITE, ref iid, out var store) != 0 || store == null)
+                return;
+            try
+            {
+                Guid gAppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 5), appId);
+                store.Commit();
+            }
+            finally
+            {
+                try { Marshal.ReleaseComObject(store); } catch { }
+            }
+        }
+        catch { }
     }
 
     /// <summary>
@@ -247,6 +273,30 @@ public static class Win11Dwm
                 k?.SetValue("", $"{exe},0", RegistryValueKind.String);
             using (var k = Registry.CurrentUser.CreateSubKey($@"{appKey}\shell\open\command", true))
                 k?.SetValue("", $"\"{exe}\" \"%1\"", RegistryValueKind.String);
+
+            // Ensure Windows Shell MUI Cache reflects "Aether Browser" (not old "Aether")
+            try
+            {
+                using var mui = Registry.CurrentUser.CreateSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache", true);
+                if (mui != null)
+                {
+                    mui.SetValue($"{exe}.FriendlyAppName", "Aether Browser", RegistryValueKind.String);
+                    mui.SetValue($"{exe}.ApplicationCompany", "Aether", RegistryValueKind.String);
+                }
+            }
+            catch { }
+
+            // Stamp System.AppUserModel.ID onto Start Menu, Desktop & Pinned TaskBar shortcuts so Windows 11 NEVER splits into 2 icons!
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string[] links =
+            [
+                Path.Combine(roaming, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", "Aether Browser.lnk"),
+                Path.Combine(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Aether Browser.lnk"),
+                Path.Combine(desktop, "Aether Browser.lnk")
+            ];
+            foreach (var lnk in links)
+                StampShortcutAppUserModelId(lnk, AppId);
         }
         catch { }
     }

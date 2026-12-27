@@ -100,7 +100,7 @@ public partial class MainWindow : Window
 
         if (IsPrivate)
         {
-            Title = "Aether — Gizli Pencere";
+            Title = "Aether Browser — Gizli Pencere";
             PrivateBadge.Visibility = Visibility.Visible;
         }
 
