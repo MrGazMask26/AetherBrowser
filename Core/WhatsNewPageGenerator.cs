@@ -24,7 +24,7 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.33.3";
+    public const string CurrentReleaseId = "2.34.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [

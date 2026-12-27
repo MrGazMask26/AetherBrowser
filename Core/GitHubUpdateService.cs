@@ -109,6 +109,14 @@ public static class GitHubUpdateService
 
     public static async Task<GitHubUpdateCheckResult> CheckLatestReleaseDetailedAsync(string repoInput)
     {
+        var installedVer = GetInstalledAppVersion();
+
+        // 0. Developer PC Local Channel: immediately detect newer local builds in C:\AetherGuncelleme
+        // without waiting for GitHub Releases! (Zero effect on regular user PCs where folder does not exist.)
+        var localDev = TryFindNewerLocalDevSetup(installedVer);
+        if (localDev != null)
+            return new GitHubUpdateCheckResult("update_available", $"Yerel geliştirici sürümü hazır: {localDev.TagVersion}", localDev);
+
         var slug = NormalizeRepoSlug(repoInput);
         if (string.IsNullOrEmpty(slug))
             return new GitHubUpdateCheckResult("no_repo", "Geçerli bir GitHub deposu ayarlanmadı (örn: kullanici/AetherBrowser).");
@@ -155,7 +163,6 @@ public static class GitHubUpdateService
             if (rel == null)
                 return new GitHubUpdateCheckResult("up_to_date", $"Bu depoda ({slug}) henüz yayınlanmış bir Release bulunamadı.");
 
-            var installedVer = GetInstalledAppVersion();
             if (!IsNewerVersion(rel.TagVersion, installedVer))
                 return new GitHubUpdateCheckResult("up_to_date", $"Aether güncel (v{installedVer} • En son: {rel.TagVersion}).", rel);
 
@@ -167,14 +174,60 @@ public static class GitHubUpdateService
         }
     }
 
+    internal static GitHubReleaseInfo? TryFindNewerLocalDevSetup(string installedVer)
+    {
+        try
+        {
+            const string devDir = @"C:\AetherGuncelleme";
+            if (!Directory.Exists(devDir)) return null;
+            string? bestFile = null;
+            string bestTag = "";
+            foreach (var f in Directory.GetFiles(devDir, "AetherBrowser-v*-Setup.exe"))
+            {
+                var name = Path.GetFileName(f);
+                const string prefix = "AetherBrowser-";
+                const string suffix = "-Setup.exe";
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var tag = name[prefix.Length..^suffix.Length];
+                if (IsNewerVersion(tag, installedVer) && (string.IsNullOrEmpty(bestTag) || IsNewerVersion(tag, bestTag)))
+                {
+                    bestTag = tag;
+                    bestFile = f;
+                }
+            }
+            if (bestFile != null)
+                return new GitHubReleaseInfo(bestTag, $"Aether Browser {bestTag} (Yerel)", bestFile, "local://" + bestFile, Path.GetFileName(bestFile));
+        }
+        catch { }
+        return null;
+    }
+
     public static async Task<GitHubReleaseInfo?> CheckLatestReleaseAsync(string repoSlug)
     {
         var r = await CheckLatestReleaseDetailedAsync(repoSlug);
         return r.Status == "update_available" ? r.Release : null;
     }
 
-    public static async Task<bool> DownloadAndLaunchSetupAsync(GitHubReleaseInfo rel, Action<int>? onProgress = null)
+    public static async Task<bool> DownloadAndLaunchSetupAsync(GitHubReleaseInfo rel, Action<int>? onProgress = null, bool silent = true)
     {
+        var launchArgs = silent ? "/silent" : "";
+        // Fast path for Local Developer Channel (zero download — launches local Setup.exe directly!)
+        if (!string.IsNullOrWhiteSpace(rel.SetupDownloadUrl) &&
+            rel.SetupDownloadUrl.StartsWith("local://", StringComparison.OrdinalIgnoreCase))
+        {
+            var localPath = rel.SetupDownloadUrl["local://".Length..];
+            if (File.Exists(localPath))
+            {
+                onProgress?.Invoke(100);
+                try
+                {
+                    Process.Start(new ProcessStartInfo(localPath, launchArgs) { UseShellExecute = true });
+                    return true;
+                }
+                catch { return false; }
+            }
+        }
         if (string.IsNullOrWhiteSpace(rel.SetupDownloadUrl))
         {
             if (!string.IsNullOrWhiteSpace(rel.HtmlUrl))
@@ -220,7 +273,7 @@ public static class GitHubUpdateService
                 return false;
             }
 
-            Process.Start(new ProcessStartInfo(outFile) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(outFile, launchArgs) { UseShellExecute = true });
             return true;
         }
         catch

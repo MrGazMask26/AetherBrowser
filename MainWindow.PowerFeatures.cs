@@ -826,9 +826,68 @@ public partial class MainWindow
         catch { }
     }
 
+    private GitHubReleaseInfo? _pendingRelease;
+
     private void VersionBadgeBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_pendingRelease != null)
+        {
+            _ = ApplyPendingReleaseSilentlyAsync(_pendingRelease);
+            return;
+        }
         _ = CheckGitHubUpdatesAsync(manual: true);
+    }
+
+    private async Task ApplyPendingReleaseSilentlyAsync(GitHubReleaseInfo rel)
+    {
+        if (_isUpdating) return;
+        _isUpdating = true;
+        try
+        {
+            bool isLocal = rel.SetupDownloadUrl?.StartsWith("local://", StringComparison.OrdinalIgnoreCase) == true;
+            UpdateBannerText.Text = isLocal
+                ? $"Yerel güncelleme uygulanıyor ({rel.TagVersion})..."
+                : $"Güncelleme indiriliyor ({rel.TagVersion})...";
+            UpdatePillBtn.Content = "Güncelleniyor...";
+            UpdatePillBtn.IsEnabled = false;
+            ShowQuickToast(UpdateBannerText.Text);
+
+            int lastReported = -10;
+            bool ok = await GitHubUpdateService.DownloadAndLaunchSetupAsync(rel, pct =>
+            {
+                if (pct - lastReported >= 10 || pct == 100)
+                {
+                    lastReported = pct;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        UpdateBannerText.Text = $"Güncelleme indiriliyor ({rel.TagVersion}): %{pct}";
+                        UpdatePillBtn.Content = $"%{pct}";
+                    });
+                }
+            }, silent: true);
+
+            if (ok)
+            {
+                UpdateBannerText.Text = $"Aether {rel.TagVersion} kuruluyor — yeniden başlatılıyor...";
+                try { PersistCurrentSession(); } catch { }
+                await Task.Delay(450);
+                Application.Current.Shutdown();
+            }
+            else
+            {
+                _isUpdating = false;
+                UpdatePillBtn.Content = "Güncelle";
+                UpdatePillBtn.IsEnabled = true;
+                ShowQuickToast("Güncelleme doğrudan başlatılamadı — sürüm sayfası açıldı.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _isUpdating = false;
+            UpdatePillBtn.Content = "Güncelle";
+            UpdatePillBtn.IsEnabled = true;
+            ShowQuickToast($"Güncelleme hatası: {ex.Message}");
+        }
     }
 
     private async Task CheckGitHubUpdatesAsync(bool manual = false)
@@ -836,53 +895,38 @@ public partial class MainWindow
         UpdateVersionBadge("checking");
         var rawRepo = App.Settings.Data.GitHubUpdateRepo;
         var slug = GitHubUpdateService.NormalizeRepoSlug(rawRepo);
-        if (string.IsNullOrWhiteSpace(slug))
+        var check = await GitHubUpdateService.CheckLatestReleaseDetailedAsync(slug);
+        if (check.Status == "no_repo")
         {
             UpdateVersionBadge("up_to_date");
             if (manual)
                 ShowQuickToast("GitHub repo adı ayarlı değil (Ayarlar → Sürüm Geçmişi'nden ekle).");
             return;
         }
-        if (manual) ShowQuickToast($"GitHub kontrol ediliyor ({slug})...");
-
-        var check = await GitHubUpdateService.CheckLatestReleaseDetailedAsync(slug);
         if (check.Status != "update_available" || check.Release == null)
         {
+            _pendingRelease = null;
             UpdateVersionBadge(check.Status == "error" ? "error" : "up_to_date", check.Release?.TagVersion);
             if (manual) ShowQuickToast(check.Message);
             return;
         }
 
         var rel = check.Release;
+        _pendingRelease = rel;
+        _hasPendingUpdate = true;
         UpdateVersionBadge("update_available", rel.TagVersion);
-        var res = MessageBox.Show(
-            $"Yeni Aether sürümü bulundu!\n\nSürüm: {rel.Title} ({rel.TagVersion})\nMevcut: v{GitHubUpdateService.GetInstalledAppVersion()}\n\nKurulum dosyasını indirip güncellemek ister misin?",
-            "Aether GitHub Güncelleyici",
-            MessageBoxButton.YesNo, MessageBoxImage.Information);
-        if (res == MessageBoxResult.Yes)
-        {
-            ShowQuickToast($"Güncelleme indiriliyor ({rel.TagVersion})...");
-            int lastReported = -10;
-            bool ok = await GitHubUpdateService.DownloadAndLaunchSetupAsync(rel, pct =>
-            {
-                if (pct - lastReported >= 15 || pct == 100)
-                {
-                    lastReported = pct;
-                    Dispatcher.BeginInvoke(() => ShowQuickToast($"Güncelleme indiriliyor ({rel.TagVersion}): %{pct}"));
-                }
-            });
-            if (ok)
-            {
-                ShowQuickToast($"Kurulum başlatıldı ({rel.TagVersion}) — Aether güncellenmek üzere kapatılıyor...");
-                try { PersistCurrentSession(); } catch { }
-                await Task.Delay(700);
-                Application.Current.Shutdown();
-            }
-            else
-            {
-                ShowQuickToast("Setup doğrudan başlatılamadı — GitHub sürüm sayfası açıldı.");
-            }
-        }
+
+        bool isLocal = rel.SetupDownloadUrl?.StartsWith("local://", StringComparison.OrdinalIgnoreCase) == true;
+        UpdateBannerText.Text = isLocal
+            ? $"Yeni Aether geliştirici sürümü hazır ({rel.TagVersion}) — tek tıkla sessizce güncelleyin."
+            : $"Aether için yeni sürüm hazır ({rel.TagVersion}) — tek tıkla sessizce güncelleyin.";
+        UpdatePillBtn.Content = $"Güncelle ({rel.TagVersion})";
+        UpdatePillBtn.Visibility = Visibility.Visible;
+        if (!_isWebFullscreen)
+            UpdateBanner.Visibility = Visibility.Visible;
+
+        if (manual)
+            await ApplyPendingReleaseSilentlyAsync(rel);
     }
 
     private void ImportChromiumBookmarks()

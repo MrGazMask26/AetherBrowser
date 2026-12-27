@@ -77,8 +77,13 @@ public partial class MainWindow : Window
         {
             UpdateVersionBadge("up_to_date");
             _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
-            if (!IsPrivate && !string.IsNullOrWhiteSpace(App.Settings.Data.GitHubUpdateRepo))
-                _ = Task.Delay(5500).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckGitHubUpdatesAsync(manual: false)));
+            if (!IsPrivate && (!string.IsNullOrWhiteSpace(App.Settings.Data.GitHubUpdateRepo) || Directory.Exists(@"C:\AetherGuncelleme")))
+            {
+                _ = Task.Delay(4000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckGitHubUpdatesAsync(manual: false)));
+                var ghPeriodicTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
+                ghPeriodicTimer.Tick += (_, _) => _ = CheckGitHubUpdatesAsync(manual: false);
+                ghPeriodicTimer.Start();
+            }
         };
 
         if (IsPrivate)
@@ -8832,9 +8837,10 @@ public partial class MainWindow : Window
         catch { return ""; }
     }
 
+    private string? _pendingLocalDevSetupPath;
+
     private void CheckForAvailableUpdate()
     {
-        if (string.IsNullOrEmpty(_bootCodeSignature)) return;
         if (Interlocked.Exchange(ref _updateCheckRunning, 1) != 0) return;
 
         var bootSig = _bootCodeSignature;
@@ -8843,6 +8849,43 @@ public partial class MainWindow : Window
         {
             try
             {
+                // 1. Developer PC Local Channel (works even from %LOCALAPPDATA%\AetherBrowser\Aether.exe!)
+                var installedVer = GitHubUpdateService.GetInstalledAppVersion();
+                var localDev = GitHubUpdateService.TryFindNewerLocalDevSetup(installedVer);
+                if (localDev != null && File.Exists(localDev.HtmlUrl))
+                {
+                    var devSig = "LOCALDEV|" + localDev.TagVersion + "|" + File.GetLastWriteTimeUtc(localDev.HtmlUrl).Ticks;
+                    if (devSig != dismissedSig)
+                    {
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (devSig == _dismissedSignature) return;
+                            _pendingRelease = localDev;
+                            _pendingLocalDevSetupPath = localDev.HtmlUrl;
+                            _lastDetectedSignature = devSig;
+                            _hasPendingUpdate = true;
+                            UpdateVersionBadge("update_available", localDev.TagVersion);
+                            UpdateBannerText.Text = $"Yeni Aether geliştirici sürümü hazır ({localDev.TagVersion}) — tek tıkla sessizce güncelleyin.";
+                            UpdatePillBtn.Content = $"Güncelle ({localDev.TagVersion})";
+                            UpdatePillBtn.Visibility = Visibility.Visible;
+                            if (_isWebFullscreen)
+                            {
+                                UpdateBanner.Visibility = Visibility.Collapsed;
+                                if (devSig != _fsNotifiedSignature)
+                                {
+                                    _fsNotifiedSignature = devSig;
+                                    ShowFullscreenUpdateToast();
+                                }
+                                return;
+                            }
+                            UpdateBanner.Visibility = Visibility.Visible;
+                        });
+                        return;
+                    }
+                }
+
+                // 2. Fallback: live source-code watcher when running inside scratch project folder
+                if (string.IsNullOrEmpty(bootSig)) return;
                 var cur = ComputeSourceSignature();
                 if (string.IsNullOrEmpty(cur) || cur == bootSig || cur == dismissedSig) return;
 
@@ -8911,6 +8954,19 @@ public partial class MainWindow : Window
     private async void ApplyUpdateNow_Click(object sender, RoutedEventArgs e)
     {
         if (_isUpdating) return;
+
+        // Chrome/Brave-style 1-click silent self-update (works for BOTH GitHub Releases and Local Dev Channel!)
+        if (_pendingRelease != null)
+        {
+            await ApplyPendingReleaseSilentlyAsync(_pendingRelease);
+            return;
+        }
+        if (!string.IsNullOrEmpty(_pendingLocalDevSetupPath) && File.Exists(_pendingLocalDevSetupPath))
+        {
+            await ApplyPendingReleaseSilentlyAsync(new GitHubReleaseInfo("local", "Aether", _pendingLocalDevSetupPath, "local://" + _pendingLocalDevSetupPath, Path.GetFileName(_pendingLocalDevSetupPath)));
+            return;
+        }
+
         var src = GetProjectSourceDir();
         var exePath = Environment.ProcessPath ?? "";
         if (string.IsNullOrEmpty(src) || string.IsNullOrEmpty(exePath)) return;
