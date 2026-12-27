@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 
 namespace AetherV2.Core;
@@ -52,12 +53,26 @@ public static class GitHubUpdateService
         return parts.Length >= 2 ? $"{parts[0]}/{parts[1]}" : "";
     }
 
+    public static string GetInstalledAppVersion()
+    {
+        try
+        {
+            var v = Assembly.GetExecutingAssembly().GetName().Version;
+            if (v != null && (v.Major > 0 || v.Minor > 0))
+                return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+        }
+        catch { }
+        return WhatsNewPageGenerator.CurrentReleaseId;
+    }
+
     public static bool IsNewerVersion(string remoteTag, string currentVersion)
     {
         static Version ParseVer(string s)
         {
             var clean = (s ?? "").Trim().TrimStart('v', 'V').Split('-', '+')[0];
-            return Version.TryParse(clean, out var v) ? v : new Version(0, 0, 0);
+            if (!Version.TryParse(clean, out var v)) return new Version(0, 0, 0);
+            // Normalize to 3-part (Major.Minor.Build) so 2.33.1 vs 2.33.1.0 never miscompares
+            return new Version(v.Major, Math.Max(0, v.Minor), Math.Max(0, v.Build));
         }
         return ParseVer(remoteTag) > ParseVer(currentVersion);
     }
@@ -140,8 +155,9 @@ public static class GitHubUpdateService
             if (rel == null)
                 return new GitHubUpdateCheckResult("up_to_date", $"Bu depoda ({slug}) henüz yayınlanmış bir Release bulunamadı.");
 
-            if (!IsNewerVersion(rel.TagVersion, WhatsNewPageGenerator.CurrentReleaseId))
-                return new GitHubUpdateCheckResult("up_to_date", $"Aether güncel (v{WhatsNewPageGenerator.CurrentReleaseId} • En son: {rel.TagVersion}).", rel);
+            var installedVer = GetInstalledAppVersion();
+            if (!IsNewerVersion(rel.TagVersion, installedVer))
+                return new GitHubUpdateCheckResult("up_to_date", $"Aether güncel (v{installedVer} • En son: {rel.TagVersion}).", rel);
 
             return new GitHubUpdateCheckResult("update_available", $"Yeni sürüm hazır: {rel.TagVersion}", rel);
         }

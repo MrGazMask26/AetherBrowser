@@ -47,19 +47,37 @@ public sealed class BookBookmarkRecord
     public long CreatedAtUnix { get; set; }
 }
 
+public sealed class BookHighlightRecord
+{
+    public string Text { get; set; } = "";
+    public string Note { get; set; } = "";
+    public string Color { get; set; } = "#C86D44";
+    public long CreatedAtUnix { get; set; }
+}
+
+public sealed record EpubTocEntry(string Title, int ParagraphIndex);
+
 public sealed class BookReaderStoreData
 {
     public string? LastOpened { get; set; }
     public List<string> CustomRoots { get; set; } = [];
     public Dictionary<string, BookProgressRecord> Books { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<BookBookmarkRecord>> Bookmarks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, List<BookHighlightRecord>> Highlights { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public string PreferredMode { get; set; } = nameof(BookReadingMode.Webtoon);
     public double PreferredZoom { get; set; } = 1.0;
     public double AutoScrollSpeed { get; set; } = 3.0;
     public bool MangaRtl { get; set; } = false;
     public bool CoverPageOffset { get; set; } = false;
+    public bool AutoCropMargins { get; set; } = false;
     public string EyeCareFilter { get; set; } = "none"; // "none" | "sepia" | "dim" | "amber"
-    public string NovelTheme { get; set; } = "night"; // "night" | "sepia" | "amoled" | "paper"
+    public string NovelTheme { get; set; } = "espresso"; // "espresso" | "paper" | "sepia" | "cinema"
+    public string NovelFontFamily { get; set; } = "Georgia";
+    public double NovelLineHeight { get; set; } = 1.72;
+    public double NovelMaxWidth { get; set; } = 740;
+    public bool NovelJustify { get; set; } = true;
+    public int PagesReadToday { get; set; }
+    public string StatsDate { get; set; } = "";
 }
 
 public sealed class BookPageViewModel : INotifyPropertyChanged
@@ -141,7 +159,9 @@ public sealed class BookChapterSession : IDisposable
     public bool IsNovel { get; }
     public bool IsPdf { get; }
     public string? NovelText { get; }
+    public List<EpubTocEntry> TocEntries { get; } = [];
     public List<string> PageEntries { get; } = [];
+    public bool AutoCropMargins { get; set; }
 
     // Bounded LRU cache of decoded frozen BitmapImages (keyed by page index)
     private readonly ConcurrentDictionary<int, BitmapImage> _decoded = new();
@@ -249,7 +269,7 @@ public sealed class BookChapterSession : IDisposable
 
         if (rawBytes == null || rawBytes.Length == 0 || ct.IsCancellationRequested || _disposed) return null;
 
-        var decoded = BookReaderEngine.DecodeFrozenBitmap(rawBytes);
+        var decoded = BookReaderEngine.DecodeFrozenBitmap(rawBytes, autoCrop: AutoCropMargins && !IsPdf);
         if (decoded == null) return null;
 
         _decoded[pageIndex] = decoded;
@@ -357,7 +377,7 @@ public static class BookReaderEngine
         return pa.Length.CompareTo(pb.Length);
     }
 
-    public static BitmapImage? DecodeFrozenBitmap(byte[] data, int decodePixelWidth = 0)
+    public static BitmapImage? DecodeFrozenBitmap(byte[] data, int decodePixelWidth = 0, bool autoCrop = false)
     {
         try
         {
@@ -370,9 +390,167 @@ public static class BookReaderEngine
             bmp.StreamSource = ms;
             bmp.EndInit();
             bmp.Freeze();
+            if (autoCrop && decodePixelWidth == 0 && bmp.PixelWidth > 200 && bmp.PixelHeight > 200)
+                return TryAutoCropWhiteMargins(bmp) ?? bmp;
             return bmp;
         }
         catch { return null; }
+    }
+
+    private static BitmapImage? TryAutoCropWhiteMargins(BitmapImage src)
+    {
+        try
+        {
+            var fmt = new System.Windows.Media.Imaging.FormatConvertedBitmap(src, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+            int w = fmt.PixelWidth;
+            int h = fmt.PixelHeight;
+            int stride = w * 4;
+            var px = new byte[stride * h];
+            fmt.CopyPixels(px, stride, 0);
+
+            bool IsLight(int x, int y)
+            {
+                int i = y * stride + x * 4;
+                return px[i] > 240 && px[i + 1] > 240 && px[i + 2] > 240;
+            }
+
+            int maxTrimX = (int)(w * 0.16);
+            int maxTrimY = (int)(h * 0.14);
+            int stepY = Math.Max(1, h / 80);
+            int stepX = Math.Max(1, w / 80);
+
+            int left = 0;
+            while (left < maxTrimX)
+            {
+                bool allLight = true;
+                for (int y = 0; y < h; y += stepY) if (!IsLight(left, y)) { allLight = false; break; }
+                if (!allLight) break;
+                left += 2;
+            }
+            int right = w - 1;
+            while (right > w - 1 - maxTrimX)
+            {
+                bool allLight = true;
+                for (int y = 0; y < h; y += stepY) if (!IsLight(right, y)) { allLight = false; break; }
+                if (!allLight) break;
+                right -= 2;
+            }
+            int top = 0;
+            while (top < maxTrimY)
+            {
+                bool allLight = true;
+                for (int x = left; x <= right; x += stepX) if (!IsLight(x, top)) { allLight = false; break; }
+                if (!allLight) break;
+                top += 2;
+            }
+            int bottom = h - 1;
+            while (bottom > h - 1 - maxTrimY)
+            {
+                bool allLight = true;
+                for (int x = left; x <= right; x += stepX) if (!IsLight(x, bottom)) { allLight = false; break; }
+                if (!allLight) break;
+                bottom -= 2;
+            }
+
+            int cw = right - left + 1;
+            int ch = bottom - top + 1;
+            if (cw < w * 0.65 || ch < h * 0.65 || (left < 6 && right > w - 7 && top < 6 && bottom > h - 7))
+                return null;
+
+            var cropped = new CroppedBitmap(src, new Int32Rect(left, top, cw, ch));
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(cropped));
+            using var oms = new MemoryStream();
+            enc.Save(oms);
+            oms.Position = 0;
+            var res = new BitmapImage();
+            res.BeginInit();
+            res.CacheOption = BitmapCacheOption.OnLoad;
+            res.StreamSource = oms;
+            res.EndInit();
+            res.Freeze();
+            return res;
+        }
+        catch { return null; }
+    }
+
+    public static async Task<BitmapImage?> ExtractCoverThumbnailAsync(string path, CancellationToken ct = default)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            if (File.Exists(path))
+            {
+                var ext = Path.GetExtension(path);
+                if (ArchiveExts.Contains(ext))
+                {
+                    return await Task.Run(() =>
+                    {
+                        using var zip = ZipFile.OpenRead(path);
+                        var first = zip.Entries
+                            .Where(e => !string.IsNullOrEmpty(e.Name) && ImageExts.Contains(Path.GetExtension(e.Name)))
+                            .OrderBy(e => e.FullName, Comparer<string>.Create(CompareNatural))
+                            .FirstOrDefault();
+                        if (first == null) return null;
+                        using var s = first.Open();
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        return DecodeFrozenBitmap(ms.ToArray(), decodePixelWidth: 260);
+                    }, ct).ConfigureAwait(false);
+                }
+                if (EpubExts.Contains(ext))
+                {
+                    return await Task.Run(() =>
+                    {
+                        using var zip = ZipFile.OpenRead(path);
+                        var cover = zip.Entries
+                            .Where(e => !string.IsNullOrEmpty(e.Name) && ImageExts.Contains(Path.GetExtension(e.Name)))
+                            .OrderByDescending(e => e.Name.Contains("cover", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                            .ThenByDescending(e => e.Length)
+                            .FirstOrDefault();
+                        if (cover == null) return null;
+                        using var s = cover.Open();
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        return DecodeFrozenBitmap(ms.ToArray(), decodePixelWidth: 260);
+                    }, ct).ConfigureAwait(false);
+                }
+                if (PdfExts.Contains(ext))
+                {
+                    var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)).AsTask(ct).ConfigureAwait(false);
+                    var pdfDoc = await PdfDocument.LoadFromFileAsync(file).AsTask(ct).ConfigureAwait(false);
+                    if (pdfDoc.PageCount == 0) return null;
+                    using var page = pdfDoc.GetPage(0);
+                    using var ras = new InMemoryRandomAccessStream();
+                    double scale = Math.Clamp(260.0 / Math.Max(1.0, page.Size.Width), 0.25, 1.5);
+                    await page.RenderToStreamAsync(ras, new PdfPageRenderOptions
+                    {
+                        DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * scale)),
+                        DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * scale)),
+                        BackgroundColor = Windows.UI.Color.FromArgb(255, 250, 248, 244)
+                    }).AsTask(ct).ConfigureAwait(false);
+                    ras.Seek(0);
+                    using var ns = ras.AsStreamForRead();
+                    using var ms = new MemoryStream();
+                    await ns.CopyToAsync(ms, ct).ConfigureAwait(false);
+                    return DecodeFrozenBitmap(ms.ToArray(), decodePixelWidth: 260);
+                }
+            }
+            else if (Directory.Exists(path))
+            {
+                return await Task.Run(() =>
+                {
+                    var first = Directory.GetFiles(path)
+                        .Where(f => ImageExts.Contains(Path.GetExtension(f)))
+                        .OrderBy(f => Path.GetFileName(f), Comparer<string>.Create(CompareNatural))
+                        .FirstOrDefault();
+                    if (first == null) return null;
+                    return DecodeFrozenBitmap(File.ReadAllBytes(first), decodePixelWidth: 260);
+                }, ct).ConfigureAwait(false);
+            }
+        }
+        catch { }
+        return null;
     }
 
     /// <summary>
@@ -399,8 +577,10 @@ public static class BookReaderEngine
                 }
                 if (EpubExts.Contains(ext))
                 {
-                    var epubText = ExtractEpubPlainText(path);
-                    return new BookChapterSession(path, false, false, true, epubText, []);
+                    var (epubText, toc) = ExtractEpubWithToc(path);
+                    var sess = new BookChapterSession(path, false, false, true, epubText, []);
+                    sess.TocEntries.AddRange(toc);
+                    return sess;
                 }
                 if (TextExts.Contains(ext))
                 {
@@ -515,18 +695,17 @@ public static class BookReaderEngine
         var dl = s.DownloadsDir;
         var candidates = new List<(string Label, string Dir)>
         {
-            ("📘 Manhwa", s.DirManhwa),
-            ("📚 E-Kitap / Novel", s.DirEbooks),
-            ("📙 Manhua", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Manhua")),
-            ("📗 Manga", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Manga")),
-            ("📖 Novel", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Novel")),
-            ("📕 Kitap / Roman", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Kitap")),
-            ("📂 İndirilenler", dl),
+            ("Manhwa", s.DirManhwa),
+            ("E-Kitap / Novel", s.DirEbooks),
+            ("Manhua", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Manhua")),
+            ("Manga", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Manga")),
+            ("Novel", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Novel")),
+            ("Kitap / Roman", string.IsNullOrWhiteSpace(dl) ? "" : Path.Combine(dl, "Kitap")),
         };
         foreach (var custom in store.CustomRoots)
         {
             if (!string.IsNullOrWhiteSpace(custom))
-                candidates.Add(($"📁 {Path.GetFileName(custom.TrimEnd('\\', '/'))}", custom));
+                candidates.Add((Path.GetFileName(custom.TrimEnd('\\', '/')), custom));
         }
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -573,28 +752,28 @@ public static class BookReaderEngine
             {
                 if (!MatchesFilter(stem, filter)) continue;
                 var badge = FormatProgressBadge(store, f);
-                parent.Children.Add(new LibraryNodeItem { Label = $"📖 {stem}{badge}", FullPath = f, IsReadable = true });
+                parent.Children.Add(new LibraryNodeItem { Label = $"{stem}  [CBZ]{badge}", FullPath = f, IsReadable = true });
                 count++;
             }
             else if (TextExts.Contains(ext))
             {
                 if (!MatchesFilter(stem, filter)) continue;
                 var badge = FormatProgressBadge(store, f);
-                parent.Children.Add(new LibraryNodeItem { Label = $"📝 {stem}{badge}", FullPath = f, IsReadable = true });
+                parent.Children.Add(new LibraryNodeItem { Label = $"{stem}  [TXT]{badge}", FullPath = f, IsReadable = true });
                 count++;
             }
             else if (PdfExts.Contains(ext))
             {
                 if (!MatchesFilter(stem, filter)) continue;
                 var badge = FormatProgressBadge(store, f);
-                parent.Children.Add(new LibraryNodeItem { Label = $"📕 {stem}{badge}", FullPath = f, IsReadable = true });
+                parent.Children.Add(new LibraryNodeItem { Label = $"{stem}  [PDF]{badge}", FullPath = f, IsReadable = true });
                 count++;
             }
             else if (EpubExts.Contains(ext))
             {
                 if (!MatchesFilter(stem, filter)) continue;
                 var badge = FormatProgressBadge(store, f);
-                parent.Children.Add(new LibraryNodeItem { Label = $"📗 {stem}{badge}", FullPath = f, IsReadable = true });
+                parent.Children.Add(new LibraryNodeItem { Label = $"{stem}  [EPUB]{badge}", FullPath = f, IsReadable = true });
                 count++;
             }
             else if (ImageExts.Contains(ext))
@@ -611,7 +790,7 @@ public static class BookReaderEngine
                 var badge = FormatProgressBadge(store, folder);
                 parent.Children.Add(new LibraryNodeItem
                 {
-                    Label = $"🖼 {name} ({directImages} sayfa){badge}",
+                    Label = $"{name}  ({directImages} s.){badge}",
                     FullPath = folder,
                     IsReadable = true
                 });
@@ -621,11 +800,11 @@ public static class BookReaderEngine
 
         foreach (var sd in dirs)
         {
-            var subNode = new LibraryNodeItem { Label = $"📁 {Path.GetFileName(sd)}", FullPath = sd, IsReadable = false };
+            var subNode = new LibraryNodeItem { Label = Path.GetFileName(sd), FullPath = sd, IsReadable = false };
             int subCount = PopulateFolderTree(sd, subNode, store, filter);
             if (subCount > 0)
             {
-                subNode.Label = $"📁 {Path.GetFileName(sd)} ({subCount})";
+                subNode.Label = $"{Path.GetFileName(sd)} ({subCount})";
                 parent.Children.Add(subNode);
                 count += subCount;
             }
@@ -651,6 +830,9 @@ public static class BookReaderEngine
                     data.Bookmarks = data.Bookmarks != null
                         ? new Dictionary<string, List<BookBookmarkRecord>>(data.Bookmarks, StringComparer.OrdinalIgnoreCase)
                         : new Dictionary<string, List<BookBookmarkRecord>>(StringComparer.OrdinalIgnoreCase);
+                    data.Highlights = data.Highlights != null
+                        ? new Dictionary<string, List<BookHighlightRecord>>(data.Highlights, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, List<BookHighlightRecord>>(StringComparer.OrdinalIgnoreCase);
                     if (wasPlain) SaveStore(data); // Auto-upgrade legacy plaintext progress file
                     try { if (File.Exists(LegacyProgressPath)) File.Delete(LegacyProgressPath); } catch { }
                     return data;
@@ -757,8 +939,9 @@ public static class BookReaderEngine
     /// Native zero-dependency EPUB 2/3 text extractor: follows container.xml -> OPF spine order
     /// and converts XHTML chapters into clean readable paragraphs.
     /// </summary>
-    public static string ExtractEpubPlainText(string epubPath)
+    public static (string Text, List<EpubTocEntry> Toc) ExtractEpubWithToc(string epubPath)
     {
+        var toc = new List<EpubTocEntry>();
         try
         {
             using var zip = ZipFile.OpenRead(epubPath);
@@ -813,6 +996,8 @@ public static class BookReaderEngine
             }
 
             var sb = new StringBuilder();
+            int paraCount = 0;
+            int chapNum = 0;
             foreach (var cp in chapterPaths)
             {
                 var entry = zip.GetEntry(cp) ?? zip.Entries.FirstOrDefault(e => e.FullName.Equals(cp, StringComparison.OrdinalIgnoreCase));
@@ -820,6 +1005,12 @@ public static class BookReaderEngine
                 using var es = entry.Open();
                 using var sr = new StreamReader(es, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
                 var html = sr.ReadToEnd();
+
+                var hMatch = Regex.Match(html, @"<h[1-3][^>]*>([\s\S]*?)</h[1-3]>", RegexOptions.IgnoreCase);
+                string heading = hMatch.Success
+                    ? System.Net.WebUtility.HtmlDecode(Regex.Replace(hMatch.Groups[1].Value, "<[^>]+>", "")).Trim()
+                    : "";
+
                 html = Regex.Replace(html, @"<(script|style|head)[\s\S]*?</\1>", "", RegexOptions.IgnoreCase);
                 html = Regex.Replace(html, @"</(p|div|h[1-6]|li|br|tr)>", "\n\n", RegexOptions.IgnoreCase);
                 html = Regex.Replace(html, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
@@ -828,15 +1019,24 @@ public static class BookReaderEngine
                 var cleaned = Regex.Replace(decoded, @"\n{3,}", "\n\n").Trim();
                 if (!string.IsNullOrWhiteSpace(cleaned))
                 {
-                    if (sb.Length > 0) sb.Append("\n\n──────────\n\n");
+                    chapNum++;
+                    var tocTitle = !string.IsNullOrWhiteSpace(heading) && heading.Length <= 80
+                        ? RepairMojibake(heading)
+                        : $"Bölüm {chapNum}";
+                    toc.Add(new EpubTocEntry(tocTitle, paraCount));
+
+                    if (sb.Length > 0) { sb.Append("\n\n──────────\n\n"); paraCount++; }
                     sb.Append(cleaned);
+                    paraCount += cleaned.Split(["\n\n"], StringSplitOptions.RemoveEmptyEntries).Length;
                 }
             }
-            return sb.Length > 0 ? RepairMojibake(sb.ToString()) : "EPUB içinde okunabilir metin bulunamadı.";
+            return (sb.Length > 0 ? RepairMojibake(sb.ToString()) : "EPUB içinde okunabilir metin bulunamadı.", toc);
         }
         catch (Exception ex)
         {
-            return $"EPUB okunamadı: {ex.Message}";
+            return ($"EPUB okunamadı: {ex.Message}", toc);
         }
     }
+
+    public static string ExtractEpubPlainText(string epubPath) => ExtractEpubWithToc(epubPath).Text;
 }

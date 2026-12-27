@@ -790,12 +790,55 @@ public partial class MainWindow
         catch (Exception ex) { MessageBox.Show($"Yedek yüklenemedi: {ex.Message}", "Profil Yedeği"); }
     }
 
+    private void UpdateVersionBadge(string status, string? remoteTag = null)
+    {
+        try
+        {
+            var cur = GitHubUpdateService.GetInstalledAppVersion();
+            if (VersionBadgeText != null)
+            {
+                VersionBadgeText.Text = status == "update_available" && !string.IsNullOrWhiteSpace(remoteTag)
+                    ? $"v{cur} → {remoteTag}"
+                    : $"v{cur}";
+            }
+            if (VersionStatusDot != null)
+            {
+                VersionStatusDot.Fill = status switch
+                {
+                    "update_available" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(249, 115, 22)),
+                    "checking" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184)),
+                    "error" => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(234, 179, 8)),
+                    _ => new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(52, 211, 153))
+                };
+            }
+            if (VersionBadgeBtn != null)
+            {
+                VersionBadgeBtn.ToolTip = status switch
+                {
+                    "update_available" => $"Mevcut Sürüm: v{cur}  •  Yeni Sürüm Hazır: {remoteTag}\nGüncellemek için tıklayın",
+                    "checking" => $"Mevcut Sürüm: v{cur}  •  GitHub kontrol ediliyor...",
+                    _ => string.IsNullOrWhiteSpace(remoteTag)
+                        ? $"Mevcut Sürüm: v{cur}  •  Güncel\nGüncelleme kontrolü için tıklayın"
+                        : $"Mevcut Sürüm: v{cur}  •  Güncel (GitHub: {remoteTag})\nTekrar kontrol etmek için tıklayın"
+                };
+            }
+        }
+        catch { }
+    }
+
+    private void VersionBadgeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _ = CheckGitHubUpdatesAsync(manual: true);
+    }
+
     private async Task CheckGitHubUpdatesAsync(bool manual = false)
     {
+        UpdateVersionBadge("checking");
         var rawRepo = App.Settings.Data.GitHubUpdateRepo;
         var slug = GitHubUpdateService.NormalizeRepoSlug(rawRepo);
         if (string.IsNullOrWhiteSpace(slug))
         {
+            UpdateVersionBadge("up_to_date");
             if (manual)
                 ShowQuickToast("GitHub repo adı ayarlı değil (Ayarlar → Sürüm Geçmişi'nden ekle).");
             return;
@@ -805,13 +848,15 @@ public partial class MainWindow
         var check = await GitHubUpdateService.CheckLatestReleaseDetailedAsync(slug);
         if (check.Status != "update_available" || check.Release == null)
         {
+            UpdateVersionBadge(check.Status == "error" ? "error" : "up_to_date", check.Release?.TagVersion);
             if (manual) ShowQuickToast(check.Message);
             return;
         }
 
         var rel = check.Release;
+        UpdateVersionBadge("update_available", rel.TagVersion);
         var res = MessageBox.Show(
-            $"Yeni Aether sürümü bulundu!\n\nSürüm: {rel.Title} ({rel.TagVersion})\nMevcut: v{WhatsNewPageGenerator.CurrentReleaseId}\n\nKurulum dosyasını indirip güncellemek ister misin?",
+            $"Yeni Aether sürümü bulundu!\n\nSürüm: {rel.Title} ({rel.TagVersion})\nMevcut: v{GitHubUpdateService.GetInstalledAppVersion()}\n\nKurulum dosyasını indirip güncellemek ister misin?",
             "Aether GitHub Güncelleyici",
             MessageBoxButton.YesNo, MessageBoxImage.Information);
         if (res == MessageBoxResult.Yes)

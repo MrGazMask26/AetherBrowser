@@ -75,6 +75,7 @@ public partial class MainWindow : Window
         _ = Task.Run(() => _downloads.RestoreInterruptedIdmDownloads());
         Loaded += (_, _) =>
         {
+            UpdateVersionBadge("up_to_date");
             _ = Task.Delay(2000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = RefreshExtensionsToolbarAsync()));
             if (!IsPrivate && !string.IsNullOrWhiteSpace(App.Settings.Data.GitHubUpdateRepo))
                 _ = Task.Delay(5500).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckGitHubUpdatesAsync(manual: false)));

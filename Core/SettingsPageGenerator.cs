@@ -185,7 +185,7 @@ public static class SettingsPageGenerator
             downloadsDir = d.DownloadsDir,
             gitHubUpdateRepo = d.GitHubUpdateRepo,
             uiLanguage = d.UiLanguage,
-            currentReleaseId = WhatsNewPageGenerator.CurrentReleaseId,
+            currentReleaseId = GitHubUpdateService.GetInstalledAppVersion(),
             releaseHistory = WhatsNewPageGenerator.ReleaseHistory.Select(r => new { version = r.Version, date = r.Date, title = r.Title, tag = r.Tag, highlights = r.Highlights }).ToList(),
             patchHistory = WhatsNewPageGenerator.PatchHistory.Select(p => new { version = p.Version, date = p.Date, category = p.Category, summary = p.Summary }).ToList(),
             plannedRoadmap = WhatsNewPageGenerator.PlannedRoadmap,
@@ -604,7 +604,7 @@ public static class SettingsPageGenerator
       <div class="logo-badge" style="width:24px;height:24px;font-size:12px;">A</div>
       <div>
         <div class="ab-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.changelog"))}}</div>
-        <div class="ab-ver">v{{WhatsNewPageGenerator.CurrentReleaseId}}</div>
+        <div class="ab-ver">v{{GitHubUpdateService.GetInstalledAppVersion()}}</div>
       </div>
     </button>
     <div class="sidebar-stats-hidden"><b id="statAds">0</b><b id="statRules">0</b></div>

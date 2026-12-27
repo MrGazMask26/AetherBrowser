@@ -1,9 +1,14 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -64,6 +69,15 @@ public class BookReaderV2Window : Window
     private readonly Border _zenToast;
     private readonly TextBlock _zenToastText;
     private readonly DispatcherTimer _zenToastTimer;
+    private readonly Border _aaPopover;
+    private readonly WrapPanel _coverShelfPanel;
+    private readonly Button _autoCropBtn;
+    private readonly Button _tocBtn;
+    private readonly Button _ttsBtn;
+    private Process? _ttsProcess;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
 
     // Bottom Status Bar
     private readonly Border _bottomBar;
@@ -131,15 +145,17 @@ public class BookReaderV2Window : Window
         _zoomScale = Math.Clamp(_store.PreferredZoom <= 0 ? 1.0 : _store.PreferredZoom, 0.4, 2.0);
         _autoScrollSpeed = Math.Clamp(_store.AutoScrollSpeed <= 0 ? 3.0 : _store.AutoScrollSpeed, 1.0, 10.0);
 
-        Title = "Book Reader V2";
-        Width = 1260;
+        Title = "Aether Reader";
+        Width = 1280;
         Height = 860;
         MinWidth = 760;
         MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = MakeBrush("#0B0D14");
-        Foreground = Brushes.White;
+        Background = MakeBrush("#171514");
+        Foreground = MakeBrush("#E3DDD3");
         AllowDrop = true;
+        ApplyEditorialWindowResources();
+        Loaded += (_, _) => ApplyDwmDarkTitlebar();
 
         _progressSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _progressSaveTimer.Tick += (_, _) => { _progressSaveTimer.Stop(); SaveCurrentProgress(); };
@@ -153,56 +169,57 @@ public class BookReaderV2Window : Window
         var root = new DockPanel();
 
         // ═══════════════════════════════════════════════════════════
-        // TOP TOOLBAR
+        // EDITORIAL MINIMALIST TOP BAR (Zero Emoji Clutter • Never Overflows)
         // ═══════════════════════════════════════════════════════════
         var bar = new DockPanel { LastChildFill = false };
         _toolbarHost = new Border
         {
-            Background = MakeBrush("#121520"),
-            BorderBrush = MakeBrush("#1F2638"),
+            Background = MakeBrush("#1E1B19"),
+            BorderBrush = MakeBrush("#2E2A27"),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(8, 6, 10, 6),
+            Padding = new Thickness(10, 7, 12, 7),
             Child = bar
         };
         DockPanel.SetDock(_toolbarHost, Dock.Top);
 
-        var libBtn = MakePill("☰", "Kütüphane kenar çubuğunu göster/gizle (B)");
-        libBtn.Padding = new Thickness(9, 4, 9, 4);
+        var libBtn = MakeIconBtn("\uE700", "Kütüphane kenar çubuğunu göster/gizle (B)");
         libBtn.Margin = new Thickness(0, 0, 6, 0);
         _libToggleBtn = new ToggleButtonLike(libBtn, true);
         libBtn.Click += (_, _) => ToggleLibrarySidebar();
         bar.Children.Add(libBtn);
 
-        var openFileBtn = MakePill("📂 Dosya", "CBZ, ZIP veya TXT dosyası aç (Ctrl+O)");
+        var openFileBtn = MakeEditorialBtn("Dosya", "EPUB, PDF, CBZ, ZIP veya TXT dosyası aç (Ctrl+O)");
         openFileBtn.Margin = new Thickness(0, 0, 5, 0);
         openFileBtn.Click += (_, _) => PickAndOpenFile();
         bar.Children.Add(openFileBtn);
 
-        var openFolderBtn = MakePill("📁 Klasör", "Seri veya kütüphane klasörü aç (Ctrl+Shift+O)");
+        var openFolderBtn = MakeEditorialBtn("Klasör", "Seri veya kütüphane klasörü aç (Ctrl+Shift+O)");
         openFolderBtn.Margin = new Thickness(0, 0, 8, 0);
         openFolderBtn.Click += (_, _) => PickAndOpenFolder();
         bar.Children.Add(openFolderBtn);
 
-        _resumeBtn = MakePill("▶ Devam", "Kaldığın yerden devam et");
-        _resumeBtn.Background = MakeBrush("#312E81");
-        _resumeBtn.BorderBrush = MakeBrush("#6366F1");
-        _resumeBtn.Margin = new Thickness(0, 0, 8, 0);
+        _resumeBtn = MakeEditorialBtn("Devam Et", "Kaldığın yerden devam et");
+        _resumeBtn.Background = MakeBrush("#2D211B");
+        _resumeBtn.BorderBrush = MakeBrush("#C86D44");
+        _resumeBtn.Foreground = MakeBrush("#F3D5C5");
+        _resumeBtn.Margin = new Thickness(0, 0, 10, 0);
         _resumeBtn.Visibility = Visibility.Collapsed;
         _resumeBtn.Click += (_, _) => ResumeLastReading();
         bar.Children.Add(_resumeBtn);
 
-        _prevChBtn = MakePill("◀", "Önceki bölüm (Ctrl+← / [ / P)");
-        _prevChBtn.Padding = new Thickness(8, 4, 8, 4);
-        _prevChBtn.Margin = new Thickness(0, 0, 3, 0);
+        _prevChBtn = MakeIconBtn("\uE76B", "Önceki bölüm (Ctrl+← / [ / P)");
+        _prevChBtn.Margin = new Thickness(0, 0, 4, 0);
         _prevChBtn.IsEnabled = false;
+        _prevChBtn.Visibility = Visibility.Collapsed;
         _prevChBtn.Click += (_, _) => OpenSibling(-1);
         bar.Children.Add(_prevChBtn);
 
         _chapterCombo = new ComboBox
         {
-            Width = 210,
+            Width = 230,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 3, 0),
+            Margin = new Thickness(0, 0, 4, 0),
+            Visibility = Visibility.Collapsed,
             ToolTip = "Bölüm seç (tıklandığında her zaman sayfa başından açılır)"
         };
         _chapterCombo.SelectionChanged += (_, _) =>
@@ -214,39 +231,62 @@ public class BookReaderV2Window : Window
         };
         bar.Children.Add(_chapterCombo);
 
-        _nextChBtn = MakePill("▶", "Sonraki bölüm (Ctrl+→ / ] / N)");
-        _nextChBtn.Padding = new Thickness(8, 4, 8, 4);
+        _nextChBtn = MakeIconBtn("\uE76C", "Sonraki bölüm (Ctrl+→ / ] / N)");
         _nextChBtn.Margin = new Thickness(0, 0, 8, 0);
         _nextChBtn.IsEnabled = false;
+        _nextChBtn.Visibility = Visibility.Collapsed;
         _nextChBtn.Click += (_, _) => OpenSibling(+1);
         bar.Children.Add(_nextChBtn);
 
-        _modeBtn = MakePill(ModeButtonText(_mode), "Okuma modunu değiştir: Webtoon / Tek Sayfa / Çift Sayfa (M)");
-        _modeBtn.Margin = new Thickness(0, 0, 5, 0);
-        _modeBtn.Click += (_, _) => CycleReadingMode();
-        bar.Children.Add(_modeBtn);
+        // Right-aligned minimal editorial controls (Aa Reading Studio, Bookmarks, Focus, Help)
+        var helpBtn = MakeIconBtn("\uE897", "Kontrol tuşları ve kısayollar rehberi (F1 / H / ?)");
+        helpBtn.Margin = new Thickness(4, 0, 0, 0);
+        helpBtn.Click += (_, _) => ShowShortcutsDialog();
+        DockPanel.SetDock(helpBtn, Dock.Right);
+        bar.Children.Add(helpBtn);
 
-        _rtlBtn = MakePill(_mangaRtl ? "⇄ RTL" : "⇄ LTR", "Çift Sayfada Manga Sağdan-Sola (RTL) okuma yönünü aç/kapat (R)");
-        _rtlBtn.Margin = new Thickness(0, 0, 4, 0);
+        var focusBtn = MakeIconBtn("\uE740", "Çerçevesiz odak okuma modu (Z / F11 / ESC)");
+        focusBtn.Margin = new Thickness(4, 0, 0, 0);
+        focusBtn.Click += (_, _) => ToggleFocusMode();
+        DockPanel.SetDock(focusBtn, Dock.Right);
+        bar.Children.Add(focusBtn);
+
+        _bookmarkBtn = MakeIconBtn("\uE728", "Yer İmleri (Sol tık: listeyi aç • Ctrl+D: ekle/kaldır)");
+        _bookmarkBtn.Margin = new Thickness(4, 0, 0, 0);
+        _bookmarkBtn.Click += (_, _) => OpenBookmarksMenu();
+        DockPanel.SetDock(_bookmarkBtn, Dock.Right);
+        bar.Children.Add(_bookmarkBtn);
+
+        var aaBtn = MakeEditorialBtn("Aa", "Okuma & Tipografi Stüdyosu (Tema, Yazı Tipi, Mod, Kırpma, Oto-Kaydır, Sesli Oku)");
+        aaBtn.FontFamily = new FontFamily("Georgia, Cambria");
+        aaBtn.FontWeight = FontWeights.SemiBold;
+        aaBtn.FontSize = 13.5;
+        aaBtn.Padding = new Thickness(12, 4, 12, 4);
+        aaBtn.Margin = new Thickness(4, 0, 0, 0);
+        aaBtn.Click += (_, _) => ToggleAaPopover();
+        DockPanel.SetDock(aaBtn, Dock.Right);
+        bar.Children.Add(aaBtn);
+
+        // Controls hosted inside the Aa Reading Studio Popover (keeping all fields wired cleanly)
+        _modeBtn = MakeEditorialBtn(ModeButtonText(_mode), "Okuma modunu değiştir: Webtoon / Tek Sayfa / Çift Sayfa (M)");
+        _modeBtn.Click += (_, _) => CycleReadingMode();
+
+        _rtlBtn = MakeEditorialBtn(_mangaRtl ? "Yön: RTL" : "Yön: LTR", "Çift Sayfada Manga Sağdan-Sola (RTL) okuma yönü (R)");
         _rtlBtn.Visibility = _mode == BookReadingMode.DoublePage ? Visibility.Visible : Visibility.Collapsed;
         _rtlBtn.Click += (_, _) => ToggleMangaRtl();
-        bar.Children.Add(_rtlBtn);
 
-        _coverOffsetBtn = MakePill(_coverOffset ? "📘 Kapak: Tek" : "📘 Kapak: Çift", "Çift Sayfada 1. sayfayı (kapak) tek göster, kalanları 2-3, 4-5 eşleştir");
-        _coverOffsetBtn.Margin = new Thickness(0, 0, 6, 0);
+        _coverOffsetBtn = MakeEditorialBtn(_coverOffset ? "Kapak: Tek" : "Kapak: Çift", "1. sayfayı (kapak) tek göster");
         _coverOffsetBtn.Visibility = _mode == BookReadingMode.DoublePage ? Visibility.Visible : Visibility.Collapsed;
         _coverOffsetBtn.Click += (_, _) => ToggleCoverOffset();
-        bar.Children.Add(_coverOffsetBtn);
 
-        _eyeCareBtn = MakePill(EyeCareButtonText(_eyeCareFilter), "Göz Koruma Filtresi: Normal / Sepya / Gece / Kehribar");
-        _eyeCareBtn.Margin = new Thickness(0, 0, 6, 0);
+        _autoCropBtn = MakeEditorialBtn(_store.AutoCropMargins ? "Kenar Kırpma: Açık" : "Kenar Kırpma: Kapalı", "Manga taramalarındaki boş beyaz kenarları otomatik kırp");
+        _autoCropBtn.Click += (_, _) => ToggleAutoCropMargins();
+
+        _eyeCareBtn = MakeEditorialBtn(EyeCareButtonText(_eyeCareFilter), "Göz Koruma Filtresi");
         _eyeCareBtn.Click += (_, _) => CycleEyeCareFilter();
-        bar.Children.Add(_eyeCareBtn);
 
-        _autoScrollBtn = MakePill("⏬ Oto-Kaydır", "Otomatik akıcı kaydırmayı başlat/durdur (A)");
-        _autoScrollBtn.Margin = new Thickness(0, 0, 4, 0);
+        _autoScrollBtn = MakeEditorialBtn("Oto-Kaydır (A)", "Otomatik akıcı kaydırmayı başlat/durdur (A)");
         _autoScrollBtn.Click += (_, _) => ToggleAutoScroll();
-        bar.Children.Add(_autoScrollBtn);
 
         _autoSpeedSlider = new Slider
         {
@@ -255,103 +295,74 @@ public class BookReaderV2Window : Window
             TickFrequency = 0.5,
             IsSnapToTickEnabled = true,
             Value = Math.Clamp(_autoScrollSpeed, 0.5, 10.0),
-            Width = 72,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 2, 0),
-            ToolTip = "Oto-Kaydırma Hızı (0.5x – 10.0x • Kısayol: Shift+↑/↓ veya Shift+Tekerlek)"
+            Width = 140,
+            VerticalAlignment = VerticalAlignment.Center
         };
         _autoSpeedLbl = new TextBlock
         {
             Text = $"{_autoScrollSpeed:0.0}x",
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = MakeBrush("#94A3B8"),
-            FontWeight = FontWeights.SemiBold,
+            Foreground = MakeBrush("#B4ABA0"),
+            FontFamily = new FontFamily("Consolas"),
             FontSize = 11.5,
-            Width = 34,
-            Margin = new Thickness(0, 0, 6, 0),
-            TextAlignment = TextAlignment.Left
+            Width = 38,
+            TextAlignment = TextAlignment.Right
         };
         _autoSpeedSlider.ValueChanged += (_, args) => SetAutoScrollSpeed(args.NewValue, showToast: _focusMode);
-        bar.Children.Add(_autoSpeedSlider);
-        bar.Children.Add(_autoSpeedLbl);
 
-        var focusBtn = MakePill("🌙 Odak (Z)", "Çerçevesiz tam ekran odak okuma modu (Z / F11 / ESC)");
-        focusBtn.Margin = new Thickness(0, 0, 6, 0);
-        focusBtn.Click += (_, _) => ToggleFocusMode();
-        bar.Children.Add(focusBtn);
-
-        _bookmarkBtn = MakePill("★", "Yer İmleri (Sol tık: listeyi aç • Ctrl+D: mevcut sayfayı ekle/kaldır)");
-        _bookmarkBtn.Padding = new Thickness(8, 4, 8, 4);
-        _bookmarkBtn.Margin = new Thickness(0, 0, 6, 0);
-        _bookmarkBtn.Click += (_, _) => OpenBookmarksMenu();
-        bar.Children.Add(_bookmarkBtn);
-
-        _novelThemeBtn = MakePill("Tema", "Novel / EPUB okuma teması (Gece / Sepya / AMOLED / Kağıt)");
-        _novelThemeBtn.Margin = new Thickness(0, 0, 6, 0);
-        _novelThemeBtn.Visibility = Visibility.Collapsed;
+        _novelThemeBtn = MakeEditorialBtn("Tema", "Okuma teması");
         _novelThemeBtn.Click += (_, _) => CycleNovelTheme();
-        bar.Children.Add(_novelThemeBtn);
 
-        // Right-aligned controls
-        var helpBtn = MakePill("⌨", "Kontrol tuşları ve kısayollar rehberi (F1 / H / ?)");
-        helpBtn.Padding = new Thickness(8, 4, 8, 4);
-        helpBtn.Margin = new Thickness(6, 0, 0, 0);
-        helpBtn.Click += (_, _) => ShowShortcutsDialog();
-        DockPanel.SetDock(helpBtn, Dock.Right);
-        bar.Children.Add(helpBtn);
+        _tocBtn = MakeEditorialBtn("İçindekiler (TOC)", "EPUB bölüm listesi");
+        _tocBtn.Click += (_, _) => OpenEpubTocMenu();
+
+        _ttsBtn = MakeEditorialBtn("Sesli Oku (TTS)", "Metni Windows ses motoruyla sesli oku / durdur");
+        _ttsBtn.Click += (_, _) => ToggleReadAloudTts();
 
         _zoomLbl = new TextBlock
         {
             Text = $"%{(int)Math.Round(_zoomScale * 100)}",
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = MakeBrush("#CBD5E1"),
-            FontWeight = FontWeights.SemiBold,
-            FontSize = 12,
-            Width = 42,
-            TextAlignment = TextAlignment.Center
+            Foreground = MakeBrush("#D6CFC6"),
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            Width = 44,
+            TextAlignment = TextAlignment.Right
         };
-        DockPanel.SetDock(_zoomLbl, Dock.Right);
-        bar.Children.Add(_zoomLbl);
 
         _zoomSlider = new Slider
         {
             Minimum = 0.4,
             Maximum = 2.0,
             Value = _zoomScale,
-            Width = 105,
+            Width = 140,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 2, 0),
             ToolTip = "Yakınlaştırma (%40 – %200, Ctrl+Tekerlek)"
         };
         _zoomSlider.ValueChanged += (_, args) => ApplyZoom(args.NewValue);
-        DockPanel.SetDock(_zoomSlider, Dock.Right);
-        bar.Children.Add(_zoomSlider);
-
-        var zoomIcon = new TextBlock { Text = "🔍", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
-        DockPanel.SetDock(zoomIcon, Dock.Right);
-        bar.Children.Add(zoomIcon);
 
         root.Children.Add(_toolbarHost);
 
         // ═══════════════════════════════════════════════════════════
-        // BOTTOM STATUS BAR
+        // EDITORIAL BOTTOM STATUS BAR (Minimal 1px Hairline + Monospace Tracker)
         // ═══════════════════════════════════════════════════════════
         var bottomDock = new DockPanel { LastChildFill = false };
         _bottomBar = new Border
         {
-            Background = MakeBrush("#10131E"),
-            BorderBrush = MakeBrush("#1F2638"),
+            Background = MakeBrush("#1C1917"),
+            BorderBrush = MakeBrush("#2E2A27"),
             BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(12, 5, 12, 5),
+            Padding = new Thickness(14, 6, 14, 6),
             Child = bottomDock
         };
         DockPanel.SetDock(_bottomBar, Dock.Bottom);
 
         _statusLbl = new TextBlock
         {
-            Text = "Book Reader V2 hazır — Bir dosya veya klasör seçin.",
-            Foreground = MakeBrush("#CBD5E1"),
-            FontSize = 12,
+            Text = "Aether Reader hazır — Bir kitap veya seri seçin.",
+            Foreground = MakeBrush("#B4ABA0"),
+            FontFamily = new FontFamily("Consolas, Segoe UI"),
+            FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,
             Cursor = Cursors.Hand,
             ToolTip = "Sayfaya atlamak için tıkla (Kısayol: G)"
@@ -359,14 +370,14 @@ public class BookReaderV2Window : Window
         _statusLbl.MouseLeftButtonUp += (_, _) => ShowGoToPageDialog();
         bottomDock.Children.Add(_statusLbl);
 
-        _nextPageBtn = MakePill("Sonraki Sayfa ▶", "Sonraki sayfa (→ / Space)");
+        _nextPageBtn = MakeEditorialBtn("Sonraki ›", "Sonraki sayfa (→ / Space)");
         _nextPageBtn.Margin = new Thickness(4, 0, 0, 0);
         _nextPageBtn.Visibility = Visibility.Collapsed;
         _nextPageBtn.Click += (_, _) => StepPage(+1);
         DockPanel.SetDock(_nextPageBtn, Dock.Right);
         bottomDock.Children.Add(_nextPageBtn);
 
-        _prevPageBtn = MakePill("◀ Önceki Sayfa", "Önceki sayfa (← / PageUp)");
+        _prevPageBtn = MakeEditorialBtn("‹ Önceki", "Önceki sayfa (← / PageUp)");
         _prevPageBtn.Margin = new Thickness(8, 0, 0, 0);
         _prevPageBtn.Visibility = Visibility.Collapsed;
         _prevPageBtn.Click += (_, _) => StepPage(-1);
@@ -378,12 +389,12 @@ public class BookReaderV2Window : Window
             Minimum = 0,
             Maximum = 100,
             Value = 0,
-            Width = 120,
-            Height = 7,
+            Width = 140,
+            Height = 4,
             Margin = new Thickness(10, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = MakeBrush("#1E293B"),
-            Foreground = MakeBrush("#818CF8"),
+            Background = MakeBrush("#2E2A27"),
+            Foreground = MakeBrush("#C86D44"),
             BorderThickness = new Thickness(0)
         };
         DockPanel.SetDock(_progressBar, Dock.Right);
@@ -392,9 +403,8 @@ public class BookReaderV2Window : Window
         _preloadLbl = new TextBlock
         {
             Text = "",
-            Foreground = MakeBrush("#34D399"),
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
+            Foreground = MakeBrush("#9AA88A"),
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(8, 0, 4, 0)
         };
@@ -407,60 +417,82 @@ public class BookReaderV2Window : Window
         // CENTER SPLIT: LIBRARY SIDEBAR + GPU VIRTUALIZED VIEWPORT
         // ═══════════════════════════════════════════════════════════
         var mainGrid = new Grid();
-        _libCol = new ColumnDefinition { Width = new GridLength(270), MinWidth = 0 };
-        _splitterCol = new ColumnDefinition { Width = new GridLength(4) };
+        _libCol = new ColumnDefinition { Width = new GridLength(264), MinWidth = 0 };
+        _splitterCol = new ColumnDefinition { Width = new GridLength(1) };
         mainGrid.ColumnDefinitions.Add(_libCol);
         mainGrid.ColumnDefinitions.Add(_splitterCol);
         mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Library Sidebar
+        // Library Sidebar (Warm Espresso, Zero Emoji)
         var libDock = new DockPanel();
-        var libHdr = new DockPanel { Margin = new Thickness(10, 10, 10, 6), LastChildFill = false };
+        var libHdr = new DockPanel { Margin = new Thickness(12, 12, 10, 8), LastChildFill = false };
         libHdr.Children.Add(new TextBlock
         {
-            Text = "📚 Kütüphane",
-            FontWeight = FontWeights.Bold,
-            FontSize = 13.5,
-            Foreground = MakeBrush("#E2E8F0"),
+            Text = "KÜTÜPHANE",
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 11,
+            Foreground = MakeBrush("#9C9388"),
             VerticalAlignment = VerticalAlignment.Center
         });
-        var refreshBtn = MakePill("🔄", "Kütüphaneyi yenile (F5)");
-        refreshBtn.Padding = new Thickness(6, 2, 6, 2);
+        var refreshBtn = MakeIconBtn("\uE72C", "Kütüphaneyi yenile (F5)");
+        refreshBtn.Width = 26; refreshBtn.Height = 26;
         refreshBtn.Click += (_, _) => RefreshLibrary();
         DockPanel.SetDock(refreshBtn, Dock.Right);
         libHdr.Children.Add(refreshBtn);
 
-        var addRootBtn = MakePill("➕", "Kütüphaneye klasör ekle");
-        addRootBtn.Padding = new Thickness(6, 2, 6, 2);
-        addRootBtn.Margin = new Thickness(0, 0, 4, 0);
+        var addRootBtn = MakeIconBtn("\uE710", "Kütüphaneye klasör ekle");
+        addRootBtn.Width = 26; addRootBtn.Height = 26;
+        addRootBtn.Margin = new Thickness(0, 0, 2, 0);
         addRootBtn.Click += (_, _) => PickAndAddLibraryRoot();
         DockPanel.SetDock(addRootBtn, Dock.Right);
         libHdr.Children.Add(addRootBtn);
         DockPanel.SetDock(libHdr, Dock.Top);
         libDock.Children.Add(libHdr);
 
+        var searchWrap = new Border
+        {
+            Margin = new Thickness(10, 0, 10, 10),
+            Background = MakeBrush("#161412"),
+            BorderBrush = MakeBrush("#312C28"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(5)
+        };
+        var searchGrid = new Grid();
+        var searchHint = new TextBlock
+        {
+            Text = "Seri veya bölüm ara...",
+            Foreground = MakeBrush("#6F675E"),
+            FontSize = 11.5,
+            Margin = new Thickness(10, 6, 0, 0),
+            IsHitTestVisible = false
+        };
         _librarySearchBox = new TextBox
         {
-            Margin = new Thickness(10, 0, 10, 8),
-            Padding = new Thickness(8, 5, 8, 5),
-            Background = MakeBrush("#0B0E17"),
-            Foreground = MakeBrush("#E2E8F0"),
-            CaretBrush = Brushes.White,
-            BorderBrush = MakeBrush("#243047"),
-            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 6, 9, 6),
+            Background = Brushes.Transparent,
+            Foreground = MakeBrush("#E3DDD3"),
+            CaretBrush = MakeBrush("#C86D44"),
+            BorderThickness = new Thickness(0),
             FontSize = 12,
             ToolTip = "Kütüphanede seri veya bölüm ara..."
         };
-        _librarySearchBox.TextChanged += (_, _) => RefreshLibrary();
-        DockPanel.SetDock(_librarySearchBox, Dock.Top);
-        libDock.Children.Add(_librarySearchBox);
+        _librarySearchBox.TextChanged += (_, _) =>
+        {
+            searchHint.Visibility = string.IsNullOrEmpty(_librarySearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            RefreshLibrary();
+        };
+        searchGrid.Children.Add(_librarySearchBox);
+        searchGrid.Children.Add(searchHint);
+        searchWrap.Child = searchGrid;
+        DockPanel.SetDock(searchWrap, Dock.Top);
+        libDock.Children.Add(searchWrap);
 
         _libraryTree = new TreeView
         {
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Foreground = MakeBrush("#CBD5E1"),
-            Padding = new Thickness(4, 0, 4, 10)
+            Foreground = MakeBrush("#D6CFC6"),
+            Padding = new Thickness(6, 0, 6, 12)
         };
         _libraryTree.SelectedItemChanged += (_, e) =>
         {
@@ -471,8 +503,8 @@ public class BookReaderV2Window : Window
 
         _libraryPanel = new Border
         {
-            Background = MakeBrush("#0F121D"),
-            BorderBrush = MakeBrush("#1F2638"),
+            Background = MakeBrush("#1B1917"),
+            BorderBrush = MakeBrush("#2E2A27"),
             BorderThickness = new Thickness(0, 0, 1, 0),
             Child = libDock
         };
@@ -481,16 +513,16 @@ public class BookReaderV2Window : Window
 
         _splitter = new GridSplitter
         {
-            Width = 4,
+            Width = 3,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            Background = MakeBrush("#161C2C"),
+            Background = MakeBrush("#252220"),
             ShowsPreview = false
         };
         Grid.SetColumn(_splitter, 1);
         mainGrid.Children.Add(_splitter);
 
         // Main Viewport Host
-        _viewportHost = new Grid { Background = MakeBrush("#090B11") };
+        _viewportHost = new Grid { Background = MakeBrush("#171514") };
         Grid.SetColumn(_viewportHost, 2);
 
         // 1. Virtualized Webtoon Strip ItemsControl
@@ -512,7 +544,8 @@ public class BookReaderV2Window : Window
         _singleAndNovelScroll.PreviewMouseWheel += OnSmoothWheelScroll;
         _viewportHost.Children.Add(_singleAndNovelScroll);
 
-        // 3. Welcome Drop Zone
+        // 3. Editorial Cover-Shelf Welcome View
+        _coverShelfPanel = new WrapPanel { Orientation = Orientation.Horizontal };
         _welcomeDropZone = BuildWelcomeDropZone();
         _viewportHost.Children.Add(_welcomeDropZone);
 
@@ -521,12 +554,16 @@ public class BookReaderV2Window : Window
         _viewportHost.Children.Add(_eyeCareOverlay);
         ApplyEyeCareOverlay();
 
+        // 3.8 Editorial Aa Reading & Typography Studio Popover
+        _aaPopover = BuildAaStudioPopover();
+        _viewportHost.Children.Add(_aaPopover);
+
         // 4. Floating Zen/Focus HUD Toast
         _zenToastText = new TextBlock
         {
             Text = "",
-            Foreground = MakeBrush("#F8FAFC"),
-            FontWeight = FontWeights.SemiBold,
+            Foreground = MakeBrush("#F5F0E8"),
+            FontWeight = FontWeights.Medium,
             FontSize = 12.5
         };
         _zenToast = new Border
@@ -659,45 +696,206 @@ public class BookReaderV2Window : Window
 
     private Grid BuildWelcomeDropZone()
     {
-        var grid = new Grid { Background = MakeBrush("#090B11") };
-        var card = new Border
+        var grid = new Grid { Background = MakeBrush("#171514") };
+        var scroll = new ScrollViewer
         {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = MakeBrush("#121520"),
-            BorderBrush = MakeBrush("#243047"),
-            BorderThickness = new Thickness(1.5),
-            CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(46, 36, 46, 36)
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(48, 40, 48, 48)
         };
-        var ws = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        ws.Children.Add(new TextBlock { Text = "📖", FontSize = 46, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 10) });
-        ws.Children.Add(new TextBlock { Text = "Book Reader V2", FontSize = 22, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) });
-        ws.Children.Add(new TextBlock
+        var content = new StackPanel { MaxWidth = 980, HorizontalAlignment = HorizontalAlignment.Stretch };
+
+        // Editorial Header
+        var hdrRow = new DockPanel { Margin = new Thickness(0, 0, 0, 22) };
+        var titleStack = new StackPanel();
+        titleStack.Children.Add(new TextBlock
         {
-            Text = "GPU Sanallaştırmalı • Anında Bölüm Geçişli • .pdf / .cbz / .zip / .txt / Klasör Okuyucu\nBir kitabı veya klasörü sürükleyip bırakın ya da sol kütüphaneden seçin.",
-            Foreground = MakeBrush("#94A3B8"),
-            TextAlignment = TextAlignment.Center,
-            FontSize = 13,
-            LineHeight = 20,
-            Margin = new Thickness(0, 0, 0, 22)
+            Text = "Kütüphane",
+            FontFamily = new FontFamily("Georgia, Cambria, Segoe UI"),
+            FontSize = 30,
+            FontWeight = FontWeights.Normal,
+            Foreground = MakeBrush("#EFE9E0")
         });
-        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        var openF = MakePill("📂  Dosya Seç (.pdf / .cbz / .zip / .txt)", "Dosya seçiciyi aç");
-        openF.Padding = new Thickness(18, 9, 18, 9);
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = "EPUB • PDF • CBZ • ZIP • TXT • Manga Klasörleri — Dosyayı doğrudan sürükleyip bırakabilirsiniz.",
+            Foreground = MakeBrush("#9A9086"),
+            FontSize = 12.5,
+            Margin = new Thickness(0, 5, 0, 0)
+        });
+        DockPanel.SetDock(titleStack, Dock.Left);
+        hdrRow.Children.Add(titleStack);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var openF = MakeEditorialBtn("Dosya Aç", "EPUB, PDF, CBZ, ZIP veya TXT dosyası seç");
+        openF.Padding = new Thickness(16, 8, 16, 8);
+        openF.Background = MakeBrush("#2B201A");
+        openF.BorderBrush = MakeBrush("#C86D44");
+        openF.Foreground = MakeBrush("#F4DDD0");
         openF.Margin = new Thickness(0, 0, 8, 0);
         openF.Click += (_, _) => PickAndOpenFile();
-        row.Children.Add(openF);
+        actions.Children.Add(openF);
 
-        var openD = MakePill("📁  Seri Klasörü Aç", "Klasör seç ve tara");
-        openD.Padding = new Thickness(18, 9, 18, 9);
+        var openD = MakeEditorialBtn("Klasör Ekle", "Seri veya kütüphane klasörü seç");
+        openD.Padding = new Thickness(16, 8, 16, 8);
         openD.Click += (_, _) => PickAndOpenFolder();
-        row.Children.Add(openD);
-        ws.Children.Add(row);
+        actions.Children.Add(openD);
+        DockPanel.SetDock(actions, Dock.Right);
+        hdrRow.Children.Add(actions);
 
-        card.Child = ws;
-        grid.Children.Add(card);
+        content.Children.Add(hdrRow);
+
+        // 1px Hairline Divider
+        content.Children.Add(new Border
+        {
+            Height = 1,
+            Background = MakeBrush("#2C2825"),
+            Margin = new Thickness(0, 0, 0, 22)
+        });
+
+        content.Children.Add(new TextBlock
+        {
+            Text = "SON OKUNANLAR",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = MakeBrush("#8E857B"),
+            Margin = new Thickness(0, 0, 0, 14)
+        });
+
+        content.Children.Add(_coverShelfPanel);
+        scroll.Content = content;
+        grid.Children.Add(scroll);
+        PopulateCoverShelf();
         return grid;
+    }
+
+    private void PopulateCoverShelf()
+    {
+        _coverShelfPanel.Children.Clear();
+        // Group recent history by series folder so the same manhwa/book doesn't flood the shelf with 8 separate episodes
+        var recentBySeries = _store.Books
+            .Where(kv => File.Exists(kv.Key) || Directory.Exists(kv.Key))
+            .OrderByDescending(kv => kv.Value.UpdatedAtUnix)
+            .GroupBy(kv =>
+            {
+                var p = kv.Key;
+                var dir = Path.GetDirectoryName(p);
+                return string.IsNullOrWhiteSpace(dir) ? p : dir;
+            }, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Take(12)
+            .ToList();
+
+        if (recentBySeries.Count == 0)
+        {
+            _coverShelfPanel.Children.Add(new TextBlock
+            {
+                Text = "Henüz okunan bir kitap yok. Yukarıdan bir dosya seçin veya pencereye sürükleyip bırakın.",
+                Foreground = MakeBrush("#8C837A"),
+                FontSize = 13,
+                Margin = new Thickness(0, 12, 0, 0)
+            });
+            return;
+        }
+
+        foreach (var kv in recentBySeries)
+        {
+            var path = kv.Key;
+            var rec = kv.Value;
+            var chapterName = CleanDisplayName(Path.GetFileNameWithoutExtension(path));
+            if (string.IsNullOrWhiteSpace(chapterName)) chapterName = CleanDisplayName(Path.GetFileName(path));
+            var parentDirName = CleanDisplayName(Path.GetFileName(Path.GetDirectoryName(path) ?? ""));
+            bool hasSeriesParent = !string.IsNullOrWhiteSpace(parentDirName)
+                && !parentDirName.Equals("Manhwa", StringComparison.OrdinalIgnoreCase)
+                && !parentDirName.Equals("Manga", StringComparison.OrdinalIgnoreCase)
+                && !parentDirName.Equals("Downloads", StringComparison.OrdinalIgnoreCase);
+
+            var displayTitle = hasSeriesParent ? parentDirName : chapterName;
+            var ext = Directory.Exists(path) ? "MANGA" : Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+            var subtitle = hasSeriesParent
+                ? $"{chapterName}  •  %{Math.Clamp(rec.Percent, 0, 100)}"
+                : $"{ext}  •  %{Math.Clamp(rec.Percent, 0, 100)}";
+
+            var card = new Border
+            {
+                Width = 154,
+                Margin = new Thickness(0, 0, 18, 22),
+                Background = MakeBrush("#1F1C1A"),
+                BorderBrush = MakeBrush("#2E2A27"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Cursor = Cursors.Hand
+            };
+            card.MouseEnter += (_, _) => card.BorderBrush = MakeBrush("#C86D44");
+            card.MouseLeave += (_, _) => card.BorderBrush = MakeBrush("#2E2A27");
+            card.MouseLeftButtonUp += (_, _) => _ = OpenSourceAsync(path);
+
+            var stack = new StackPanel();
+            var coverHost = new Grid { Height = 204, Background = MakeBrush("#141210") };
+            var fallback = new TextBlock
+            {
+                Text = ext,
+                FontFamily = new FontFamily("Georgia, Cambria"),
+                FontSize = 16,
+                Foreground = MakeBrush("#6F675E"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var img = new Image { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed };
+            coverHost.Children.Add(fallback);
+            coverHost.Children.Add(img);
+            stack.Children.Add(coverHost);
+
+            // Thin 2px terracotta reading progress bar
+            var pTrack = new Grid { Height = 2, Background = MakeBrush("#2C2825") };
+            pTrack.Children.Add(new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = Math.Clamp(rec.Percent, 0, 100) / 100.0 * 152.0,
+                Background = MakeBrush("#C86D44")
+            });
+            stack.Children.Add(pTrack);
+
+            var meta = new StackPanel { Margin = new Thickness(10, 8, 10, 10) };
+            meta.Children.Add(new TextBlock
+            {
+                Text = displayTitle,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = MakeBrush("#ECE6DC"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = displayTitle
+            });
+            meta.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 10.5,
+                Foreground = MakeBrush("#9A9086"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+            stack.Children.Add(meta);
+            card.Child = stack;
+            _coverShelfPanel.Children.Add(card);
+
+            _ = Task.Run(() => BookReaderEngine.ExtractCoverThumbnailAsync(path)).ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully && t.Result != null)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        img.Source = t.Result;
+                        img.Visibility = Visibility.Visible;
+                        fallback.Visibility = Visibility.Collapsed;
+                    });
+                }
+            });
+        }
+    }
+
+    private static string CleanDisplayName(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        return raw.Replace('_', ' ').Replace("  ", " ").Trim();
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -828,16 +1026,22 @@ public class BookReaderV2Window : Window
         }
 
         // Dispose old session
+        StopTts();
         var oldSession = _session;
         _session = nextSession;
+        _session.AutoCropMargins = _store.AutoCropMargins;
         oldSession?.Dispose();
 
         _welcomeDropZone.Visibility = Visibility.Collapsed;
-        Title = $"{_session.DisplayName} — Book Reader V2";
+        Title = $"{_session.DisplayName} — Aether Reader";
 
-        // Sibling discovery & dropdown sync
+        // Sibling discovery & dropdown sync (show chapter nav only when a book is open)
         _siblings = BookReaderEngine.DiscoverSiblings(_session.SourcePath, explicitSiblings);
         _siblingIndex = _siblings.FindIndex(s => s.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase));
+        var navVis = _siblings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _prevChBtn.Visibility = navVis;
+        _chapterCombo.Visibility = navVis;
+        _nextChBtn.Visibility = navVis;
         SyncChapterCombo();
 
         _store.LastOpened = _session.SourcePath;
@@ -1048,23 +1252,31 @@ public class BookReaderV2Window : Window
 
     private (string Bg, string Border, string Fg, string Label) GetNovelThemePalette() => _novelTheme switch
     {
-        "sepia" => ("#F4ECD8", "#D6C6A5", "#2E261B", "Tema: Sepya"),
-        "amoled" => ("#000000", "#1E222D", "#D1D5DB", "Tema: AMOLED"),
-        "paper" => ("#FAFAFA", "#D4D4D8", "#18181B", "Tema: Kağıt"),
-        _ => ("#101420", "#1F293B", "#E2E8F0", "Tema: Gece")
+        "paper" => ("#F6F3EC", "#DDD6C9", "#24211E", "Pamuk Kağıt"),
+        "sepia" => ("#ECE2CE", "#D1C2A5", "#2E251B", "Sepya"),
+        "cinema" or "amoled" => ("#111111", "#262626", "#D8D3CA", "Sinema"),
+        _ => ("#171514", "#2E2A27", "#E3DDD3", "Espresso")
     };
 
     private void CycleNovelTheme()
     {
         _novelTheme = _novelTheme switch
         {
-            "night" => "sepia",
-            "sepia" => "amoled",
-            "amoled" => "paper",
-            _ => "night"
+            "espresso" or "night" => "paper",
+            "paper" => "sepia",
+            "sepia" => "cinema",
+            _ => "espresso"
         };
+        ApplyNovelTheme(_novelTheme);
+    }
+
+    private void ApplyNovelTheme(string theme)
+    {
+        _novelTheme = theme;
         _store.NovelTheme = _novelTheme;
         BookReaderEngine.SaveStore(_store);
+        var (bg, _, _, label) = GetNovelThemePalette();
+        _viewportHost.Background = MakeBrush(bg);
         if (_session?.IsNovel == true && _session.NovelText != null)
         {
             double prevRatio = _singleAndNovelScroll.ScrollableHeight > 0
@@ -1077,7 +1289,7 @@ public class BookReaderV2Window : Window
                     _singleAndNovelScroll.ScrollToVerticalOffset(_singleAndNovelScroll.ScrollableHeight * prevRatio);
             });
         }
-        ShowZenToast(GetNovelThemePalette().Label);
+        ShowZenToast("Tema: " + label);
     }
 
     private void RenderNovel(string rawText)
@@ -1086,48 +1298,102 @@ public class BookReaderV2Window : Window
         _novelParagraphBlocks.Clear();
         _lastNovelSearchIndex = -1;
 
-        var (bg, border, fg, label) = GetNovelThemePalette();
-        _novelThemeBtn.Content = label;
-        _novelThemeBtn.Visibility = Visibility.Visible;
+        var (bg, _, fg, label) = GetNovelThemePalette();
+        _novelThemeBtn.Content = "Tema: " + label;
+        _viewportHost.Background = MakeBrush(bg);
 
-        double fontPt = Math.Max(12, 16.5 * _zoomScale);
-        double maxW = Math.Clamp(780 * _zoomScale, 440, 1180);
-
-        var parasPanel = new StackPanel();
-        var paragraphs = rawText.Replace("\r\n", "\n").Split(["\n\n"], StringSplitOptions.RemoveEmptyEntries);
+        double fontPt = Math.Max(13, 17.5 * _zoomScale);
+        double maxW = Math.Clamp((_store.NovelMaxWidth <= 0 ? 740 : _store.NovelMaxWidth) * Math.Max(0.85, Math.Min(1.25, _zoomScale)), 480, 1080);
+        double lineMul = Math.Clamp(_store.NovelLineHeight <= 0 ? 1.72 : _store.NovelLineHeight, 1.35, 2.2);
         var fgBrush = MakeBrush(fg);
-        var ff = new FontFamily("Georgia, Cambria, Segoe UI");
+        var ff = new FontFamily(string.IsNullOrWhiteSpace(_store.NovelFontFamily) ? "Georgia, Cambria" : _store.NovelFontFamily);
 
+        // Editorial FlowDocument inside ReadOnly RichTextBox: selectable text, copy, highlight, translate, zero card prison!
+        var doc = new FlowDocument
+        {
+            FontFamily = ff,
+            FontSize = fontPt,
+            Foreground = fgBrush,
+            Background = Brushes.Transparent,
+            PagePadding = new Thickness(32, 42, 32, 80),
+            TextAlignment = _store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left
+        };
+
+        var paragraphs = rawText.Replace("\r\n", "\n").Split(["\n\n"], StringSplitOptions.RemoveEmptyEntries);
         foreach (var rawPara in paragraphs)
         {
             var trimmed = rawPara.Trim();
             if (string.IsNullOrEmpty(trimmed)) continue;
-            var tb = new TextBlock
+
+            bool isDivider = trimmed.StartsWith("────");
+            var p = new Paragraph(new Run(trimmed))
             {
-                Text = trimmed,
-                TextWrapping = TextWrapping.Wrap,
-                FontFamily = ff,
-                FontSize = fontPt,
-                LineHeight = fontPt * 1.75,
-                Foreground = fgBrush,
-                Margin = new Thickness(0, 0, 0, Math.Round(fontPt * 0.72))
+                LineHeight = fontPt * lineMul,
+                Margin = new Thickness(0, 0, 0, Math.Round(fontPt * 0.78)),
+                TextAlignment = isDivider ? TextAlignment.Center : (_store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left)
             };
-            _novelParagraphBlocks.Add(tb);
-            parasPanel.Children.Add(tb);
+            if (isDivider) p.Foreground = MakeBrush("#8E857B");
+            doc.Blocks.Add(p);
+
+            // Keep lightweight mirror for Ctrl+F search
+            _novelParagraphBlocks.Add(new TextBlock { Text = trimmed, Tag = p });
         }
 
-        var card = new Border
+        var rtb = new RichTextBox
         {
-            Background = MakeBrush(bg),
-            BorderBrush = MakeBrush(border),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(38, 32, 38, 48),
-            Margin = new Thickness(20, 24, 20, 64),
-            MaxWidth = maxW,
-            Child = parasPanel
+            Document = doc,
+            IsReadOnly = true,
+            IsReadOnlyCaretVisible = false,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Width = maxW,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            SelectionBrush = MakeBrush("#C86D44"),
+            SelectionOpacity = 0.35
         };
-        _singleAndNovelPanel.Children.Add(card);
+
+        // Editorial Selection Context Menu: Copy, Highlight, Dictionary/Translate, Read Aloud
+        var cm = new ContextMenu();
+        var miCopy = new MenuItem { Header = "Kopyala" };
+        miCopy.Click += (_, _) => { if (!rtb.Selection.IsEmpty) Clipboard.SetText(rtb.Selection.Text); };
+        var miHl = new MenuItem { Header = "Vurgula ve Kaydet (Highlight)" };
+        miHl.Click += (_, _) =>
+        {
+            if (rtb.Selection.IsEmpty || _session == null) return;
+            var txt = rtb.Selection.Text.Trim();
+            if (string.IsNullOrEmpty(txt)) return;
+            rtb.Selection.ApplyPropertyValue(TextElement.BackgroundProperty, new SolidColorBrush(Color.FromArgb(65, 200, 109, 68)));
+            if (!_store.Highlights.TryGetValue(_session.SourcePath, out var list))
+            {
+                list = [];
+                _store.Highlights[_session.SourcePath] = list;
+            }
+            list.Add(new BookHighlightRecord { Text = txt, CreatedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
+            BookReaderEngine.SaveStore(_store);
+            ShowZenToast("Vurgu kaydedildi");
+        };
+        var miDict = new MenuItem { Header = "Sözlük / Çevir" };
+        miDict.Click += (_, _) =>
+        {
+            var sel = rtb.Selection.Text.Trim();
+            if (string.IsNullOrEmpty(sel)) return;
+            var url = $"https://translate.google.com/?sl=auto&tl=tr&text={Uri.EscapeDataString(sel)}&op=translate";
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        };
+        var miTts = new MenuItem { Header = "Seçili Metni Sesli Oku (TTS)" };
+        miTts.Click += (_, _) =>
+        {
+            var sel = rtb.Selection.Text.Trim();
+            if (!string.IsNullOrEmpty(sel)) StartTts(sel);
+        };
+        cm.Items.Add(miCopy);
+        cm.Items.Add(miHl);
+        cm.Items.Add(miDict);
+        cm.Items.Add(new Separator());
+        cm.Items.Add(miTts);
+        rtb.ContextMenu = cm;
+
+        _singleAndNovelPanel.Children.Add(rtb);
 
         int wordCount = rawText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
         int estMin = Math.Max(1, (int)Math.Ceiling(wordCount / 220.0));
@@ -1925,26 +2191,22 @@ public class BookReaderV2Window : Window
             {
                 var recentRoot = new TreeViewItem
                 {
-                    Header = $"⏱ Son Okunanlar ({recent.Count})",
-                    Foreground = MakeBrush("#A5B4FC"),
+                    Header = $"Son Okunanlar ({recent.Count})",
+                    Foreground = MakeBrush("#C86D44"),
                     FontWeight = FontWeights.SemiBold,
                     IsExpanded = true
                 };
                 foreach (var kv in recent)
                 {
-                    var ext = Path.GetExtension(kv.Key);
-                    string icon = BookReaderEngine.PdfExts.Contains(ext)
-                        ? "📕"
-                        : (BookReaderEngine.TextExts.Contains(ext) ? "📝" : (Directory.Exists(kv.Key) ? "🖼" : "📖"));
                     string badge = BookReaderEngine.FormatProgressBadge(_store, kv.Key);
-                    string name = Path.GetFileNameWithoutExtension(kv.Key);
-                    if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileName(kv.Key);
+                    string name = CleanDisplayName(Path.GetFileNameWithoutExtension(kv.Key));
+                    if (string.IsNullOrWhiteSpace(name)) name = CleanDisplayName(Path.GetFileName(kv.Key));
                     recentRoot.Items.Add(new TreeViewItem
                     {
-                        Header = $"{icon} {name}{badge}",
+                        Header = $"{name}{badge}",
                         Tag = kv.Key,
                         ToolTip = kv.Key,
-                        Foreground = MakeBrush("#E2E8F0"),
+                        Foreground = MakeBrush("#D6CFC6"),
                         FontWeight = FontWeights.Normal
                     });
                 }
@@ -2454,16 +2716,26 @@ public class BookReaderV2Window : Window
                 info.Text = $"\"{q}\" bulunamadı.";
                 return;
             }
-            // Clear previous highlight
-            foreach (var b in _novelParagraphBlocks) b.Background = Brushes.Transparent;
             int nextPos = matches.FindIndex(m => m > _lastNovelSearchIndex);
             if (nextPos < 0) nextPos = 0;
             int targetIdx = matches[nextPos];
             _lastNovelSearchIndex = targetIdx;
 
+            // Highlight & bring into view in FlowDocument if available
             var targetTb = _novelParagraphBlocks[targetIdx];
-            targetTb.Background = new SolidColorBrush(Color.FromArgb(72, 129, 140, 248));
-            targetTb.BringIntoView();
+            if (targetTb.Tag is Paragraph p)
+            {
+                foreach (var b in _novelParagraphBlocks)
+                    if (b.Tag is Paragraph bp) bp.Background = Brushes.Transparent;
+                p.Background = new SolidColorBrush(Color.FromArgb(65, 200, 109, 68));
+                p.BringIntoView();
+            }
+            else
+            {
+                foreach (var b in _novelParagraphBlocks) b.Background = Brushes.Transparent;
+                targetTb.Background = new SolidColorBrush(Color.FromArgb(65, 200, 109, 68));
+                targetTb.BringIntoView();
+            }
             info.Text = $"Eşleşme {nextPos + 1} / {matches.Count}";
         }
 
@@ -2486,6 +2758,7 @@ public class BookReaderV2Window : Window
 
     private void CleanupOnClose()
     {
+        StopTts();
         UnhookRenderLoop();
         _progressSaveTimer.Stop();
         _decodeDebounceTimer.Stop();
@@ -2496,6 +2769,495 @@ public class BookReaderV2Window : Window
         _session?.Dispose();
         _preloadedNext?.Dispose();
     }
+
+    // ═══════════════════════════════════════════════════════════
+    // EDITORIAL Aa STUDIO POPOVER, DWM & TTS HELPERS
+    // ═══════════════════════════════════════════════════════════
+
+    private void ApplyDwmDarkTitlebar()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int dark = 1;
+            _ = DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        }
+        catch { }
+    }
+
+    private void ToggleAaPopover()
+    {
+        _aaPopover.Visibility = _aaPopover.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private Border BuildAaStudioPopover()
+    {
+        var panel = new StackPanel();
+
+        TextBlock SecHdr(string t) => new()
+        {
+            Text = t,
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = MakeBrush("#8E857B"),
+            Margin = new Thickness(0, 10, 0, 6)
+        };
+
+        // 1. Theme Swatches (Warm Paper, Sepia, Espresso, Cinema)
+        panel.Children.Add(SecHdr("KAĞIT & TEMA"));
+        var themeRow = new WrapPanel();
+        (string Key, string Name, string Bg, string Fg)[] themes =
+        [
+            ("espresso", "Espresso", "#171514", "#E3DDD3"),
+            ("paper", "Kağıt", "#F6F3EC", "#24211E"),
+            ("sepia", "Sepya", "#ECE2CE", "#2E251B"),
+            ("cinema", "Sinema", "#111111", "#E5E5E5")
+        ];
+        foreach (var th in themes)
+        {
+            var t = th;
+            var sw = new Button
+            {
+                Content = t.Name,
+                Background = MakeBrush(t.Bg),
+                Foreground = MakeBrush(t.Fg),
+                BorderBrush = MakeBrush("#4A433D"),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 0, 6, 6),
+                FontSize = 11.5,
+                Cursor = Cursors.Hand
+            };
+            sw.Click += (_, _) => ApplyNovelTheme(t.Key);
+            themeRow.Children.Add(sw);
+        }
+        panel.Children.Add(themeRow);
+
+        // 2. Reading Mode & Manga Controls
+        panel.Children.Add(SecHdr("OKUMA MODU & MANGA"));
+        var modeRow = new WrapPanel();
+        _modeBtn.Margin = new Thickness(0, 0, 6, 6);
+        _rtlBtn.Margin = new Thickness(0, 0, 6, 6);
+        _coverOffsetBtn.Margin = new Thickness(0, 0, 6, 6);
+        _autoCropBtn.Margin = new Thickness(0, 0, 6, 6);
+        _eyeCareBtn.Margin = new Thickness(0, 0, 6, 6);
+        modeRow.Children.Add(_modeBtn);
+        modeRow.Children.Add(_rtlBtn);
+        modeRow.Children.Add(_coverOffsetBtn);
+        modeRow.Children.Add(_autoCropBtn);
+        modeRow.Children.Add(_eyeCareBtn);
+        panel.Children.Add(modeRow);
+
+        // 3. Typography (EPUB / Novel)
+        panel.Children.Add(SecHdr("TİPOGRAFİ (EPUB / NOVEL)"));
+        var fontRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        string[] fonts = ["Georgia", "Cambria", "Palatino Linotype", "Segoe UI"];
+        foreach (var fName in fonts)
+        {
+            var fn = fName;
+            var fb = MakeEditorialBtn(fn.Split(' ')[0], fn);
+            fb.FontFamily = new FontFamily(fn);
+            fb.Margin = new Thickness(0, 0, 5, 5);
+            fb.Click += (_, _) =>
+            {
+                _store.NovelFontFamily = fn;
+                BookReaderEngine.SaveStore(_store);
+                if (_session?.IsNovel == true && _session.NovelText != null) RenderNovel(_session.NovelText);
+            };
+            fontRow.Children.Add(fb);
+        }
+        panel.Children.Add(fontRow);
+
+        var novelTools = new WrapPanel();
+        var justBtn = MakeEditorialBtn(_store.NovelJustify ? "Hiza: İki Yana" : "Hiza: Sola", "Paragraf hizalaması");
+        justBtn.Margin = new Thickness(0, 0, 6, 6);
+        justBtn.Click += (_, _) =>
+        {
+            _store.NovelJustify = !_store.NovelJustify;
+            justBtn.Content = _store.NovelJustify ? "Hiza: İki Yana" : "Hiza: Sola";
+            BookReaderEngine.SaveStore(_store);
+            if (_session?.IsNovel == true && _session.NovelText != null) RenderNovel(_session.NovelText);
+        };
+        _tocBtn.Margin = new Thickness(0, 0, 6, 6);
+        _ttsBtn.Margin = new Thickness(0, 0, 6, 6);
+        novelTools.Children.Add(justBtn);
+        novelTools.Children.Add(_tocBtn);
+        novelTools.Children.Add(_ttsBtn);
+        panel.Children.Add(novelTools);
+
+        // 4. Zoom & Auto-Scroll
+        panel.Children.Add(SecHdr("YAKINLAŞTIRMA & OTO-KAYDIRMA"));
+        var zoomRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        zoomRow.Children.Add(new TextBlock { Text = "Yakınlaştırma", Foreground = MakeBrush("#B4ABA0"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Width = 86 });
+        DockPanel.SetDock(_zoomLbl, Dock.Right);
+        zoomRow.Children.Add(_zoomLbl);
+        zoomRow.Children.Add(_zoomSlider);
+        panel.Children.Add(zoomRow);
+
+        var autoRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        _autoScrollBtn.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(_autoScrollBtn, Dock.Left);
+        DockPanel.SetDock(_autoSpeedLbl, Dock.Right);
+        autoRow.Children.Add(_autoScrollBtn);
+        autoRow.Children.Add(_autoSpeedLbl);
+        autoRow.Children.Add(_autoSpeedSlider);
+        panel.Children.Add(autoRow);
+
+        return new Border
+        {
+            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 10, 12, 0),
+            Width = 326,
+            Background = MakeBrush("#F41F1C1A"),
+            BorderBrush = MakeBrush("#3D3631"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(16, 8, 16, 14),
+            Child = panel
+        };
+    }
+
+    private void ToggleAutoCropMargins()
+    {
+        _store.AutoCropMargins = !_store.AutoCropMargins;
+        BookReaderEngine.SaveStore(_store);
+        _autoCropBtn.Content = _store.AutoCropMargins ? "Kenar Kırpma: Açık" : "Kenar Kırpma: Kapalı";
+        if (_session != null && !_session.IsNovel)
+        {
+            _session.AutoCropMargins = _store.AutoCropMargins;
+            _ = OpenResolvedChapterAsync(_session.SourcePath, explicitSiblings: _siblings, startFromTop: false);
+        }
+        ShowZenToast(_store.AutoCropMargins ? "Akıllı beyaz kenar kırpma: Açık" : "Akıllı beyaz kenar kırpma: Kapalı");
+    }
+
+    private void OpenEpubTocMenu()
+    {
+        if (_session?.IsNovel != true || _session.TocEntries.Count == 0)
+        {
+            ShowZenToast("Bu dosyada içindekiler tablosu (TOC) bulunmuyor");
+            return;
+        }
+        var menu = new ContextMenu { PlacementTarget = _tocBtn, Placement = PlacementMode.Bottom };
+        foreach (var entry in _session.TocEntries)
+        {
+            var e = entry;
+            var mi = new MenuItem { Header = e.Title };
+            mi.Click += (_, _) =>
+            {
+                if (e.ParagraphIndex >= 0 && e.ParagraphIndex < _novelParagraphBlocks.Count)
+                {
+                    if (_novelParagraphBlocks[e.ParagraphIndex].Tag is Paragraph p) p.BringIntoView();
+                    else _novelParagraphBlocks[e.ParagraphIndex].BringIntoView();
+                }
+                _aaPopover.Visibility = Visibility.Collapsed;
+            };
+            menu.Items.Add(mi);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void ToggleReadAloudTts()
+    {
+        if (_ttsProcess != null && !_ttsProcess.HasExited)
+        {
+            StopTts();
+            ShowZenToast("Sesli okuma durduruldu");
+            return;
+        }
+        if (_session?.IsNovel != true || string.IsNullOrWhiteSpace(_session.NovelText))
+        {
+            ShowZenToast("Sesli okuma yalnızca EPUB / TXT metin kitaplarında çalışır");
+            return;
+        }
+        var sample = _session.NovelText.Length > 2500 ? _session.NovelText[..2500] : _session.NovelText;
+        StartTts(sample);
+    }
+
+    private void StartTts(string text)
+    {
+        StopTts();
+        try
+        {
+            var clean = text.Replace("\"", " ").Replace("'", " ").Replace("\r", " ").Replace("\n", " ");
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -Command \"Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak('{clean}')\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            _ttsProcess = Process.Start(psi);
+            _ttsBtn.Content = "Sesli Okumayı Durdur";
+            ShowZenToast("Sesli okuma başladı");
+        }
+        catch { ShowZenToast("Sesli okuma başlatılamadı"); }
+    }
+
+    private void StopTts()
+    {
+        try { if (_ttsProcess != null && !_ttsProcess.HasExited) _ttsProcess.Kill(); } catch { }
+        try { _ttsProcess?.Dispose(); } catch { }
+        _ttsProcess = null;
+        if (_ttsBtn != null) _ttsBtn.Content = "Sesli Oku (TTS)";
+    }
+
+    private void ApplyEditorialWindowResources()
+    {
+        try
+        {
+            var xaml = """
+                <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    <Style x:Key="EditorialButtonStyle" TargetType="Button">
+                        <Setter Property="Background" Value="#24201D"/>
+                        <Setter Property="Foreground" Value="#E3DDD3"/>
+                        <Setter Property="BorderBrush" Value="#36312C"/>
+                        <Setter Property="BorderThickness" Value="1"/>
+                        <Setter Property="Padding" Value="11,5"/>
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="bd" Property="Background" Value="#2F2A26"/>
+                                            <Setter TargetName="bd" Property="BorderBrush" Value="#C86D44"/>
+                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.32"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style x:Key="EditorialIconButtonStyle" TargetType="Button">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="Foreground" Value="#D6CFC6"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="1"/>
+                        <Setter Property="Width" Value="30"/>
+                        <Setter Property="Height" Value="28"/>
+                        <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+                        <Setter Property="FontSize" Value="13"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="1" CornerRadius="5">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="bd" Property="Background" Value="#2A2522"/>
+                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.28"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="ScrollBar">
+                        <Setter Property="Width" Value="7"/>
+                        <Setter Property="MinWidth" Value="7"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ScrollBar">
+                                    <Grid Background="Transparent" Margin="1,2">
+                                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                            <Track.Thumb>
+                                                <Thumb>
+                                                    <Thumb.Template>
+                                                        <ControlTemplate TargetType="Thumb">
+                                                            <Border x:Name="tb" Background="#36E3DDD3" CornerRadius="3"/>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="tb" Property="Background" Value="#AAC86D44"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Thumb.Template>
+                                                </Thumb>
+                                            </Track.Thumb>
+                                        </Track>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="Slider">
+                        <Setter Property="Focusable" Value="False"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Slider">
+                                    <Grid Height="18" Background="Transparent">
+                                        <Border Height="3" CornerRadius="1.5" VerticalAlignment="Center" Background="#3A342F"/>
+                                        <Track x:Name="PART_Track" VerticalAlignment="Center">
+                                            <Track.DecreaseRepeatButton>
+                                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Height="3" CornerRadius="1.5,0,0,1.5" Background="#C86D44" VerticalAlignment="Center"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.DecreaseRepeatButton>
+                                            <Track.IncreaseRepeatButton>
+                                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Height="14" Background="Transparent"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.IncreaseRepeatButton>
+                                            <Track.Thumb>
+                                                <Thumb Width="12" Height="12" Focusable="False">
+                                                    <Thumb.Template>
+                                                        <ControlTemplate TargetType="Thumb">
+                                                            <Ellipse Fill="#EFE9E0" Stroke="#C86D44" StrokeThickness="1.8"/>
+                                                        </ControlTemplate>
+                                                    </Thumb.Template>
+                                                </Thumb>
+                                            </Track.Thumb>
+                                        </Track>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="ComboBoxItem">
+                        <Setter Property="Foreground" Value="#E3DDD3"/>
+                        <Setter Property="Padding" Value="9,6"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ComboBoxItem">
+                                    <Border x:Name="bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsHighlighted" Value="True">
+                                            <Setter TargetName="bd" Property="Background" Value="#38C86D44"/>
+                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="ComboBox">
+                        <Setter Property="Foreground" Value="#E3DDD3"/>
+                        <Setter Property="Background" Value="#161412"/>
+                        <Setter Property="BorderBrush" Value="#342F2B"/>
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ComboBox">
+                                    <Grid>
+                                        <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press">
+                                            <ToggleButton.Template>
+                                                <ControlTemplate TargetType="ToggleButton">
+                                                    <Border Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                            BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                            BorderThickness="1" CornerRadius="4">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="22"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="1" Text="▾" Foreground="#9A9086" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </ToggleButton.Template>
+                                        </ToggleButton>
+                                        <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" Margin="9,4,24,4" VerticalAlignment="Center"/>
+                                        <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
+                                            <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="260" Margin="0,3,0,0"
+                                                    Background="#F51C1917" BorderBrush="#3D3631" BorderThickness="1" CornerRadius="5" Padding="3">
+                                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                                    <StackPanel IsItemsHost="True"/>
+                                                </ScrollViewer>
+                                            </Border>
+                                        </Popup>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="ContextMenu">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ContextMenu">
+                                    <Border Background="#F51E1B19" BorderBrush="#3D3631" BorderThickness="1" CornerRadius="6" Padding="4">
+                                        <StackPanel IsItemsHost="True"/>
+                                    </Border>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="MenuItem">
+                        <Setter Property="Foreground" Value="#E3DDD3"/>
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="Padding" Value="10,6"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="MenuItem">
+                                    <Border x:Name="bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsHighlighted" Value="True">
+                                            <Setter TargetName="bd" Property="Background" Value="#38C86D44"/>
+                                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ResourceDictionary>
+                """;
+            var dict = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(xaml);
+            Resources.MergedDictionaries.Add(dict);
+        }
+        catch { }
+    }
+
+    private Button MakeEditorialBtn(string text, string tip) => new()
+    {
+        Content = text,
+        ToolTip = tip,
+        Style = (Style)Resources["EditorialButtonStyle"]
+    };
+
+    private Button MakeIconBtn(string glyph, string tip) => new()
+    {
+        Content = glyph,
+        ToolTip = tip,
+        Style = (Style)Resources["EditorialIconButtonStyle"]
+    };
 
     // ═══════════════════════════════════════════════════════════
     // HELPERS
