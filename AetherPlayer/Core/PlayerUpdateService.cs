@@ -28,8 +28,7 @@ public static class PlayerUpdateService
     private static string? _lastETag;
     private static PlayerReleaseInfo? _cachedRel;
 
-    public static string UpdaterDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer", "updater");
+    public static string UpdaterDir => Path.Combine(PlayerPaths.UserDataDir, "updater");
 
     private static HttpClient CreateClient()
     {
@@ -87,10 +86,10 @@ public static class PlayerUpdateService
             if (resp.StatusCode == HttpStatusCode.NotModified && cached != null)
             {
                 bool newerCached = IsNewerVersion(cached.VersionTag, curVer);
-                return (newerCached, cached, true, newerCached ? $"Yeni sürüm hazır: {cached.VersionTag}" : $"Aether Player güncel (v{curVer})");
+                return (newerCached, cached, true, newerCached ? $"Yeni Aether Pulse sürümü hazır: {cached.VersionTag}" : $"Aether Pulse güncel (v{curVer})");
             }
             if (resp.StatusCode == HttpStatusCode.NotFound)
-                return (false, null, false, $"Aether Player güncel (v{curVer})");
+                return (false, null, false, $"Aether Pulse güncel (v{curVer})");
             if (!resp.IsSuccessStatusCode)
                 return (false, null, false, $"Güncelleme kontrol edilemedi ({(int)resp.StatusCode})");
 
@@ -119,7 +118,7 @@ public static class PlayerUpdateService
             var vm = Regex.Match(title + " " + body, @"v?(\d+\.\d+\.\d+)");
             var verTag = vm.Success ? "v" + vm.Groups[1].Value : "";
             if (string.IsNullOrEmpty(verTag) || string.IsNullOrEmpty(zipUrl))
-                return (false, null, false, $"Aether Player güncel (v{curVer})");
+                return (false, null, false, $"Aether Pulse güncel (v{curVer})");
 
             var info = new PlayerReleaseInfo(verTag, title, zipUrl, htmlUrl);
             lock (ETagLock)
@@ -129,7 +128,8 @@ public static class PlayerUpdateService
             }
 
             bool isNewer = IsNewerVersion(verTag, curVer);
-            return (isNewer, info, false, isNewer ? $"Yeni Aether Player sürümü hazır: {verTag}" : $"Aether Player güncel (v{curVer})");
+            PulseLogger.Info("Updater", $"Check finished: cur=v{curVer}, remote={verTag}, isNewer={isNewer}");
+            return (isNewer, info, false, isNewer ? $"Yeni Aether Pulse sürümü hazır: {verTag}" : $"Aether Pulse güncel (v{curVer})");
         }
         catch (Exception ex)
         {

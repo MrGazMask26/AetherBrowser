@@ -15,26 +15,29 @@ public sealed class ResumeDbService
 {
     private readonly string _connStr;
     private readonly object _lock = new();
+    private volatile bool _schemaReady;
 
     public string DataDir { get; }
 
     public ResumeDbService()
     {
-        DataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AetherPlayer");
+        PlayerPaths.EnsureInitializedAndMigrated();
+        DataDir = PlayerPaths.UserDataDir;
         Directory.CreateDirectory(DataDir);
         var dbPath = Path.Combine(DataDir, "history.db");
         _connStr = $"Data Source={dbPath};Cache=Shared";
-        EnsureSchema();
+        // Warm SQLite schema on a background thread so MainWindow paints immediately!
+        _ = Task.Run(EnsureSchema);
     }
 
     private void EnsureSchema()
     {
+        if (_schemaReady) return;
         try
         {
             lock (_lock)
             {
+                if (_schemaReady) return;
                 using var conn = new SqliteConnection(_connStr);
                 conn.Open();
                 using var cmd = conn.CreateCommand();
@@ -60,14 +63,16 @@ public sealed class ResumeDbService
                     );
                     """;
                 cmd.ExecuteNonQuery();
+                _schemaReady = true;
             }
         }
-        catch { }
+        catch (Exception ex) { PulseLogger.Error("SQLite", "EnsureSchema failed", ex); }
     }
 
     public long GetSavedPositionMs(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return 0;
+        EnsureSchema();
         try
         {
             var norm = NormalizeKey(filePath);

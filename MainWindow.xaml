@@ -188,7 +188,7 @@
                             Click="VersionBadgeBtn_Click">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="VersionStatusDot" Width="6" Height="6" Fill="#34D399" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="VersionBadgeText" Text="v2.36.1" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="VersionBadgeText" Text="v2.36.3" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="UpdatePillBtn" Content="Güncelle" Style="{StaticResource PillButton}" Visibility="Collapsed" Margin="6,0,0,0"
@@ -252,6 +252,7 @@
                         <Button Content="◧" Style="{StaticResource NavIconButton}" ToolTip="Dikey Sekmeler (Brave Modu)" Click="ToggleVerticalTabs_Click" Margin="0,0,0,2"/>
                     </StackPanel>
                     <StackPanel x:Name="SidebarBottomIcons" DockPanel.Dock="Bottom" Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                        <Button Content="&#xE756;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Sistem &amp; Tanı Günlüğü Merkezi (Ctrl+Alt+L)" Click="OpenDiagnosticsLog_Click" Margin="0,0,0,2"/>
                         <Button Content="&#xE727;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Yeni Gizli Pencere (Ctrl+Shift+N)" Click="OpenPrivateWindow_Click" Margin="0,0,0,2"/>
                         <Button Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Style="{StaticResource NavIconButton}" ToolTip="Ayarlar Stüdyosu (Ctrl+,)" Click="SettingsBtn_Click"/>
                     </StackPanel>
@@ -491,62 +492,12 @@
                             </DockPanel>
                             <CheckBox x:Name="MediaAutoOpenChk" Content="İndirme başlayınca Medya Merkezini otomatik aç" Foreground="#CBD5E1" FontSize="11" Margin="0,0,0,4"
                                       Checked="MediaQuickSettingChk_Changed" Unchecked="MediaQuickSettingChk_Changed"/>
-                            <CheckBox x:Name="MediaCompactCardsChk" Content="Kompakt akış kartları (daha fazla öğe sığdır)" Foreground="#CBD5E1" FontSize="11" Margin="0,0,0,4"
-                                      Checked="MediaQuickSettingChk_Changed" Unchecked="MediaQuickSettingChk_Changed"/>
-                            <CheckBox x:Name="MediaShowLogDefaultChk" Content="Debug &amp; İşlem Logunu başlangıçta açık tut" Foreground="#CBD5E1" FontSize="11"
+                            <CheckBox x:Name="MediaCompactCardsChk" Content="Kompakt akış kartları (daha fazla öğe sığdır)" Foreground="#CBD5E1" FontSize="11"
                                       Checked="MediaQuickSettingChk_Changed" Unchecked="MediaQuickSettingChk_Changed"/>
                         </StackPanel>
                     </Border>
 
-                    <!-- Bottom Collapsible & Detachable Full-Browser Debug & Activity Log Console -->
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                        <DockPanel Margin="0,0,0,5">
-                            <ToggleButton x:Name="LogCollapseBtn" Content="▾ Debug &amp; İşlem Logu" IsChecked="True"
-                                          Cursor="Hand" Checked="LogCollapseBtn_Changed" Unchecked="LogCollapseBtn_Changed">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="bd" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}"
-                                                BorderThickness="1" CornerRadius="7" Padding="9,4">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                              TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
-                                                              TextElement.FontSize="11" TextElement.FontWeight="SemiBold"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}"/>
-                                            </Trigger>
-                                            <Trigger Property="IsChecked" Value="True">
-                                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentBrightBrush}"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                <Button Content="Kaydet" ToolTip="Debug Logunu Dosyaya Kaydet (.log)" Style="{StaticResource PillButton}"
-                                        Padding="7,2" FontSize="11" Margin="0,0,3,0" Click="ExportMediaLog_Click"/>
-                                <Button x:Name="LogPopoutBtn" Content="↗ Pencere" Style="{StaticResource PillButton}"
-                                        Padding="7,2" FontSize="11" Margin="0,0,3,0" Click="LogPopoutBtn_Click"/>
-                                <Button Content="Temizle" Style="{StaticResource PillButton}"
-                                        Padding="7,2" FontSize="11" Click="ClearMediaLog_Click"/>
-                            </StackPanel>
-                        </DockPanel>
-                        <WrapPanel x:Name="LogFilterRow" Margin="0,0,0,5">
-                            <Button Content="Tümü" Tag="ALL" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
-                            <Button Content="Medya" Tag="MEDIA" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
-                            <Button Content="Nav" Tag="NAV" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
-                            <Button Content="Sekme" Tag="TAB" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
-                            <Button Content="Kalkan" Tag="SHIELD" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,2" Click="LogFilterBtn_Click"/>
-                            <Button Content="Hata" Tag="ERR" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,0,2" Click="LogFilterBtn_Click"/>
-                        </WrapPanel>
-                        <Border x:Name="LogConsoleContainer" Background="{DynamicResource BgBrush}"
-                                BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="9" Height="142">
-                            <ListBox x:Name="MediaLogList" Background="Transparent" BorderThickness="0"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="4"/>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- 5-Category Segmented Pill TabControl -->
+                    <!-- 5-Category Segmented Pill TabControl (100% Full Height — Log moved to dedicated Diagnostics Log Center) -->
                     <TabControl x:Name="MediaTabs" Background="Transparent" BorderThickness="0" Foreground="#E2E8F0">
                         <TabControl.Resources>
                             <Style TargetType="TabItem">

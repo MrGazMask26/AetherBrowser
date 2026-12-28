@@ -82,9 +82,7 @@ public sealed class SubtitleOverlayService
             catch (DecoderFallbackException)
             {
                 var decoded = ReadTextAutoEncoding(path);
-                var cacheDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "AetherPlayer", "subtitles", "utf8");
+                var cacheDir = Path.Combine(PlayerPaths.UserDataDir, "subtitles", "utf8");
                 Directory.CreateDirectory(cacheDir);
                 var outPath = Path.Combine(cacheDir, Path.GetFileName(path));
                 File.WriteAllText(outPath, decoded, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));

@@ -1,0 +1,40 @@
+namespace AetherV2.Core;
+
+public sealed record FolioPatchItem(string Tag, string Text);
+
+public sealed record FolioReleaseEntry(
+    string Version,
+    string Date,
+    string Title,
+    FolioPatchItem[] Items);
+
+/// <summary>
+/// Structured Release &amp; Patch Log archive for Aether Folio (Book, Manga &amp; PDF Reader).
+/// </summary>
+public static class FolioChangelog
+{
+    public static readonly IReadOnlyList<FolioReleaseEntry> Entries =
+    [
+        new("2.36.3", "2026-12-28", "Bağımsız GitHub Otomatik Güncelleyici & Yama Günlüğü",
+        [
+            new("YENİ", "Aether Folio bağımsız açıldığında da (Aether Browser kapalıyken) GitHub Releases üzerinden arka planda ETag 304 ile güncellemeleri denetler ve Setup açmadan tek tıkla günceller."),
+            new("YENİ", "Sürüm & Yama Notları Penceresi: Üst çubuktaki sürüm rozetinden tüm Folio sürümlerini, yamalarını, canlı güncelleme durumunu ve folio.log tanı günlüğünü görüntüle."),
+            new("TEMİZ", "Sıfır kişisel veri dağıtımı: Yeni kurulumlarda Folio tamamen boş kütüphaneyle başlar; tüm okuma ilerlemesi, favoriler ve notlar yalnızca kullanıcı profilinde saklanır.")
+        ]),
+        new("2.36.2", "2026-12-28", "Aether Folio Pro Okuyucu Yükseltmesi",
+        [
+            new("YENİ", "Vitrin Favorileri (★), Filtre Sekmeleri (Tümü / Favoriler / Okunuyor / Tamamlanan), canlı vitrin arama ve kapak kartı sağ tık menüsü."),
+            new("YENİ", "4 renkli editoryal metin vurgulama (Kehribar, Nane, Gül, Gök), kişisel okuma notları ve tek tıkla Markdown (.md) not dışa aktarma."),
+            new("YENİ", "Engelleyici olmayan yüzen metin içi arama çubuğu (Ctrl+F), gece okuma parlaklık karartıcısı (%45–%100), bölüm sonu 'Sonraki Bölüm' geçişi ve folio.log tanı günlüğü.")
+        ]),
+        new("2.36.1", "2026-12-28", "Aether Folio Marka Kimliği & Katlanmış A Logosu",
+        [
+            new("TASARIM", "Aether Folio özel amber-terakota katlanmış A kitap logosu, Başlat/Masaüstü kısayol ikonu ve tarayıcı kenar çubuğu simgesi eklendi.")
+        ]),
+        new("2.36.0", "2026-12-27", "Reader V3 — Önizleme Şeridi, 2.2x Panel Büyüteç & EPUB İllüstrasyonlar",
+        [
+            new("YENİ", "CBZ/PDF ilerleme çubuğunda canlı sayfa önizleme şeridi (Thumbnail Scrubber) ve manga sayfalarında 2.2x dairesel GPU panel büyüteç (Lens Zoom)."),
+            new("YENİ", "EPUB light novel içindeki gömülü illüstrasyonların tam paragraf konumunda yüksek kaliteli gösterimi ve günlük/toplam okuma istatistikleri.")
+        ])
+    ];
+}

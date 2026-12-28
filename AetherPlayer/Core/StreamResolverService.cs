@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Xml.Linq;
 
 namespace AetherPlayer.Core;
 
@@ -25,12 +26,20 @@ public static class StreamResolverService
     private static readonly string[] DirectMediaExts =
     [
         ".m3u8", ".mp4", ".mkv", ".webm", ".avi", ".mov", ".ts", ".m2ts", ".flv",
-        ".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac", ".pls", ".m3u"
+        ".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac", ".pls", ".m3u",
+        ".mpd", ".m4v", ".oga", ".xspf", ".wma", ".3gp"
+    ];
+
+    // Known yt-dlp platforms: skip the HTTP content-type probe for speed.
+    private static readonly string[] KnownPlatformHosts =
+    [
+        "youtube.com", "youtu.be", "soundcloud.com", "twitch.tv", "vimeo.com", "dailymotion.com",
+        "bandcamp.com", "kick.com", "twitter.com", "x.com", "reddit.com", "bilibili.com", "instagram.com", "tiktok.com"
     ];
 
     private static readonly string[] DirectAudioExts =
     [
-        ".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac"
+        ".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac", ".oga", ".wma"
     ];
 
     public static async Task<ResolvedStreamResult> ResolveAsync(string rawUrl, Action<string>? onStatus = null)
@@ -50,6 +59,35 @@ public static class StreamResolverService
             bool isAudio = DirectAudioExts.Any(ext => pathLower.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
             var name = Path.GetFileName(uri.AbsolutePath);
             return new(true, url, null, string.IsNullOrWhiteSpace(name) ? uri.Host : name, isAudio, "");
+        }
+
+        // 1b. Extensionless open streams: Icecast/Shoutcast radio, HLS/DASH manifests, podcast RSS feeds
+        if ((uri.Scheme is "http" or "https") && !IsKnownPlatform(uri))
+        {
+            onStatus?.Invoke("🔎 Bağlantı türü algılanıyor...");
+            var probe = await ProbeAsync(uri);
+            if (probe.Status is 401 or 403)
+                return new(false, "", null, "", false, FriendlyHttp(probe.Status));
+            if (probe.Status is 404 or 410)
+                return new(false, "", null, "", false, FriendlyHttp(probe.Status));
+            var ct = probe.ContentType;
+            if (IsFeedType(ct) || pathLower.EndsWith(".rss") || pathLower.EndsWith(".xml") || pathLower.Contains("/feed"))
+            {
+                var feed = await LoadPodcastAsync(url);
+                if (feed.Count > 0)
+                {
+                    var ep = feed[0];
+                    PulseLogger.Info("Resolver", $"Podcast feed resolved: {feed.Count} episodes");
+                    return new(true, ep.Source, null, ep.Title, IsAudioUrl(ep.Source), "");
+                }
+            }
+            if (ct.StartsWith("audio/") || ct.StartsWith("video/") || ct.Contains("mpegurl") || ct.Contains("dash+xml")
+                || ct == "application/ogg" || ct == "audio/x-scpls" || !string.IsNullOrEmpty(probe.IcyName))
+            {
+                var title = !string.IsNullOrWhiteSpace(probe.IcyName) ? probe.IcyName! : uri.Host;
+                PulseLogger.Info("Resolver", $"Open stream detected ({ct}) {uri.Host}");
+                return new(true, url, null, title, ct.StartsWith("audio/") || !string.IsNullOrEmpty(probe.IcyName), "");
+            }
         }
 
         // 2. Web video / music platforms (YouTube, SoundCloud, Twitch, etc.) -> ensure yt-dlp
@@ -107,9 +145,8 @@ public static class StreamResolverService
                 return new(true, urls[0], null, titleLine, audioOnly, "");
             }
 
-            var shortErr = string.IsNullOrWhiteSpace(stderr) ? "Bu bağlantıdan oynatılabilir akış bulunamadı." : stderr.Split('\n').LastOrDefault()?.Trim() ?? "Çözümleme hatası";
-            if (shortErr.Length > 120) shortErr = shortErr[..120];
-            return new(false, "", null, "", false, shortErr);
+            PulseLogger.Warn("Resolver", $"yt-dlp failed for {uri.Host}: {Trunc(stderr, 300)}");
+            return new(false, "", null, "", false, FormatFriendlyError(stderr));
         }
         catch (Exception ex)
         {
@@ -122,8 +159,33 @@ public static class StreamResolverService
     /// </summary>
     public static async Task<(bool Ok, List<PlaylistEntry> Items, string Error)> ResolvePlaylistAsync(string rawUrl, Action<string>? onStatus = null)
     {
-        if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out _))
+        if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var pUri))
             return (false, [], "Geçerli bir oynatma listesi URL'si girin.");
+
+        // Open podcast feeds and remote radio playlists (.pls / .m3u / .xspf) without yt-dlp
+        if ((pUri.Scheme is "http" or "https") && !IsKnownPlatform(pUri))
+        {
+            var pl = pUri.AbsolutePath.ToLowerInvariant();
+            try
+            {
+                if (pl.EndsWith(".pls") || pl.EndsWith(".m3u"))
+                {
+                    onStatus?.Invoke("📻 Radyo listesi okunuyor...");
+                    var text = await Http.GetStringAsync(pUri);
+                    var radio = ParseRadioPlaylist(text, pl.EndsWith(".pls"));
+                    if (radio.Count > 0) return (true, radio, "");
+                }
+                var probe = await ProbeAsync(pUri);
+                if (probe.Status is 401 or 403 or 404 or 410) return (false, [], FriendlyHttp(probe.Status));
+                if (IsFeedType(probe.ContentType) || pl.EndsWith(".rss") || pl.EndsWith(".xml") || pl.Contains("/feed"))
+                {
+                    onStatus?.Invoke("🎙 Podcast beslemesi okunuyor...");
+                    var eps = await LoadPodcastAsync(pUri.ToString());
+                    if (eps.Count > 0) return (true, eps, "");
+                }
+            }
+            catch (Exception ex) { PulseLogger.Warn("Resolver", "Feed/radio parse: " + ex.Message); }
+        }
 
         var ytdlp = await EnsureYtDlpAsync(onStatus);
         if (string.IsNullOrEmpty(ytdlp))
@@ -179,7 +241,7 @@ public static class StreamResolverService
             if (items.Count == 0)
             {
                 var err = (await errTask).Trim();
-                return (false, [], string.IsNullOrWhiteSpace(err) ? "Listede oynatılabilir öğe bulunamadı." : err.Split('\n').LastOrDefault()?.Trim() ?? "Hata");
+                return (false, [], string.IsNullOrWhiteSpace(err) ? "Listede oynatılabilir öğe bulunamadı." : FormatFriendlyError(err));
             }
             return (true, items, "");
         }
@@ -189,6 +251,134 @@ public static class StreamResolverService
         }
     }
 
+    private sealed record ProbeResult(int Status, string ContentType, string? IcyName);
+
+    private static bool IsKnownPlatform(Uri u) =>
+        KnownPlatformHosts.Any(h => u.Host.Equals(h, StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsFeedType(string ct) =>
+        ct.Contains("rss") || ct.Contains("atom") || ct == "application/xml" || ct == "text/xml";
+
+    private static bool IsAudioUrl(string u)
+    {
+        var p = (Uri.TryCreate(u, UriKind.Absolute, out var x) ? x.AbsolutePath : u).ToLowerInvariant();
+        return DirectAudioExts.Any(e => p.EndsWith(e));
+    }
+
+    private static string Trunc(string s, int n) => s.Length > n ? s[..n] : s;
+
+    /// <summary>Lightweight header probe (HEAD, falls back to ranged GET). Never downloads the body.</summary>
+    private static async Task<ProbeResult> ProbeAsync(Uri uri)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        foreach (var method in new[] { HttpMethod.Head, HttpMethod.Get })
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(method, uri);
+                req.Headers.UserAgent.ParseAdd("AetherPulse/1.3");
+                req.Headers.TryAddWithoutValidation("Icy-MetaData", "1");
+                if (method == HttpMethod.Get) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
+                using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                var status = (int)resp.StatusCode;
+                if (method == HttpMethod.Head && (status == 405 || status == 501 || status == 400)) continue;
+                var ct = resp.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
+                string? icy = resp.Headers.TryGetValues("icy-name", out var v) ? v.FirstOrDefault() : null;
+                return new(status, ct, icy);
+            }
+            catch (Exception) when (method == HttpMethod.Head) { }
+            catch (Exception) { break; }
+        }
+        return new(0, "", null);
+    }
+
+    /// <summary>Parses an open podcast RSS/Atom feed's enclosures into playlist entries (newest first).</summary>
+    private static async Task<List<PlaylistEntry>> LoadPodcastAsync(string feedUrl)
+    {
+        var list = new List<PlaylistEntry>();
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var xml = await Http.GetStringAsync(feedUrl, cts.Token);
+            var doc = XDocument.Parse(xml);
+            foreach (var item in doc.Descendants().Where(e => e.Name.LocalName is "item" or "entry"))
+            {
+                string? media = item.Elements().FirstOrDefault(e => e.Name.LocalName == "enclosure")?.Attribute("url")?.Value
+                    ?? item.Elements().FirstOrDefault(e => e.Name.LocalName == "link" && (string?)e.Attribute("rel") == "enclosure")?.Attribute("href")?.Value;
+                if (string.IsNullOrWhiteSpace(media) || !media.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                var title = item.Elements().FirstOrDefault(e => e.Name.LocalName == "title")?.Value?.Trim();
+                var dur = item.Elements().FirstOrDefault(e => e.Name.LocalName == "duration")?.Value?.Trim() ?? "";
+                if (int.TryParse(dur, out var secs)) dur = TimeSpan.FromSeconds(secs).ToString(secs >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
+                list.Add(new PlaylistEntry { Source = media.Trim(), Title = string.IsNullOrWhiteSpace(title) ? media : title!, IsStream = true, DurationText = dur });
+            }
+        }
+        catch (Exception ex) { PulseLogger.Warn("Resolver", "Podcast parse failed: " + ex.Message); }
+        return list;
+    }
+
+    private static List<PlaylistEntry> ParseRadioPlaylist(string text, bool pls)
+    {
+        var list = new List<PlaylistEntry>();
+        var titles = new Dictionary<string, string>();
+        string? pendingTitle = null;
+        foreach (var raw in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (pls)
+            {
+                var eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                var key = line[..eq].ToLowerInvariant(); var val = line[(eq + 1)..].Trim();
+                if (key.StartsWith("title")) titles[key[5..]] = val;
+                else if (key.StartsWith("file") && val.Contains("://"))
+                    list.Add(new PlaylistEntry { Source = val, Title = key[4..], IsStream = true });
+            }
+            else if (line.StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase))
+            {
+                var c = line.IndexOf(','); pendingTitle = c >= 0 ? line[(c + 1)..].Trim() : null;
+            }
+            else if (!line.StartsWith('#') && line.Contains("://"))
+            {
+                list.Add(new PlaylistEntry { Source = line, Title = string.IsNullOrWhiteSpace(pendingTitle) ? line : pendingTitle!, IsStream = true });
+                pendingTitle = null;
+            }
+        }
+        if (pls)
+            foreach (var e in list)
+                e.Title = titles.TryGetValue(e.Title, out var t) && !string.IsNullOrWhiteSpace(t) ? t : e.Source;
+        return list;
+    }
+
+    private static string FriendlyHttp(int status) => status switch
+    {
+        401 or 403 => $"Erişim reddedildi (HTTP {status}): Bu içerik özel, bölgesel kısıtlı veya oturum/abonelik gerektiriyor. Aether Pulse yalnızca herkese açık içerikleri oynatır.",
+        404 => "İçerik bulunamadı (HTTP 404): Bağlantı yanlış veya içerik kaldırılmış.",
+        410 => "İçeriğin süresi dolmuş (HTTP 410): Bağlantı artık geçerli değil.",
+        _ => $"Sunucu hatası (HTTP {status})."
+    };
+
+    /// <summary>Translates raw yt-dlp/HTTP errors into clear Turkish diagnostics.</summary>
+    public static string FormatFriendlyError(string raw)
+    {
+        var e = (raw ?? "").ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(e)) return "Bu bağlantıdan oynatılabilir akış bulunamadı.";
+        if (e.Contains("drm")) return "Bu içerik DRM korumalı; korumalı içerikler desteklenmez.";
+        if (e.Contains("members-only") || e.Contains("subscriber") || e.Contains("premium") || e.Contains("paid") || e.Contains("purchase"))
+            return "Bu içerik abonelere/üyelere özel; yalnızca herkese açık içerikler oynatılabilir.";
+        if (e.Contains("private") || e.Contains("sign in") || e.Contains("login") || e.Contains("401") || e.Contains("403") || e.Contains("forbidden"))
+            return "Erişim kısıtlı: İçerik özel, yaş/bölge kısıtlı veya oturum gerektiriyor.";
+        if (e.Contains("not available in your country") || e.Contains("geo")) return "Bu içerik bulunduğunuz bölgede kullanılamıyor.";
+        if (e.Contains("404") || e.Contains("not found") || e.Contains("does not exist") || e.Contains("removed") || e.Contains("unavailable"))
+            return "İçerik bulunamadı veya kaldırılmış.";
+        if (e.Contains("410") || e.Contains("expired")) return "Bağlantının süresi dolmuş.";
+        if (e.Contains("unsupported url")) return "Bu site desteklenmiyor. Doğrudan medya, HLS/DASH, radyo veya podcast bağlantısı deneyin.";
+        if (e.Contains("timed out") || e.Contains("timeout") || e.Contains("getaddrinfo") || e.Contains("connection") || e.Contains("network"))
+            return "Ağ hatası/zaman aşımı: İnternet bağlantınızı kontrol edip tekrar deneyin.";
+        if (e.Contains("live event will begin") || e.Contains("premieres")) return "Canlı yayın henüz başlamadı.";
+        var last = raw!.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? "Çözümleme hatası";
+        return Trunc(last, 140);
+    }
+
     private static async Task<string?> EnsureYtDlpAsync(Action<string>? onStatus)
     {
         var existing = FindYtDlp();
@@ -196,7 +386,7 @@ public static class StreamResolverService
 
         try
         {
-            var toolsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer", "tools");
+            var toolsDir = Path.Combine(PlayerPaths.UserDataDir, "tools");
             Directory.CreateDirectory(toolsDir);
             var target = Path.Combine(toolsDir, "yt-dlp.exe");
             var tmp = target + ".downloading";
@@ -230,6 +420,7 @@ public static class StreamResolverService
             string[] candidates =
             [
                 Path.Combine(AppContext.BaseDirectory, "yt-dlp.exe"),
+                Path.Combine(PlayerPaths.UserDataDir, "tools", "yt-dlp.exe"),
                 Path.Combine(local, "AetherPlayer", "tools", "yt-dlp.exe"),
                 Path.Combine(local, "AetherBrowser", "bin", "yt-dlp.exe"),
                 Path.Combine(local, "AetherV2", "tools", "yt-dlp.exe"),

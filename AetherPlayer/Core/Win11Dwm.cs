@@ -301,17 +301,34 @@ public static class Win11Dwm
         catch { }
     }
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    private const uint GW_HWNDPREV = 3;
+
     /// <summary>
     /// Guarantees the LibVLCSharp VideoView ForegroundWindow (HUD overlay) sits strictly above the owner MainWindow
-    /// with matching physical bounds, while keeping any open child tool windows (Studio, Shortcuts, etc.) strictly on top of both.
-    /// Fixes fullscreen/unfullscreen HUD disappearance without needing Alt+Tab.
+    /// WITHOUT EVER popping over other applications or un-minimizing when Aether Pulse is minimized or in the background!
     /// </summary>
     public static void EnsureOverlayZOrder(Window owner, Window? overlayWin, params Window?[] toolWindows)
     {
         try
         {
+            // NEVER touch Z-order or show overlay when MainWindow is minimized or hidden!
+            if (!owner.IsVisible || owner.WindowState == WindowState.Minimized) return;
+
             var ownerHwnd = new WindowInteropHelper(owner).Handle;
             if (ownerHwnd == IntPtr.Zero) return;
+
+            // Check if our process currently owns the foreground window (or window is Topmost/PiP)
+            GetWindowThreadProcessId(ownerHwnd, out uint myPid);
+            IntPtr activeFg = GetForegroundWindow();
+            uint activePid = 0;
+            if (activeFg != IntPtr.Zero) GetWindowThreadProcessId(activeFg, out activePid);
+            bool ourAppIsForeground = (activePid == myPid) || owner.Topmost;
 
             if (overlayWin != null && !ReferenceEquals(overlayWin, owner))
             {
@@ -320,18 +337,51 @@ public static class Win11Dwm
                 {
                     int w = Math.Max(1, rc.Right - rc.Left);
                     int h = Math.Max(1, rc.Bottom - rc.Top);
-                    // Sync overlay bounds to owner and place overlay strictly above owner without stealing focus
-                    SetWindowPos(fgHwnd, HWND_TOP, rc.Left, rc.Top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+                    if (ourAppIsForeground)
+                    {
+                        // App is active in foreground: place overlay cleanly above owner
+                        IntPtr insertAfter = GetWindow(ownerHwnd, GW_HWNDPREV);
+                        if (insertAfter == fgHwnd)
+                        {
+                            // Already directly above owner — sync bounds only, zero Z-order churn
+                            SetWindowPos(fgHwnd, IntPtr.Zero, rc.Left, rc.Top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
+                        else
+                        {
+                            // Place strictly above owner (and below any window that was above owner)
+                            SetWindowPos(fgHwnd, insertAfter == IntPtr.Zero ? HWND_TOP : insertAfter,
+                                rc.Left, rc.Top, w, h, SWP_NOACTIVATE);
+                        }
+                    }
+                    else
+                    {
+                        // App is in the BACKGROUND behind another app (browser/game/etc.):
+                        // NEVER use HWND_TOP or SWP_SHOWWINDOW — stay strictly behind the user's active app!
+                        IntPtr aboveOwner = GetWindow(ownerHwnd, GW_HWNDPREV);
+                        if (aboveOwner != fgHwnd && aboveOwner != IntPtr.Zero)
+                        {
+                            // Keep overlay tucked directly above ownerHwnd but STILL beneath whatever app is above ownerHwnd
+                            SetWindowPos(fgHwnd, aboveOwner, rc.Left, rc.Top, w, h, SWP_NOACTIVATE);
+                        }
+                        else
+                        {
+                            SetWindowPos(fgHwnd, IntPtr.Zero, rc.Left, rc.Top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
+                    }
                 }
             }
 
-            // Re-assert any open tool windows above the overlay window without stealing focus
-            foreach (var tw in toolWindows)
+            // Re-assert any open tool windows above overlay ONLY when our app is in foreground!
+            if (ourAppIsForeground)
             {
-                if (tw == null || !tw.IsVisible) continue;
-                var twHwnd = new WindowInteropHelper(tw).Handle;
-                if (twHwnd != IntPtr.Zero)
-                    SetWindowPos(twHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                foreach (var tw in toolWindows)
+                {
+                    if (tw == null || !tw.IsVisible) continue;
+                    var twHwnd = new WindowInteropHelper(tw).Handle;
+                    if (twHwnd != IntPtr.Zero)
+                        SetWindowPos(twHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
             }
         }
         catch { }
@@ -481,5 +531,32 @@ public static class Win11Dwm
         }
         catch { }
         return new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+    }
+
+    /// <summary>
+    /// Returns the taskbar-respecting work area of the monitor hosting <paramref name="window"/> in WPF DIPs.
+    /// Used for pixel-clean Mini Player and Docked Sidebar Mode placement across single &amp; multi-monitor setups.
+    /// </summary>
+    public static Rect GetMonitorWorkAreaDip(Window window)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
+            {
+                var dpi = VisualTreeHelper.GetDpi(window);
+                double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+                return new Rect(
+                    mi.rcWork.Left / sx,
+                    mi.rcWork.Top / sy,
+                    (mi.rcWork.Right - mi.rcWork.Left) / sx,
+                    (mi.rcWork.Bottom - mi.rcWork.Top) / sy);
+            }
+        }
+        catch { }
+        return SystemParameters.WorkArea;
     }
 }

@@ -13,7 +13,7 @@ namespace AetherPlayer.Core;
 public sealed class ThumbnailScrubService
 {
     private readonly ConcurrentDictionary<string, BitmapImage> _cache = new();
-    private readonly string? _ffmpegPath;
+    private volatile string? _ffmpegPath;
     private CancellationTokenSource? _cts;
 
     public bool IsAvailable => !string.IsNullOrEmpty(_ffmpegPath);
@@ -21,7 +21,8 @@ public sealed class ThumbnailScrubService
 
     public ThumbnailScrubService()
     {
-        _ffmpegPath = FindFfmpeg();
+        // Resolve ffmpeg asynchronously off the UI thread so MainWindow constructor stays instant (<1ms)
+        _ = Task.Run(() => _ffmpegPath = FindFfmpeg());
     }
 
     public void ClearCache()
@@ -107,6 +108,7 @@ public sealed class ThumbnailScrubService
             string[] candidates =
             [
                 Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe"),
+                Path.Combine(PlayerPaths.UserDataDir, "tools", "ffmpeg.exe"),
                 Path.Combine(local, "AetherPlayer", "tools", "ffmpeg.exe"),
                 Path.Combine(local, "AetherBrowser", "bin", "ffmpeg.exe"),
                 Path.Combine(local, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),

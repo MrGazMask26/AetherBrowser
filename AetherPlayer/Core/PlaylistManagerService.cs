@@ -54,9 +54,7 @@ public sealed class SavedPlaylist
 /// </summary>
 public static class PlaylistManagerService
 {
-    private static readonly string PlaylistsDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "AetherPlayer", "playlists");
+    private static readonly string PlaylistsDir = Path.Combine(PlayerPaths.UserDataDir, "playlists");
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -88,6 +86,72 @@ public static class PlaylistManagerService
                 .ToList();
         }
         catch { return []; }
+    }
+
+    public static List<(string Name, int Count)> ListSavedPlaylistsSummary()
+    {
+        var list = new List<(string Name, int Count)>();
+        try
+        {
+            Directory.CreateDirectory(PlaylistsDir);
+            foreach (var file in Directory.GetFiles(PlaylistsDir, "*.json").OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase))
+            {
+                try
+                {
+                    var pl = JsonSerializer.Deserialize<SavedPlaylist>(File.ReadAllText(file, Encoding.UTF8), JsonOpts);
+                    var name = !string.IsNullOrWhiteSpace(pl?.Name) ? pl.Name : Path.GetFileNameWithoutExtension(file);
+                    list.Add((name, pl?.Items?.Count ?? 0));
+                }
+                catch
+                {
+                    list.Add((Path.GetFileNameWithoutExtension(file), 0));
+                }
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    public static bool RenameSavedPlaylist(string oldName, string newName)
+    {
+        try
+        {
+            var pl = LoadSavedPlaylist(oldName);
+            if (pl == null) return false;
+            var safeOld = SafeFileName(oldName);
+            var safeNew = SafeFileName(newName);
+            if (string.Equals(safeOld, safeNew, StringComparison.OrdinalIgnoreCase)) return true;
+            pl.Name = safeNew;
+            pl.UpdatedUtc = DateTime.UtcNow;
+            var oldPath = Path.Combine(PlaylistsDir, safeOld + ".json");
+            var newPath = Path.Combine(PlaylistsDir, safeNew + ".json");
+            File.WriteAllText(newPath, JsonSerializer.Serialize(pl, JsonOpts), Encoding.UTF8);
+            if (File.Exists(oldPath) && !string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
+                File.Delete(oldPath);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    public static bool AddEntryToSavedPlaylist(string playlistName, PlaylistEntry entry)
+    {
+        try
+        {
+            var pl = LoadSavedPlaylist(playlistName) ?? new SavedPlaylist { Name = SafeFileName(playlistName) };
+            if (!pl.Items.Any(p => string.Equals(p.Source, entry.Source, StringComparison.OrdinalIgnoreCase)))
+            {
+                pl.Items.Add(new PlaylistEntry
+                {
+                    Source = entry.Source,
+                    Title = entry.Title,
+                    IsStream = entry.IsStream,
+                    DurationText = entry.DurationText
+                });
+                return SavePlaylist(pl.Name, pl.Items);
+            }
+            return true;
+        }
+        catch { return false; }
     }
 
     public static SavedPlaylist? LoadSavedPlaylist(string name)

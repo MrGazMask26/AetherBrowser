@@ -24,11 +24,23 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.36.1";
+    public const string CurrentReleaseId = "2.36.3";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.36.1", "2026-12-28", "Aether Ekosistem Marka Kimliği — Aether Folio & Aether Pulse İkiz Logoları", "Güncel",
+        new("2.36.3", "2026-12-28", "Tam Ekosistem Otomatik Güncelleme, Yama Günlükleri & Sıfır Kişisel Veri Dağıtımı", "Güncel",
+        [
+            "Aether Folio Bağımsız Otomatik Güncelleyici & Yama Günlüğü: Aether Folio tek başına açıldığında bile GitHub Releases üzerinden arka planda ETag 304 ile güncelleme denetler, Setup açmadan yerinde günceller ve üst çubuktaki sürüm rozetinden tüm Folio yama geçmişini gösterir.",
+            "Aether Pulse v1.3.11 Sürüm & Yama Notları Merkezi: Üst çubuktaki sürüm rozeti (ve Araçlar menüsü) ile tüm geçmiş sürümleri, yamaları ve canlı GitHub player-latest otomatik güncelleme durumunu tek pencerede takip etme.",
+            "Sıfır Kişisel Veri Dağıtımı: Hem Aether Browser/Folio hem de Aether Pulse kurulum paketleri tamamen boş/temiz (0 kişisel veri) olarak dağıtılır; Setup içinde Folio ve Pulse isteğe bağlı tiklenerek kurulur."
+        ]),
+        new("2.36.2", "2026-12-28", "Aether Ekosistem Pro Yükseltmesi — Aether Folio Pro, Bağımsız Tanı Merkezi & Aether Pulse v1.3.10", "Önceki",
+        [
+            "Bağımsız Sistem & Tanı Günlüğü Merkezi: Log sistemi Medya Merkezi'nden tamamen çıkarılarak Kenar Çubuğu, Araçlar Menüsü, Komut Paleti ve Ctrl+Alt+L ile açılan 4 sekmeli ekosisteme (Browser Canlı Logu, Aether Folio, Aether Pulse, Çökme Kayıtları) taşındı; Medya Merkezi artık %100 saf medya ve indirme odaklı.",
+            "Aether Folio Pro Okuyucu Yükseltmesi: Vitrin favori yıldızları ve filtre sekmeleri (Tümü / Favoriler / Okunuyor / Tamamlanan + canlı vitrin arama), 4 renkli metin vurgulama + kişisel okuma notları + Markdown (.md) dışa aktarma, engelleyici olmayan yüzen metin içi arama çubuğu (Ctrl+F), gece okuma parlaklık karartıcısı (%45–%100), bölüm sonu 'Sonraki Bölüm' geçişi ve folio.log tanı günlüğü eklendi.",
+            "Aether Pulse v1.3.10: Evrensel 4 Kenar WindowShade Şerit Modu (Üst/Alt/Sol/Sağ sürükle-sabitle + mini spektrum), sıfır çakışmalı yeni Mini Oynatıcı ve Kenar Çubuğu modu, seçilebilir Oynatma Listesi Kütüphanesi (liste rafı + anlık şarkı listesi + sağ tıkla listeye ekleme), ~5× hızlandırılmış paralel açılış (~0.5 sn), pulse.log ve Ses & Görüntü Stüdyosu (10-Bant EQ + Renk) tam kararlılık düzeltmesi."
+        ]),
+        new("2.36.1", "2026-12-28", "Aether Ekosistem Marka Kimliği — Aether Folio & Aether Pulse İkiz Logoları", "Önceki",
         [
             "Ekosistem Logo & İsim Ailesi: Aether Browser'ın mevcut katlanmış 'A' logosu ve adı aynen korunurken, okuyucu 'Aether Folio' (amber-terakota açılan kitap sayfalı katlanmış A logosu) ve medya oynatıcı 'Aether Pulse' (elektrik mor-turuncu katlanmış Play üçgeni logosu) kimliğine kavuştu; pencere ikonları, kenar çubuğu ve kısayollar güncellendi."
         ]),

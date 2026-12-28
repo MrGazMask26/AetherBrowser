@@ -21,6 +21,76 @@
                 <GradientStop Color="#F97316" Offset="1"/>
             </LinearGradientBrush>
 
+            <LinearGradientBrush x:Key="CinemaTrackGradientVert" StartPoint="0,1" EndPoint="0,0">
+                <GradientStop Color="#8B5CF6" Offset="0"/>
+                <GradientStop Color="#C084FC" Offset="0.62"/>
+                <GradientStop Color="#F97316" Offset="1"/>
+            </LinearGradientBrush>
+
+            <!-- Vertical Gradient Slider for Left / Right WindowShade Bar Mode -->
+            <Style x:Key="VerticalShadeSlider" TargetType="Slider">
+                <Setter Property="Orientation" Value="Vertical"/>
+                <Setter Property="SnapsToDevicePixels" Value="True"/>
+                <Setter Property="UseLayoutRounding" Value="True"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="IsMoveToPointEnabled" Value="True"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Slider">
+                            <Grid Width="22" Background="Transparent" HorizontalAlignment="Center">
+                                <Border x:Name="VTrackBg" Width="4" CornerRadius="2" HorizontalAlignment="Center"
+                                        Background="#30FFFFFF"/>
+                                <Track x:Name="PART_Track" HorizontalAlignment="Center">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Border Width="{Binding ActualWidth, ElementName=VTrackBg}"
+                                                            CornerRadius="0,0,2,2"
+                                                            Background="{StaticResource CinemaTrackGradientVert}"
+                                                            HorizontalAlignment="Center"/>
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Border Width="16" Background="Transparent"/>
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.IncreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb x:Name="VThumb" Width="12" Height="12" Focusable="False">
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Grid>
+                                                        <Ellipse Fill="#44C084FC"/>
+                                                        <Ellipse Width="9" Height="9" Fill="#FFFFFF"
+                                                                 Stroke="#C084FC" StrokeThickness="1.5"/>
+                                                    </Grid>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="VTrackBg" Property="Width" Value="6"/>
+                                    <Setter TargetName="VTrackBg" Property="CornerRadius" Value="3"/>
+                                    <Setter TargetName="VThumb" Property="Width" Value="14"/>
+                                    <Setter TargetName="VThumb" Property="Height" Value="14"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- Custom Modern Cinema Seek Slider (4px -> 6px hover track + matching gradient fill + glowing thumb) -->
             <Style x:Key="CinemaSeekSlider" TargetType="Slider">
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
@@ -340,51 +410,51 @@
                                     </Track.Thumb>
                                 </Track>
                             </Grid>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="Orientation" Value="Vertical">
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="Slider">
-                                                <Grid Background="Transparent" Width="20">
-                                                    <Border Width="4" CornerRadius="2" HorizontalAlignment="Center" Background="#2BFFFFFF"/>
-                                                    <Track x:Name="PART_Track" HorizontalAlignment="Center">
-                                                        <Track.DecreaseRepeatButton>
-                                                            <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
-                                                                <RepeatButton.Template>
-                                                                    <ControlTemplate TargetType="RepeatButton">
-                                                                        <Border Width="4" CornerRadius="0,0,2,2" Background="{StaticResource AccentBrightBrush}" HorizontalAlignment="Center"/>
-                                                                    </ControlTemplate>
-                                                                </RepeatButton.Template>
-                                                            </RepeatButton>
-                                                        </Track.DecreaseRepeatButton>
-                                                        <Track.IncreaseRepeatButton>
-                                                            <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
-                                                                <RepeatButton.Template>
-                                                                    <ControlTemplate TargetType="RepeatButton">
-                                                                        <Border Width="14" Background="Transparent"/>
-                                                                    </ControlTemplate>
-                                                                </RepeatButton.Template>
-                                                            </RepeatButton>
-                                                        </Track.IncreaseRepeatButton>
-                                                        <Track.Thumb>
-                                                            <Thumb Width="13" Height="13" Focusable="False">
-                                                                <Thumb.Template>
-                                                                    <ControlTemplate TargetType="Thumb">
-                                                                        <Ellipse Fill="#F8FAFC" Stroke="#8B5CF6" StrokeThickness="2"/>
-                                                                    </ControlTemplate>
-                                                                </Thumb.Template>
-                                                            </Thumb>
-                                                        </Track.Thumb>
-                                                    </Track>
-                                                </Grid>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+                <Style.Triggers>
+                    <Trigger Property="Orientation" Value="Vertical">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Slider">
+                                    <Grid Background="Transparent" Width="20">
+                                        <Border Width="4" CornerRadius="2" HorizontalAlignment="Center" Background="#2BFFFFFF"/>
+                                        <Track x:Name="PART_Track" HorizontalAlignment="Center">
+                                            <Track.DecreaseRepeatButton>
+                                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Width="4" CornerRadius="0,0,2,2" Background="{StaticResource AccentBrightBrush}" HorizontalAlignment="Center"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.DecreaseRepeatButton>
+                                            <Track.IncreaseRepeatButton>
+                                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Width="14" Background="Transparent"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.IncreaseRepeatButton>
+                                            <Track.Thumb>
+                                                <Thumb Width="13" Height="13" Focusable="False">
+                                                    <Thumb.Template>
+                                                        <ControlTemplate TargetType="Thumb">
+                                                            <Ellipse Fill="#F8FAFC" Stroke="#8B5CF6" StrokeThickness="2"/>
+                                                        </ControlTemplate>
+                                                    </Thumb.Template>
+                                                </Thumb>
+                                            </Track.Thumb>
+                                        </Track>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Trigger>
+                </Style.Triggers>
             </Style>
 
             <!-- Global Dark Obsidian ComboBox (fixes white-text-on-white-background in Shortcuts & Subtitle Search) -->
@@ -517,6 +587,73 @@
                 </Setter>
             </Style>
 
+            <!-- Sleek Obsidian Glass CheckBox (replaces ugly Win32 white square everywhere!) -->
+            <Style TargetType="CheckBox">
+                <Setter Property="Foreground" Value="#E2E8F0"/>
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="CheckBox">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
+                                <Border x:Name="Box" Width="18" Height="18" CornerRadius="6"
+                                        Background="#1A1B2A" BorderBrush="#40FFFFFF" BorderThickness="1.2"
+                                        VerticalAlignment="Center" SnapsToDevicePixels="True">
+                                    <Path x:Name="CheckMark"
+                                          Data="M 3.5,8.5 L 6.8,11.8 L 13.5,4.8"
+                                          Stroke="#FFFFFF" StrokeThickness="2"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Visibility="Collapsed"/>
+                                </Border>
+                                <ContentPresenter x:Name="ContentHost" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True"/>
+                            </StackPanel>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="Content" Value="{x:Null}">
+                                    <Setter TargetName="ContentHost" Property="Margin" Value="0"/>
+                                </Trigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Box" Property="BorderBrush" Value="#99C084FC"/>
+                                    <Setter TargetName="Box" Property="Background" Value="#25253A"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Box" Property="BorderBrush" Value="#C084FC"/>
+                                    <Setter TargetName="Box" Property="Background">
+                                        <Setter.Value>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                <GradientStop Color="#8B5CF6" Offset="0"/>
+                                                <GradientStop Color="#A855F7" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Setter.Value>
+                                    </Setter>
+                                    <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsChecked" Value="True"/>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Box" Property="BorderBrush" Value="#E9D5FF"/>
+                                    <Setter TargetName="Box" Property="Background">
+                                        <Setter.Value>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                <GradientStop Color="#9F7AEA" Offset="0"/>
+                                                <GradientStop Color="#C084FC" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Setter.Value>
+                                    </Setter>
+                                </MultiTrigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.45"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style TargetType="MenuItem">
                 <Setter Property="Foreground" Value="#E2E8F0"/>
                 <Setter Property="FontSize" Value="12"/>
@@ -525,13 +662,34 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuItem">
-                            <Border x:Name="bd" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
-                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
-                            </Border>
+                            <Grid>
+                                <Border x:Name="bd" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                    <DockPanel>
+                                        <TextBlock x:Name="SubArrow" Text="▸" DockPanel.Dock="Right" Foreground="#94A3B8"
+                                                   FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </Border>
+                                <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="2" VerticalOffset="-4"
+                                       IsOpen="{TemplateBinding IsSubmenuOpen}" AllowsTransparency="True" Focusable="False"
+                                       PopupAnimation="Fade">
+                                    <Border Background="#F412121C" BorderBrush="#44C084FC" BorderThickness="1"
+                                            CornerRadius="12" Padding="5" MinWidth="180">
+                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                    </Border>
+                                </Popup>
+                            </Grid>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="Role" Value="SubmenuHeader">
+                                    <Setter TargetName="SubArrow" Property="Visibility" Value="Visible"/>
+                                </Trigger>
                                 <Trigger Property="IsHighlighted" Value="True">
                                     <Setter TargetName="bd" Property="Background" Value="#308B5CF6"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    <Setter TargetName="SubArrow" Property="Foreground" Value="#C084FC"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

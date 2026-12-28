@@ -11,7 +11,9 @@ public sealed class PlayerSettingsData
     public int ShortSeekSeconds { get; set; } = 5;       // 3 | 5 | 10
     public int LongSeekSeconds { get; set; } = 30;       // 15 | 30 | 60
     public string DoubleClickAction { get; set; } = "fullscreen"; // fullscreen | play_pause
+    public bool DoubleClickEnabled { get; set; } = true;
     public string WheelAction { get; set; } = "volume";           // volume | seek
+    public bool WheelEnabled { get; set; } = true;
     public bool AutoSkipIntro { get; set; } = false;
     public int LastVolume { get; set; } = 100;
     public bool IsMuted { get; set; } = false;
@@ -24,7 +26,12 @@ public sealed class PlayerSettingsData
     public double SubFontSize { get; set; } = 19.0;
     public string SubTextColor { get; set; } = "#FDE68A";
     public double SubBgOpacity { get; set; } = 0.80;
+    public string SidebarDockSide { get; set; } = "right"; // right | left
+    public double SidebarWidth { get; set; } = 384;
+    public string WindowShadeEdge { get; set; } = "top"; // top | bottom | left | right
+    public string LastSeenVersion { get; set; } = "";
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> DisabledShortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -38,6 +45,8 @@ public sealed class PlayerSettingsService
         new("play_pause", "Oynat / Duraklat", "Space"),
         new("fullscreen", "Tam Ekran Aç / Kapa", "F"),
         new("pip_mini", "Mini Oynatıcı (Üstte Tut)", "P"),
+        new("sidebar_mode", "Kenar Çubuğu Modu (Sidebar)", "Alt+S"),
+        new("window_shade", "WindowShade Şerit Modu (4 Kenar)", "Alt+W"),
         new("mute", "Sesi Sustur / Aç", "M"),
         new("seek_back_short", "Kısa Geri Sar", "Left"),
         new("seek_fwd_short", "Kısa İleri Sar", "Right"),
@@ -76,7 +85,8 @@ public sealed class PlayerSettingsService
 
     public PlayerSettingsService()
     {
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
+        PlayerPaths.EnsureInitializedAndMigrated();
+        var dir = PlayerPaths.UserDataDir;
         Directory.CreateDirectory(dir);
         _settingsPath = Path.Combine(dir, "settings.json");
         Load();
@@ -95,9 +105,17 @@ public sealed class PlayerSettingsService
         catch { Data = new PlayerSettingsData(); }
 
         Data.Shortcuts ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Data.DisabledShortcuts = Data.DisabledShortcuts != null
+            ? new HashSet<string>(Data.DisabledShortcuts, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Data.EqBands == null || Data.EqBands.Length != 10)
             Data.EqBands = new float[10];
         Data.LastVolume = Math.Clamp(Data.LastVolume, 0, 200);
+        Data.SidebarWidth = Math.Clamp(Data.SidebarWidth <= 0 ? 384 : Data.SidebarWidth, 330, 560);
+        if (Data.SidebarDockSide != "left" && Data.SidebarDockSide != "right")
+            Data.SidebarDockSide = "right";
+        if (Data.WindowShadeEdge is not ("top" or "bottom" or "left" or "right"))
+            Data.WindowShadeEdge = "top";
         EnsureDefaults();
     }
 
@@ -116,13 +134,27 @@ public sealed class PlayerSettingsService
         Data.ShortSeekSeconds = 5;
         Data.LongSeekSeconds = 30;
         Data.DoubleClickAction = "fullscreen";
+        Data.DoubleClickEnabled = true;
         Data.WheelAction = "volume";
+        Data.WheelEnabled = true;
         Data.AutoSkipIntro = false;
         Data.SubFontSize = 19.0;
         Data.SubTextColor = "#FDE68A";
         Data.SubBgOpacity = 0.80;
         Data.Shortcuts.Clear();
+        Data.DisabledShortcuts.Clear();
         EnsureDefaults();
+        Save();
+    }
+
+    public bool IsShortcutEnabled(string actionId) =>
+        Data.DisabledShortcuts == null || !Data.DisabledShortcuts.Contains(actionId);
+
+    public void SetShortcutEnabled(string actionId, bool enabled)
+    {
+        Data.DisabledShortcuts ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (enabled) Data.DisabledShortcuts.Remove(actionId);
+        else Data.DisabledShortcuts.Add(actionId);
         Save();
     }
 
@@ -175,6 +207,7 @@ public sealed class PlayerSettingsService
 
         foreach (var kv in Data.Shortcuts)
         {
+            if (!IsShortcutEnabled(kv.Key)) continue;
             if (string.Equals(kv.Value, combo, StringComparison.OrdinalIgnoreCase))
             {
                 actionId = kv.Key;

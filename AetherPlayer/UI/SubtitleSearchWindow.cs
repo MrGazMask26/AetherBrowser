@@ -184,7 +184,7 @@ public sealed class SubtitleSearchWindow : Window
         try
         {
             var bytes = await Http.GetByteArrayAsync(sub.DownloadUrl);
-            var outDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer", "subtitles");
+            var outDir = Path.Combine(PlayerPaths.UserDataDir, "subtitles");
             Directory.CreateDirectory(outDir);
             var safe = string.Concat(sub.Name.Where(c => !Path.GetInvalidFileNameChars().Contains(c)));
             var outPath = Path.Combine(outDir, safe);

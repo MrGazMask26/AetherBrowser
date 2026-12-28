@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -17,10 +17,10 @@
     <AssemblyTitle>Aether Pulse</AssemblyTitle>
     <RootNamespace>AetherPlayer</RootNamespace>
     <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
-    <Version>1.3.4</Version>
+    <Version>1.3.12</Version>
     <Product>Aether Pulse</Product>
     <Company>Aether</Company>
-    <Description>Aether Pulse — Native .NET 9 + LibVLC Obsidian Cinema &amp; Hi-Res Music Player</Description>
+    <Description>Aether Pulse â€” Native .NET 9 + LibVLC Obsidian Cinema &amp; Hi-Res Music Player</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
 using AetherPlayer.Core;
+using LibVLCSharp.Shared;
 
 namespace AetherPlayer;
 
@@ -22,10 +24,15 @@ public partial class App : Application
     private CancellationTokenSource? _pipeCts;
     public static ResumeDbService ResumeDb { get; private set; } = null!;
     public static PlayerSettingsService Settings { get; private set; } = null!;
+    public static Task<LibVLC?>? LibVlcWarmupTask { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var ver = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.3.9";
+        PlayerPaths.EnsureInitializedAndMigrated();
+        PulseLogger.StartSession(ver);
+        PulseLogger.Info("Startup", $"OnStartup args={e.Args.Length}");
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -38,30 +45,68 @@ public partial class App : Application
         };
 
         Win11Dwm.SetAppId();
-        PlayerLocalization.InitializeFromAetherBrowser();
-
         var req = ParseArgs(e.Args);
         _instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
         if (!isFirstInstance && TryForwardToRunningInstance(req))
         {
+            PulseLogger.Info("Startup", "Forwarded to existing instance via IPC");
             Shutdown(0);
             return;
         }
 
+        // Kick off heavy native LibVLC initialization in parallel with WPF window construction!
+        // Passing --no-lua --no-stats --no-media-library avoids scanning slow unused VLC modules.
+        LibVlcWarmupTask = Task.Run(() =>
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                LibVLCSharp.Shared.Core.Initialize();
+                var vlc = new LibVLC(
+                    "--vout=direct3d11",
+                    "--avcodec-hw=d3d11va",
+                    "--avcodec-fast",
+                    "--avcodec-threads=0",
+                    "--drop-late-frames",
+                    "--skip-frames",
+                    "--no-video-title-show",
+                    "--no-osd",
+                    "--no-snapshot-preview",
+                    "--no-lua",
+                    "--no-stats",
+                    "--no-media-library",
+                    "--plugins-cache",
+                    "--sub-autodetect-file",
+                    "--file-caching=250",
+                    "--network-caching=800");
+                PulseLogger.Info("LibVLC", $"Native warmup finished in {sw.ElapsedMilliseconds}ms");
+                return (LibVLC?)vlc;
+            }
+            catch (Exception ex)
+            {
+                PulseLogger.Error("LibVLC", "Native warmup failed", ex);
+                return null;
+            }
+        });
+
+        PlayerLocalization.InitializeFromAetherBrowser();
         Settings = new PlayerSettingsService();
         ResumeDb = new ResumeDbService();
         StartIpcListener();
+        PulseLogger.Info("Startup", "Services initialized, constructing MainWindow");
 
         var win = new MainWindow(req);
         MainWindow = win;
         win.Show();
+        PulseLogger.Info("Startup", "MainWindow.Show() returned");
     }
 
     public static void LogCrash(string context, Exception ex)
     {
+        PulseLogger.Error(context, "Unhandled exception", ex);
         try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
+            var dir = PlayerPaths.UserDataDir;
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "crash.log"),
                 $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{context}] {ex}\n{new string('-', 50)}\n");

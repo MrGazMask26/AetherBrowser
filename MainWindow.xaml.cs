@@ -222,9 +222,7 @@ public partial class MainWindow : Window
         _downloads.Items.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(() => { UpdateDownloadsTabBadge(); UpdateTaskbarDownloadProgress(); });
         _taskbarDlTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _taskbarDlTimer.Tick += (_, _) => UpdateTaskbarDownloadProgress();
-        App.ActivityLog.EntryAdded += OnActivityLogAdded;
-        foreach (var existing in App.ActivityLog.Snapshot())
-            RenderLogEntry(existing);
+        // ActivityLog is now viewed cleanly inside the dedicated DiagnosticsLogWindow (outside Media Center)
 
         // Omnibox Context Menu with "Yapıştır ve Git" (Paste & Go)
         var urlCtx = new ContextMenu();
@@ -2964,6 +2962,10 @@ public partial class MainWindow : Window
         mTaskMgr.Click += (_, _) => OpenTaskManager();
         mTools.Items.Add(mTaskMgr);
 
+        var mDiagLogs = new MenuItem { Header = "Sistem & Tanı Günlüğü Merkezi (Ctrl+Alt+L)" };
+        mDiagLogs.Click += (_, _) => OpenDiagnosticsLogWindow();
+        mTools.Items.Add(mDiagLogs);
+
         mTools.Items.Add(new Separator());
         var mBurn = new MenuItem { Header = "Bu Sitenin Verilerini Temizle" };
         mBurn.Click += async (_, _) => await tab.BurnCurrentSiteDataAsync();
@@ -3764,6 +3766,8 @@ public partial class MainWindow : Window
             OpenGxControl_Click(this, new RoutedEventArgs());
         else if (target.Equals("aether://ai", StringComparison.OrdinalIgnoreCase))
             OpenAi_Click(this, new RoutedEventArgs());
+        else if (target.Equals("aether://logs", StringComparison.OrdinalIgnoreCase))
+            OpenDiagnosticsLogWindow();
         else if (target.Equals("aether://downloads", StringComparison.OrdinalIgnoreCase))
         {
             MediaCenterPane.Visibility = Visibility.Visible;
@@ -5557,46 +5561,10 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------------
-    // v1-Exact 5-Category Media Center + Detachable Log Console
+    // v1-Exact 5-Category Media Center + Dedicated Diagnostics Log Window
     // ------------------------------------------------------------------
-    private Window? _logPopoutWindow;
-    private string _activeLogFilter = "ALL";
-
-    private void OnActivityLogAdded(ActivityLogEntry entry) =>
-        Dispatcher.BeginInvoke(() => RenderLogEntry(entry));
-
-    private void RenderLogEntry(ActivityLogEntry entry)
-    {
-        if (_activeLogFilter != "ALL")
-        {
-            bool match = _activeLogFilter == "ERR"
-                ? (entry.Level is "ERROR" or "WARN" || entry.Category == "ERR")
-                : string.Equals(entry.Category, _activeLogFilter, StringComparison.OrdinalIgnoreCase);
-            if (!match) return;
-        }
-        var colorHex = entry.Level switch
-        {
-            "SUCCESS" => "#4ADE80",
-            "WARN" => "#FBBF24",
-            "ERROR" => "#F87171",
-            _ => "#93C5FD"
-        };
-        var catColor = entry.Category switch
-        {
-            "MEDIA" or "DL" => "#C084FC",
-            "SHIELD" or "PRIVACY" => "#34D399",
-            "ERR" => "#F87171",
-            "TAB" or "NAV" => "#38BDF8",
-            _ => "#FBBF24"
-        };
-        var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 10.5, FontFamily = new FontFamily("Cascadia Code, Consolas, Segoe UI") };
-        tb.Inlines.Add(new System.Windows.Documents.Run($"[{entry.Time}] ") { Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#64748B")) });
-        tb.Inlines.Add(new System.Windows.Documents.Run($"[{entry.Category}] ") { Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(catColor)), FontWeight = FontWeights.Bold });
-        tb.Inlines.Add(new System.Windows.Documents.Run(entry.Message) { Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colorHex == "#F87171" ? "#FCA5A5" : "#E2E8F0")) });
-        MediaLogList.Items.Add(tb);
-        while (MediaLogList.Items.Count > 350) MediaLogList.Items.RemoveAt(0);
-        MediaLogList.ScrollIntoView(tb);
-    }
+    private void OpenDiagnosticsLogWindow() => OpenOrFocusWindow(() => new DiagnosticsLogWindow());
+    private void OpenDiagnosticsLog_Click(object sender, RoutedEventArgs e) => OpenDiagnosticsLogWindow();
 
     private void AppendMediaLog(string level, string message, string category = "UI") =>
         App.ActivityLog.Log(category, level, message);
@@ -5612,8 +5580,6 @@ public partial class MainWindow : Window
             MediaCenterPane.Width = Math.Clamp(d.MediaCenterWidth, 360, 680);
             MediaAutoOpenChk.IsChecked = d.MediaCenterAutoOpenOnDownload;
             MediaCompactCardsChk.IsChecked = d.MediaCenterCompactCards;
-            MediaShowLogDefaultChk.IsChecked = d.MediaCenterShowLog;
-            LogCollapseBtn.IsChecked = d.MediaCenterShowLog;
 
             // Sync Video Quality & Subtitle defaults
             for (int i = 0; i < VideoQualityCombo.Items.Count; i++)
@@ -5642,7 +5608,6 @@ public partial class MainWindow : Window
 
             HighlightFilterButtons(StreamFilterRow, _activeStreamFilter);
             HighlightFilterButtons(DownloadCategoryRow, _activeDownloadCategory);
-            HighlightFilterButtons(LogFilterRow, _activeLogFilter);
         }
         finally
         {
@@ -5691,79 +5656,8 @@ public partial class MainWindow : Window
         var d = App.Settings.Data;
         d.MediaCenterAutoOpenOnDownload = MediaAutoOpenChk.IsChecked == true;
         d.MediaCenterCompactCards = MediaCompactCardsChk.IsChecked == true;
-        d.MediaCenterShowLog = MediaShowLogDefaultChk.IsChecked == true;
         App.Settings.Save();
         RefreshCapturedMediaList();
-    }
-
-    private void LogFilterBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button b || b.Tag is not string tag) return;
-        _activeLogFilter = tag;
-        HighlightFilterButtons(LogFilterRow, _activeLogFilter);
-        MediaLogList.Items.Clear();
-        foreach (var entry in App.ActivityLog.Snapshot(tag))
-            RenderLogEntry(entry);
-    }
-
-    private void ExportMediaLog_Click(object sender, RoutedEventArgs e)
-    {
-        var sd = new Microsoft.Win32.SaveFileDialog { FileName = $"Aether_Debug_{DateTime.Now:yyyyMMdd_HHmm}.log", Filter = "Log Dosyası|*.log|Metin|*.txt" };
-        if (sd.ShowDialog() == true)
-        {
-            File.WriteAllText(sd.FileName, App.ActivityLog.ExportToText());
-            App.ActivityLog.Log("UI", "SUCCESS", $"Debug log dışa aktarıldı: {sd.FileName}");
-        }
-    }
-
-    private void LogCollapseBtn_Changed(object sender, RoutedEventArgs e)
-    {
-        if (LogConsoleContainer == null || LogCollapseBtn == null) return;
-        bool open = LogCollapseBtn.IsChecked == true;
-        LogCollapseBtn.Content = open ? "▾ Debug & İşlem Logu" : "▸ Debug & İşlem Logu";
-        if (_logPopoutWindow == null)
-        {
-            LogConsoleContainer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            if (LogFilterRow != null) LogFilterRow.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        }
-    }
-
-    private void LogPopoutBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (_logPopoutWindow != null)
-        {
-            _logPopoutWindow.Close();
-            return;
-        }
-        LogConsoleContainer.Child = null;
-        LogConsoleContainer.Visibility = Visibility.Collapsed;
-        LogPopoutBtn.Content = "↙ Geri Al";
-
-        var pop = new Window
-        {
-            Title = "Aether — Durum & Log Konsolu",
-            Width = 640, Height = 360,
-            Owner = this,
-            Background = (Brush)Application.Current.Resources["BgBrush"],
-            Foreground = Brushes.White,
-            Content = MediaLogList
-        };
-        pop.Closed += (_, _) =>
-        {
-            pop.Content = null;
-            LogConsoleContainer.Child = MediaLogList;
-            LogConsoleContainer.Visibility = LogCollapseBtn.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            LogPopoutBtn.Content = "↗ Pencere";
-            _logPopoutWindow = null;
-        };
-        _logPopoutWindow = pop;
-        pop.Show();
-    }
-
-    private void ClearMediaLog_Click(object sender, RoutedEventArgs e)
-    {
-        App.ActivityLog.Clear();
-        MediaLogList.Items.Clear();
     }
 
     private void UpdateDownloadsTabBadge()
@@ -8180,6 +8074,7 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("🕵", "Yeni Gizli Pencere", "Ctrl+Shift+N", "action", () => new MainWindow(isPrivate: true).Show()));
         items.Add(new PaletteItem("🕘", "Tarama Geçmişi", "Ctrl+H", "action", OpenHistoryWindow));
         items.Add(new PaletteItem("📥", "İndirmeler & Medya Merkezi", "Ctrl+J", "action", () => MediaCenterPane.Visibility = Visibility.Visible));
+        items.Add(new PaletteItem("📋", "Sistem & Tanı Günlüğü Merkezi", "Browser, Folio, Pulse & Çökme Logları (Ctrl+Alt+L)", "action", OpenDiagnosticsLogWindow));
         items.Add(new PaletteItem("📚", "Book Reader V2 (CBZ / PDF / EPUB / Novel)", "Ctrl+Shift+R", "action", () => new BookReaderV2Window { Owner = this }.Show()));
         items.Add(new PaletteItem("📑", "PDF Not Alma & Vurgulama Stüdyosu", "Fosforlu vurgulama, kalem, sayfa notları & PNG/MD", "action", () => OpenPdfAnnotator(ActiveTab?.CurrentUrl.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true ? ActiveTab.CurrentUrl : null)));
         items.Add(new PaletteItem("📡", "Yerel Ağ (QR / LAN) Sekme Paylaşımı (Bulutsuz)", "Aynı Wi-Fi'daki telefonla çift yönlü sekme paylaş", "action", OpenLanShareWindow));
@@ -9217,6 +9112,7 @@ public partial class MainWindow : Window
         {
             if (key == Key.C) { ToggleCompactMode(); return true; }
             if (key == Key.B) { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true; }
+            if (key == Key.L) { OpenDiagnosticsLogWindow(); return true; }
             return false;
         }
 
@@ -9514,7 +9410,7 @@ public partial class MainWindow : Window
             _gameDetector = null;
         }
         App.Favicons.FaviconLoaded -= OnFaviconLoaded;
-        App.ActivityLog.EntryAdded -= OnActivityLogAdded;
+        // DiagnosticsLogWindow unsubscribes from App.ActivityLog on its own Closed event
         App.OpenWindows.Remove(this);
 
         if (!IsPrivate)

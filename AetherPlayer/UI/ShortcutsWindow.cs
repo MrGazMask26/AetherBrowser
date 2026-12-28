@@ -18,10 +18,13 @@ public sealed class ShortcutsWindow : Window
     private readonly PlayerSettingsService _settings;
     private readonly Func<ModifierKeys, Key, string?>? _onTestShortcut;
     private readonly Dictionary<string, Button> _keyButtons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CheckBox> _enableChecks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TextBlock> _rowLabels = new(StringComparer.OrdinalIgnoreCase);
     private readonly TextBlock _conflictText;
     private readonly ScrollViewer _scroll;
     private readonly Border _focusAnchor;
     private string? _recordingActionId;
+    private bool _suppressCheckEvents;
 
     public ShortcutsWindow(Window owner, PlayerSettingsService settings, Func<ModifierKeys, Key, string?>? onTestShortcut = null)
     {
@@ -111,14 +114,34 @@ public sealed class ShortcutsWindow : Window
         mouseGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         mouseGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var dblBox = MakeLabeledCombo("Çift Tık Eylemi",
+        var dblBox = MakeToggleableCombo("Çift Tık Eylemi",
             [("fullscreen", "Tam Ekran"), ("play_pause", "Oynat / Duraklat")],
             _settings.Data.DoubleClickAction,
-            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); KeepFocusInside(); }, out var dblCb);
-        var wheelBox = MakeLabeledCombo("Fare Tekerleği",
+            _settings.Data.DoubleClickEnabled,
+            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); KeepFocusInside(); },
+            en =>
+            {
+                _settings.Data.DoubleClickEnabled = en;
+                _settings.Save();
+                _conflictText!.Text = en ? "✓ Çift tık kontrolü etkinleştirildi." : "⏸ Çift tık kontrolü devre dışı bırakıldı.";
+                _conflictText.Foreground = en ? new SolidColorBrush(Color.FromRgb(52, 211, 153)) : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                KeepFocusInside();
+            }, out var dblCb, out var dblChk);
+
+        var wheelBox = MakeToggleableCombo("Fare Tekerleği",
             [("volume", "Ses Seviyesi"), ("seek", "Zaman Çizelgesi Sar")],
             _settings.Data.WheelAction,
-            v => { _settings.Data.WheelAction = v; _settings.Save(); KeepFocusInside(); }, out var wheelCb);
+            _settings.Data.WheelEnabled,
+            v => { _settings.Data.WheelAction = v; _settings.Save(); KeepFocusInside(); },
+            en =>
+            {
+                _settings.Data.WheelEnabled = en;
+                _settings.Save();
+                _conflictText!.Text = en ? "✓ Fare tekerleği kontrolü etkinleştirildi." : "⏸ Fare tekerleği kontrolü devre dışı bırakıldı.";
+                _conflictText.Foreground = en ? new SolidColorBrush(Color.FromRgb(52, 211, 153)) : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                KeepFocusInside();
+            }, out var wheelCb, out var wheelChk);
+
         var seekBox = MakeLabeledCombo("Kısa Sarma Süresi",
             [("3", "±3 saniye"), ("5", "±5 saniye"), ("10", "±10 saniye")],
             _settings.Data.ShortSeekSeconds.ToString(),
@@ -137,7 +160,7 @@ public sealed class ShortcutsWindow : Window
             IsChecked = _settings.Data.AutoSkipIntro,
             Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
             FontSize = 12,
-            Margin = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 12, 0, 0),
             Cursor = Cursors.Hand,
             Focusable = false
         };
@@ -146,6 +169,8 @@ public sealed class ShortcutsWindow : Window
 
         resetBtn.Click += (_, _) =>
         {
+            dblChk.IsChecked = true;
+            wheelChk.IsChecked = true;
             dblCb.SelectedIndex = 0;
             wheelCb.SelectedIndex = 0;
             seekCb.SelectedIndex = 1;
@@ -181,6 +206,8 @@ public sealed class ShortcutsWindow : Window
         foreach (var def in PlayerSettingsService.Definitions)
         {
             var actionId = def.ActionId;
+            var actionLabel = def.Label;
+            bool isEnabled = _settings.IsShortcutEnabled(actionId);
             var rowBorder = new Border
             {
                 Background = new SolidColorBrush(Color.FromRgb(18, 18, 26)),
@@ -191,12 +218,25 @@ public sealed class ShortcutsWindow : Window
                 Margin = new Thickness(0, 0, 4, 6)
             };
             var row = new DockPanel();
+
+            var chk = new CheckBox
+            {
+                IsChecked = isEnabled,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                Cursor = Cursors.Hand,
+                Focusable = false,
+                ToolTip = "Kısayolu etkinleştir / devre dışı bırak"
+            };
+            DockPanel.SetDock(chk, Dock.Left);
+
             var lbl = new TextBlock
             {
-                Text = def.Label,
+                Text = actionLabel,
                 FontSize = 12.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = isEnabled ? 1.0 : 0.42
             };
             DockPanel.SetDock(lbl, Dock.Left);
 
@@ -206,15 +246,42 @@ public sealed class ShortcutsWindow : Window
                 MinWidth = 128,
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 12,
-                Content = PlayerSettingsService.PrettyCombo(_settings.GetCombo(actionId)),
+                Content = isEnabled ? PlayerSettingsService.PrettyCombo(_settings.GetCombo(actionId)) : "Kapalı",
                 HorizontalAlignment = HorizontalAlignment.Right,
+                IsEnabled = isEnabled,
+                Opacity = isEnabled ? 1.0 : 0.45,
                 Focusable = false
             };
             keyBtn.Click += (_, _) => BeginRecording(actionId);
+
+            void OnToggle(bool nowEnabled)
+            {
+                if (_suppressCheckEvents) return;
+                if (!nowEnabled && _recordingActionId == actionId) _recordingActionId = null;
+                _settings.SetShortcutEnabled(actionId, nowEnabled);
+                lbl.Opacity = nowEnabled ? 1.0 : 0.42;
+                keyBtn.IsEnabled = nowEnabled;
+                keyBtn.Opacity = nowEnabled ? 1.0 : 0.45;
+                keyBtn.Content = nowEnabled ? PlayerSettingsService.PrettyCombo(_settings.GetCombo(actionId)) : "Kapalı";
+                keyBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
+                _conflictText.Text = nowEnabled
+                    ? $"✓ '{actionLabel}' kısayolu etkinleştirildi ({PlayerSettingsService.PrettyCombo(_settings.GetCombo(actionId))})."
+                    : $"⏸ '{actionLabel}' kısayolu devre dışı bırakıldı.";
+                _conflictText.Foreground = nowEnabled
+                    ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                    : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                KeepFocusInside();
+            }
+            chk.Checked += (_, _) => OnToggle(true);
+            chk.Unchecked += (_, _) => OnToggle(false);
+
+            _enableChecks[actionId] = chk;
+            _rowLabels[actionId] = lbl;
             _keyButtons[actionId] = keyBtn;
             DockPanel.SetDock(keyBtn, Dock.Right);
 
             row.Children.Add(keyBtn);
+            row.Children.Add(chk);
             row.Children.Add(lbl);
             rowBorder.Child = row;
             listPanel.Children.Add(rowBorder);
@@ -319,6 +386,7 @@ public sealed class ShortcutsWindow : Window
 
         var conflict = _settings.Data.Shortcuts
             .FirstOrDefault(kv => !kv.Key.Equals(_recordingActionId, StringComparison.OrdinalIgnoreCase)
+                                  && _settings.IsShortcutEnabled(kv.Key)
                                   && kv.Value.Equals(combo, StringComparison.OrdinalIgnoreCase));
 
         _settings.Data.Shortcuts[_recordingActionId] = combo;
@@ -342,11 +410,80 @@ public sealed class ShortcutsWindow : Window
 
     private void RefreshAllButtons()
     {
-        foreach (var kv in _keyButtons)
+        _suppressCheckEvents = true;
+        try
         {
-            kv.Value.Content = PlayerSettingsService.PrettyCombo(_settings.GetCombo(kv.Key));
-            kv.Value.BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
+            foreach (var kv in _keyButtons)
+            {
+                bool enabled = _settings.IsShortcutEnabled(kv.Key);
+                kv.Value.Content = enabled ? PlayerSettingsService.PrettyCombo(_settings.GetCombo(kv.Key)) : "Kapalı";
+                kv.Value.IsEnabled = enabled;
+                kv.Value.Opacity = enabled ? 1.0 : 0.45;
+                kv.Value.BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
+                if (_enableChecks.TryGetValue(kv.Key, out var chk)) chk.IsChecked = enabled;
+                if (_rowLabels.TryGetValue(kv.Key, out var lbl)) lbl.Opacity = enabled ? 1.0 : 0.42;
+            }
         }
+        finally { _suppressCheckEvents = false; }
+    }
+
+    private static StackPanel MakeToggleableCombo(
+        string title,
+        (string Val, string Label)[] options,
+        string current,
+        bool isEnabled,
+        Action<string> onChanged,
+        Action<bool> onToggled,
+        out ComboBox combo,
+        out CheckBox checkBox)
+    {
+        var sp = new StackPanel { Margin = new Thickness(0, 0, 10, 0) };
+        var chk = new CheckBox
+        {
+            Content = title,
+            IsChecked = isEnabled,
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(186, 198, 218)),
+            Margin = new Thickness(0, 0, 0, 6),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+            ToolTip = $"{title} kontrolünü aç / kapat"
+        };
+        var cb = new ComboBox
+        {
+            FontSize = 12,
+            IsEnabled = isEnabled,
+            Opacity = isEnabled ? 1.0 : 0.42
+        };
+        int selIdx = 0;
+        for (int i = 0; i < options.Length; i++)
+        {
+            cb.Items.Add(new ComboBoxItem { Tag = options[i].Val, Content = options[i].Label });
+            if (options[i].Val.Equals(current, StringComparison.OrdinalIgnoreCase)) selIdx = i;
+        }
+        cb.SelectedIndex = selIdx;
+        cb.SelectionChanged += (_, _) =>
+        {
+            if (cb.SelectedItem is ComboBoxItem ci && ci.Tag is string v)
+                onChanged(v);
+        };
+        chk.Checked += (_, _) =>
+        {
+            cb.IsEnabled = true;
+            cb.Opacity = 1.0;
+            onToggled(true);
+        };
+        chk.Unchecked += (_, _) =>
+        {
+            cb.IsEnabled = false;
+            cb.Opacity = 0.42;
+            onToggled(false);
+        };
+        combo = cb;
+        checkBox = chk;
+        sp.Children.Add(chk);
+        sp.Children.Add(cb);
+        return sp;
     }
 
     private static StackPanel MakeLabeledCombo(string title, (string Val, string Label)[] options, string current, Action<string> onChanged, out ComboBox combo)

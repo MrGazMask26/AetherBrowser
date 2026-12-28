@@ -64,6 +64,9 @@ public sealed class BookReaderStoreData
     public Dictionary<string, BookProgressRecord> Books { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<BookBookmarkRecord>> Bookmarks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<BookHighlightRecord>> Highlights { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> FavoriteBooks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public double PageBrightness { get; set; } = 1.0; // 0.45..1.0 night dimmer for white scans/PDFs
+    public string LastSeenFolioVersion { get; set; } = "";
     public string PreferredMode { get; set; } = nameof(BookReadingMode.Webtoon);
     public double PreferredZoom { get; set; } = 1.0;
     public double AutoScrollSpeed { get; set; } = 3.0;
@@ -920,6 +923,10 @@ public static class BookReaderEngine
                     data.Highlights = data.Highlights != null
                         ? new Dictionary<string, List<BookHighlightRecord>>(data.Highlights, StringComparer.OrdinalIgnoreCase)
                         : new Dictionary<string, List<BookHighlightRecord>>(StringComparer.OrdinalIgnoreCase);
+                    data.FavoriteBooks = data.FavoriteBooks != null
+                        ? new HashSet<string>(data.FavoriteBooks, StringComparer.OrdinalIgnoreCase)
+                        : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    data.PageBrightness = Math.Clamp(data.PageBrightness <= 0 ? 1.0 : data.PageBrightness, 0.45, 1.0);
                     if (wasPlain) SaveStore(data); // Auto-upgrade legacy plaintext progress file
                     try { if (File.Exists(LegacyProgressPath)) File.Delete(LegacyProgressPath); } catch { }
                     return data;
