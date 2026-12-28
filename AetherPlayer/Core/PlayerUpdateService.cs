@@ -14,7 +14,7 @@ public sealed record PlayerReleaseInfo(string VersionTag, string Title, string D
 public sealed record PlayerStagedUpdate(string VersionTag, string StageDir, string VerifiedVersion);
 
 /// <summary>
-/// Setup-less GitHub Releases In-Place Auto-Updater for Aether Media Player:
+/// Setup-less GitHub Releases In-Place Auto-Updater for Aether Pulse:
 /// - Conditional ETag (If-None-Match -> 304 Not Modified) polling on MrGazMask26/AetherBrowser player-latest release.
 /// - Background download &amp; extraction into %LOCALAPPDATA%\AetherPlayer\updater\stage\ with Zip-Slip &amp; FileVersion verification.
 /// - Atomic robocopy swap with automatic rollback backup and seamless relaunch.
@@ -234,28 +234,37 @@ public static class PlayerUpdateService
                 ? $"\"{resumeFilePath}\" --start={(int)Math.Max(0, resumeSec)}"
                 : "";
 
+            var logPath = Path.Combine(UpdaterDir, "last_update.log");
             var sb = new StringBuilder();
             sb.AppendLine("@echo off");
+            sb.AppendLine("chcp 65001 >nul");
             sb.AppendLine("setlocal enabledelayedexpansion");
             sb.AppendLine($"set \"STAGE={stageDir}\"");
             sb.AppendLine($"set \"DEST={installDir}\"");
             sb.AppendLine($"set \"BACKUP={backupDir}\"");
+            sb.AppendLine($"set \"LOG={logPath}\"");
+            sb.AppendLine($"echo [%DATE% %TIME%] Starting Aether Pulse update to {staged.VersionTag} > \"%LOG%\"");
             sb.AppendLine("set /a TRIES=0");
-            sb.AppendLine(":wait_pid");
-            sb.AppendLine($"tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL");
+            sb.AppendLine(":wait_all");
+            sb.AppendLine("tasklist /FI \"IMAGENAME eq AetherPlayer.exe\" /NH 2>NUL | find /I \"AetherPlayer.exe\" >NUL");
             sb.AppendLine("if not errorlevel 1 (");
             sb.AppendLine("  set /a TRIES+=1");
-            sb.AppendLine("  if !TRIES! GEQ 50 goto do_swap");
-            sb.AppendLine("  ping -n 1 -w 200 127.0.0.1 >NUL");
-            sb.AppendLine("  goto wait_pid");
+            sb.AppendLine("  if !TRIES! GEQ 60 goto still_running");
+            sb.AppendLine("  ping -n 2 127.0.0.1 >NUL");
+            sb.AppendLine("  goto wait_all");
             sb.AppendLine(")");
+            sb.AppendLine("ping -n 2 127.0.0.1 >NUL");
+            sb.AppendLine("goto do_swap");
+            sb.AppendLine(":still_running");
+            sb.AppendLine("echo [%DATE% %TIME%] ABORT: AetherPlayer.exe still running; install left untouched. >> \"%LOG%\"");
+            sb.AppendLine("del \"%~f0\" >NUL 2>&1");
+            sb.AppendLine("exit /b 2");
             sb.AppendLine(":do_swap");
-            sb.AppendLine("ping -n 1 -w 300 127.0.0.1 >NUL");
             sb.AppendLine("if exist \"%BACKUP%\" rmdir /S /Q \"%BACKUP%\" >NUL 2>&1");
             sb.AppendLine("mkdir \"%BACKUP%\" >NUL 2>&1");
             sb.AppendLine("if exist \"%DEST%\\AetherPlayer.exe\" copy /Y \"%DEST%\\AetherPlayer.exe\" \"%BACKUP%\\\" >NUL 2>&1");
             sb.AppendLine("if exist \"%DEST%\\AetherPlayer.dll\" copy /Y \"%DEST%\\AetherPlayer.dll\" \"%BACKUP%\\\" >NUL 2>&1");
-            sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /IS /IT /R:8 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >NUL");
+            sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /IS /IT /R:15 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
             sb.AppendLine("if errorlevel 8 goto rollback");
             sb.AppendLine("rmdir /S /Q \"%STAGE%\" >NUL 2>&1");
             sb.AppendLine("rmdir /S /Q \"%BACKUP%\" >NUL 2>&1");

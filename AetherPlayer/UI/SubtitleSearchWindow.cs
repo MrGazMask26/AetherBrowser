@@ -39,7 +39,7 @@ public sealed class SubtitleSearchWindow : Window
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
         ResizeMode = ResizeMode.NoResize;
         Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(this);
-        PreviewMouseWheel += (_, me) => me.Handled = false;
+        MouseWheel += (_, me) => me.Handled = true;
 
         var root = new DockPanel { Margin = new Thickness(18) };
 
@@ -186,11 +186,18 @@ public sealed class SubtitleSearchWindow : Window
             var bytes = await Http.GetByteArrayAsync(sub.DownloadUrl);
             var outDir = Path.Combine(PlayerPaths.UserDataDir, "subtitles");
             Directory.CreateDirectory(outDir);
-            var safe = string.Concat(sub.Name.Where(c => !Path.GetInvalidFileNameChars().Contains(c)));
+            var safe = string.Concat(sub.Name.Where(c => !Path.GetInvalidFileNameChars().Contains(c))).Trim();
+            bool isGz = bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B;
+            if (isGz && safe.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+                safe = safe[..^3];
+            if (string.IsNullOrWhiteSpace(safe))
+                safe = $"subtitle_{DateTime.Now:HHmmss}.srt";
+            else if (!EpisodeDetector.IsSubtitleFile(safe))
+                safe += ".srt";
             var outPath = Path.Combine(outDir, safe);
 
             // OpenSubtitles .gz decompression
-            if (bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B)
+            if (isGz)
             {
                 using var ms = new MemoryStream(bytes);
                 using var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Decompress);

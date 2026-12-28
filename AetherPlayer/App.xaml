@@ -16,18 +16,24 @@
             <SolidColorBrush x:Key="TextMutedBrush" Color="#94A3B8"/>
 
             <LinearGradientBrush x:Key="CinemaTrackGradient" StartPoint="0,0" EndPoint="1,0">
-                <GradientStop Color="#8B5CF6" Offset="0"/>
-                <GradientStop Color="#C084FC" Offset="0.62"/>
+                <GradientStop Color="#7C3AED" Offset="0"/>
+                <GradientStop Color="#A855F7" Offset="0.55"/>
                 <GradientStop Color="#F97316" Offset="1"/>
             </LinearGradientBrush>
 
             <LinearGradientBrush x:Key="CinemaTrackGradientVert" StartPoint="0,1" EndPoint="0,0">
-                <GradientStop Color="#8B5CF6" Offset="0"/>
-                <GradientStop Color="#C084FC" Offset="0.62"/>
+                <GradientStop Color="#7C3AED" Offset="0"/>
+                <GradientStop Color="#A855F7" Offset="0.55"/>
                 <GradientStop Color="#F97316" Offset="1"/>
             </LinearGradientBrush>
 
-            <!-- Vertical Gradient Slider for Left / Right WindowShade Bar Mode -->
+            <LinearGradientBrush x:Key="CinemaTrackGradientVertTopDown" StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#7C3AED" Offset="0"/>
+                <GradientStop Color="#A855F7" Offset="0.55"/>
+                <GradientStop Color="#F97316" Offset="1"/>
+            </LinearGradientBrush>
+
+            <!-- Vertical Volume Slider for Left / Right WindowShade Bar Mode (0 at bottom -> 200 at top, orange on >100% boost) -->
             <Style x:Key="VerticalShadeSlider" TargetType="Slider">
                 <Setter Property="Orientation" Value="Vertical"/>
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
@@ -35,41 +41,127 @@
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Focusable" Value="False"/>
                 <Setter Property="IsMoveToPointEnabled" Value="True"/>
+                <Setter Property="Foreground" Value="#C084FC"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
                             <Grid Width="22" Background="Transparent" HorizontalAlignment="Center">
                                 <Border x:Name="VTrackBg" Width="4" CornerRadius="2" HorizontalAlignment="Center"
-                                        Background="#30FFFFFF"/>
+                                        Background="#30FFFFFF" IsHitTestVisible="False"/>
+                                <!-- 100% normal volume midpoint reference tick -->
+                                <Border Width="10" Height="1.5" CornerRadius="0.75" Background="#55FFFFFF"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                                 <Track x:Name="PART_Track" HorizontalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
-                                        <RepeatButton x:Name="VDecreaseFill" Width="4" Command="Slider.DecreaseLarge" Focusable="False" HorizontalAlignment="Center">
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="22" HorizontalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Width="{TemplateBinding Width}"
-                                                            CornerRadius="0,0,3,3"
-                                                            Background="{StaticResource CinemaTrackGradientVert}"
-                                                            HorizontalAlignment="Center"/>
+                                                    <Grid Width="22" Background="Transparent">
+                                                        <Border x:Name="VFill" Width="4" Margin="0,-5,0,0"
+                                                                CornerRadius="0,0,2,2"
+                                                                Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
+                                                                HorizontalAlignment="Center"/>
+                                                    </Grid>
+                                                    <ControlTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                            <Setter TargetName="VFill" Property="Width" Value="6"/>
+                                                            <Setter TargetName="VFill" Property="CornerRadius" Value="0,0,3,3"/>
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.DecreaseRepeatButton>
                                     <Track.IncreaseRepeatButton>
-                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Width="22" HorizontalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Width="16" Background="Transparent"/>
+                                                    <Border Width="22" Background="Transparent"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.IncreaseRepeatButton>
                                     <Track.Thumb>
-                                        <Thumb x:Name="VThumb" Width="12" Height="12" Focusable="False">
+                                        <Thumb x:Name="VThumb" Width="10" Height="10" Focusable="False">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
-                                                    <Grid>
-                                                        <Ellipse Fill="#44C084FC"/>
-                                                        <Ellipse Width="9" Height="9" Fill="#FFFFFF"
+                                                    <Grid Margin="-2">
+                                                        <Ellipse x:Name="VGlow" Width="14" Height="14" Fill="#44C084FC"/>
+                                                        <Ellipse x:Name="VCore" Width="10" Height="10" Fill="#FFFFFF"
+                                                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
+                                                                 StrokeThickness="1.5"/>
+                                                    </Grid>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="VTrackBg" Property="Width" Value="6"/>
+                                    <Setter TargetName="VTrackBg" Property="CornerRadius" Value="3"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Vertical Top-Down Seek Slider for Left / Right WindowShade Bar Mode (00:00 at Top -> Total at Bottom!) -->
+            <Style x:Key="VerticalShadeSeekSlider" TargetType="Slider">
+                <Setter Property="Orientation" Value="Vertical"/>
+                <Setter Property="IsDirectionReversed" Value="True"/>
+                <Setter Property="SnapsToDevicePixels" Value="True"/>
+                <Setter Property="UseLayoutRounding" Value="True"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Slider">
+                            <Grid Width="22" Background="Transparent" HorizontalAlignment="Center">
+                                <Border x:Name="VTrackBg" Width="4" CornerRadius="2" HorizontalAlignment="Center"
+                                        Background="#33FFFFFF" IsHitTestVisible="False"/>
+                                <Track x:Name="PART_Track" HorizontalAlignment="Center" IsDirectionReversed="True">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="22" HorizontalAlignment="Center">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Grid Width="22" Background="Transparent">
+                                                        <Grid x:Name="VFill" Width="4" Margin="0,0,0,-5"
+                                                              ClipToBounds="True" HorizontalAlignment="Center">
+                                                            <Rectangle RadiusX="2.5" RadiusY="2.5"
+                                                                       VerticalAlignment="Top"
+                                                                       HorizontalAlignment="Stretch"
+                                                                       Height="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=Slider}}"
+                                                                       Fill="{StaticResource CinemaTrackGradientVertTopDown}"/>
+                                                        </Grid>
+                                                    </Grid>
+                                                    <ControlTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                            <Setter TargetName="VFill" Property="Width" Value="6"/>
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Width="22" HorizontalAlignment="Center">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Border Width="22" Background="Transparent"/>
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.IncreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb x:Name="VThumb" Width="10" Height="10" Focusable="False">
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Grid Margin="-3">
+                                                        <Ellipse Width="15" Height="15" Fill="#4AC084FC"/>
+                                                        <Ellipse Width="10" Height="10" Fill="#FFFFFF"
                                                                  Stroke="#C084FC" StrokeThickness="1.5"/>
                                                     </Grid>
                                                 </ControlTemplate>
@@ -82,9 +174,6 @@
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="VTrackBg" Property="Width" Value="6"/>
                                     <Setter TargetName="VTrackBg" Property="CornerRadius" Value="3"/>
-                                    <Setter TargetName="VDecreaseFill" Property="Width" Value="6"/>
-                                    <Setter TargetName="VThumb" Property="Width" Value="14"/>
-                                    <Setter TargetName="VThumb" Property="Height" Value="14"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -92,7 +181,7 @@
                 </Setter>
             </Style>
 
-            <!-- Custom Modern Cinema Seek Slider (4px -> 6px hover track + matching gradient fill + glowing thumb) -->
+            <!-- Custom Modern Cinema Seek Slider (Zero-gap fill under thumb core, full 22px hit area, 4px -> 6px hover) -->
             <Style x:Key="CinemaSeekSlider" TargetType="Slider">
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
                 <Setter Property="UseLayoutRounding" Value="True"/>
@@ -103,38 +192,58 @@
                         <ControlTemplate TargetType="Slider">
                             <Grid x:Name="Root" Height="22" Background="Transparent">
                                 <Border x:Name="TrackBg" Height="4" CornerRadius="2" VerticalAlignment="Center"
-                                        Background="#33FFFFFF"/>
+                                        Background="#33FFFFFF" IsHitTestVisible="False"/>
                                 <Track x:Name="PART_Track" VerticalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
-                                        <RepeatButton x:Name="DecreaseFill" Height="4" Command="Slider.DecreaseLarge" Focusable="False" VerticalAlignment="Center">
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Height="22" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="{TemplateBinding Height}"
-                                                            CornerRadius="3,0,0,3"
-                                                            Background="{StaticResource CinemaTrackGradient}"
-                                                            VerticalAlignment="Center"/>
+                                                    <Grid Height="22" Background="Transparent">
+                                                        <Grid x:Name="FillBar" Height="4" Margin="0,0,-5,0"
+                                                              ClipToBounds="True" VerticalAlignment="Center">
+                                                            <Rectangle RadiusX="2.5" RadiusY="2.5"
+                                                                       HorizontalAlignment="Left"
+                                                                       VerticalAlignment="Stretch"
+                                                                       Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Slider}}"
+                                                                       Fill="{StaticResource CinemaTrackGradient}"/>
+                                                        </Grid>
+                                                    </Grid>
+                                                    <ControlTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                            <Setter TargetName="FillBar" Property="Height" Value="6"/>
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.DecreaseRepeatButton>
                                     <Track.IncreaseRepeatButton>
-                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Height="22" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="18" Background="Transparent"/>
+                                                    <Border Height="22" Background="Transparent"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.IncreaseRepeatButton>
                                     <Track.Thumb>
-                                        <Thumb x:Name="Thumb" Width="14" Height="14" Focusable="False">
+                                        <!-- Fixed 10px layout width so thumb center is always strictly [5 .. ActualWidth - 5]; halo overflows cleanly via negative margin! -->
+                                        <Thumb x:Name="Thumb" Width="10" Height="10" Focusable="False">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
-                                                    <Grid>
-                                                        <Ellipse x:Name="ThumbGlow" Fill="#44C084FC" Opacity="0.85"/>
+                                                    <Grid Margin="-4">
+                                                        <Ellipse x:Name="ThumbGlow" Width="16" Height="16" Fill="#4AC084FC" Opacity="0.9"/>
                                                         <Ellipse x:Name="ThumbCore" Width="10" Height="10" Fill="#FFFFFF"
-                                                                 Stroke="#C084FC" StrokeThickness="1.5"/>
+                                                                 Stroke="#C084FC" StrokeThickness="1.6"/>
                                                     </Grid>
+                                                    <ControlTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                            <Setter TargetName="ThumbGlow" Property="Width" Value="18"/>
+                                                            <Setter TargetName="ThumbGlow" Property="Height" Value="18"/>
+                                                            <Setter TargetName="ThumbCore" Property="Width" Value="12"/>
+                                                            <Setter TargetName="ThumbCore" Property="Height" Value="12"/>
+                                                        </DataTrigger>
+                                                    </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Thumb.Template>
                                         </Thumb>
@@ -145,9 +254,6 @@
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="TrackBg" Property="Height" Value="6"/>
                                     <Setter TargetName="TrackBg" Property="CornerRadius" Value="3"/>
-                                    <Setter TargetName="DecreaseFill" Property="Height" Value="6"/>
-                                    <Setter TargetName="Thumb" Property="Width" Value="16"/>
-                                    <Setter TargetName="Thumb" Property="Height" Value="16"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -155,34 +261,41 @@
                 </Setter>
             </Style>
 
-            <!-- Custom Modern Volume Slider (turns warm orange when boosted >100%) -->
+            <!-- Custom Modern Volume Slider (1-click jump, seamless fill, 100% midpoint notch, warm orange >100% boost) -->
             <Style x:Key="CinemaVolumeSlider" TargetType="Slider">
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
+                <Setter Property="UseLayoutRounding" Value="True"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Focusable" Value="False"/>
+                <Setter Property="IsMoveToPointEnabled" Value="True"/>
                 <Setter Property="Foreground" Value="#C084FC"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
                             <Grid Height="18" Background="Transparent">
-                                <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="#2BFFFFFF"/>
+                                <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="#2BFFFFFF" IsHitTestVisible="False"/>
+                                <!-- Subtle 100% Normal Volume Reference Notch (midpoint of 0..200) -->
+                                <Border Width="1.5" Height="8" CornerRadius="0.75" Background="#55FFFFFF"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                                 <Track x:Name="PART_Track" VerticalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
-                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Height="18" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="4" CornerRadius="2,0,0,2"
-                                                            Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                            VerticalAlignment="Center"/>
+                                                    <Grid Height="18" Background="Transparent">
+                                                        <Border Height="4" Margin="0,0,-5,0" CornerRadius="2,0,0,2"
+                                                                Background="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}"
+                                                                VerticalAlignment="Center"/>
+                                                    </Grid>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.DecreaseRepeatButton>
                                     <Track.IncreaseRepeatButton>
-                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Height="18" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="14" Background="Transparent"/>
+                                                    <Border Height="18" Background="Transparent"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
@@ -372,31 +485,35 @@
                 </Style.Triggers>
             </Style>
 
-            <!-- Global Dark Obsidian Slider (fixes ugly white default sliders in Studio EQ & Color controls) -->
+            <!-- Global Dark Obsidian Slider (1-click jump, seamless fill, 0 dB center notch for Studio EQ & Color controls) -->
             <Style TargetType="Slider">
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
+                <Setter Property="UseLayoutRounding" Value="True"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Focusable" Value="False"/>
+                <Setter Property="IsMoveToPointEnabled" Value="True"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
-                            <Grid x:Name="Root" Background="Transparent">
-                                <Border x:Name="TrackBg" Height="4" CornerRadius="2" VerticalAlignment="Center" Background="#2BFFFFFF"/>
+                            <Grid x:Name="Root" Height="18" Background="Transparent">
+                                <Border x:Name="TrackBg" Height="4" CornerRadius="2" VerticalAlignment="Center" Background="#2BFFFFFF" IsHitTestVisible="False"/>
                                 <Track x:Name="PART_Track" VerticalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
-                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Height="18" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="4" CornerRadius="2,0,0,2" Background="{StaticResource AccentBrightBrush}" VerticalAlignment="Center"/>
+                                                    <Grid Height="18" Background="Transparent">
+                                                        <Border Height="4" Margin="0,0,-5,0" CornerRadius="2,0,0,2" Background="{StaticResource AccentBrightBrush}" VerticalAlignment="Center"/>
+                                                    </Grid>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.DecreaseRepeatButton>
                                     <Track.IncreaseRepeatButton>
-                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Height="18" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="14" Background="Transparent"/>
+                                                    <Border Height="18" Background="Transparent"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
@@ -421,22 +538,27 @@
                             <Setter.Value>
                                 <ControlTemplate TargetType="Slider">
                                     <Grid Background="Transparent" Width="20">
-                                        <Border Width="4" CornerRadius="2" HorizontalAlignment="Center" Background="#2BFFFFFF"/>
+                                        <Border Width="4" CornerRadius="2" HorizontalAlignment="Center" Background="#2BFFFFFF" IsHitTestVisible="False"/>
+                                        <!-- 0 dB center reference tick for 10-band Graphic EQ -->
+                                        <Border Width="11" Height="1.5" CornerRadius="0.75" Background="#55FFFFFF"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                                         <Track x:Name="PART_Track" HorizontalAlignment="Center">
                                             <Track.DecreaseRepeatButton>
-                                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="20" HorizontalAlignment="Center">
                                                     <RepeatButton.Template>
                                                         <ControlTemplate TargetType="RepeatButton">
-                                                            <Border Width="4" CornerRadius="0,0,2,2" Background="{StaticResource AccentBrightBrush}" HorizontalAlignment="Center"/>
+                                                            <Grid Width="20" Background="Transparent">
+                                                                <Border Width="4" Margin="0,-5,0,0" CornerRadius="0,0,2,2" Background="{StaticResource AccentBrightBrush}" HorizontalAlignment="Center"/>
+                                                            </Grid>
                                                         </ControlTemplate>
                                                     </RepeatButton.Template>
                                                 </RepeatButton>
                                             </Track.DecreaseRepeatButton>
                                             <Track.IncreaseRepeatButton>
-                                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Width="20" HorizontalAlignment="Center">
                                                     <RepeatButton.Template>
                                                         <ControlTemplate TargetType="RepeatButton">
-                                                            <Border Width="14" Background="Transparent"/>
+                                                            <Border Width="20" Background="Transparent"/>
                                                         </ControlTemplate>
                                                     </RepeatButton.Template>
                                                 </RepeatButton>

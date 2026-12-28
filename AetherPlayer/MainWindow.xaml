@@ -484,12 +484,12 @@
                     </Border.RenderTransform>
                     <StackPanel>
                         <!-- Custom Gradient Cinema Timeline with A-B Range + Chapter Markers -->
-                        <Grid Height="20" Margin="0,0,0,4">
-                            <Canvas x:Name="AbRangeCanvas" IsHitTestVisible="False" VerticalAlignment="Center" Height="10" Panel.ZIndex="1"/>
-                            <Canvas x:Name="ChapterMarkersCanvas" IsHitTestVisible="False" VerticalAlignment="Center" Height="6" Panel.ZIndex="2"/>
+                        <Grid Height="22" Margin="0,0,0,4" SizeChanged="TimelineHostGrid_SizeChanged">
+                            <Canvas x:Name="ChapterMarkersCanvas" IsHitTestVisible="False" VerticalAlignment="Center" Height="10" Panel.ZIndex="0"/>
+                            <Canvas x:Name="AbRangeCanvas" IsHitTestVisible="False" VerticalAlignment="Center" Height="12" Panel.ZIndex="1"/>
                             <Slider x:Name="SeekSlider" Style="{StaticResource CinemaSeekSlider}"
                                     Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center"
-                                    IsMoveToPointEnabled="True"
+                                    Panel.ZIndex="2"
                                     PreviewMouseLeftButtonDown="SeekSlider_MouseDown"
                                     PreviewMouseLeftButtonUp="SeekSlider_MouseUp"
                                     LostMouseCapture="SeekSlider_LostMouseCapture"
@@ -620,9 +620,9 @@
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" Margin="0,0,12,0"/>
                                     <Slider x:Name="ShadeHSeekSlider" Grid.Column="2" Style="{StaticResource CinemaSeekSlider}"
                                             Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" MinWidth="110"
-                                            IsMoveToPointEnabled="True"
                                             PreviewMouseLeftButtonDown="ShadeSeekSlider_MouseDown"
                                             PreviewMouseLeftButtonUp="ShadeSeekSlider_MouseUp"
+                                            LostMouseCapture="ShadeSeekSlider_LostMouseCapture"
                                             PreviewMouseMove="ShadeSeekSlider_MouseMove"/>
                                 </Grid>
                             </Border>
@@ -695,10 +695,11 @@
                                 <TextBlock x:Name="ShadeVCurTimeText" Grid.Row="0" Text="00:00" FontFamily="Consolas" FontSize="9.5"
                                            Foreground="#C084FC" HorizontalAlignment="Center" Margin="0,0,0,4"
                                            Cursor="Hand" MouseLeftButtonUp="TimeText_MouseLeftButtonUp"/>
-                                <Slider x:Name="ShadeVSeekSlider" Grid.Row="1" Style="{StaticResource VerticalShadeSlider}"
+                                <Slider x:Name="ShadeVSeekSlider" Grid.Row="1" Style="{StaticResource VerticalShadeSeekSlider}"
                                         Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Stretch" HorizontalAlignment="Center"
                                         PreviewMouseLeftButtonDown="ShadeSeekSlider_MouseDown"
                                         PreviewMouseLeftButtonUp="ShadeSeekSlider_MouseUp"
+                                        LostMouseCapture="ShadeSeekSlider_LostMouseCapture"
                                         PreviewMouseMove="ShadeSeekSlider_MouseMove"/>
                                 <TextBlock x:Name="ShadeVTotalTimeText" Grid.Row="2" Text="00:00" FontFamily="Consolas" FontSize="9.5"
                                            Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,4,0,0"

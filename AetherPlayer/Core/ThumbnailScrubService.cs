@@ -61,9 +61,9 @@ public sealed class ThumbnailScrubService
             var psi = new ProcessStartInfo
             {
                 FileName = _ffmpegPath,
-                Arguments = $"-nostdin -hide_banner -loglevel error -ss {secStr} -i \"{filePath}\" -frames:v 1 -vf scale=220:-1 -q:v 6 -f image2pipe -vcodec mjpeg -",
+                Arguments = $"-nostdin -hide_banner -loglevel quiet -ss {secStr} -i \"{filePath}\" -frames:v 1 -vf scale=220:-1 -q:v 6 -f image2pipe -vcodec mjpeg -",
                 RedirectStandardOutput = true,
-                RedirectStandardError = true,
+                RedirectStandardError = false,
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
@@ -91,7 +91,7 @@ public sealed class ThumbnailScrubService
         }
         catch
         {
-            try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+            try { if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
             return null;
         }
         finally

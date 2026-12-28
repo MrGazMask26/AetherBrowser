@@ -87,6 +87,8 @@ public partial class MainWindow : Window
     private ShortcutsWindow? _shortcutsWin;
     private SubtitleSearchWindow? _subSearchWin;
     private WatchTogetherWindow? _watchWin;
+    private PulseChangelogWindow? _changelogWin;
+    private long _hoverReqSeq;
     private bool _barsVisible = true;
     private bool _dualSubEnabled = true;
     private bool _isMenuOpen;
@@ -129,15 +131,13 @@ public partial class MainWindow : Window
                 && !_isWindowShade
                 && !_isMenuOpen
                 && !_isSeeking
+                && !_isShadeSeeking
                 && !PlaylistDrawer.IsVisible
                 && !MusicModeOverlay.IsVisible
                 && !WelcomeOverlay.IsVisible
                 && !BottomBar.IsMouseOver
                 && !TopBar.IsMouseOver
-                && _studioWin == null
-                && _shortcutsWin == null
-                && _subSearchWin == null
-                && _watchWin == null)
+                && !IsAnyToolWindowOpen())
             {
                 AnimateBars(false);
                 Cursor = Cursors.None;
@@ -654,6 +654,10 @@ public partial class MainWindow : Window
         _dualSubEnabled = true;
         DualSubtitleBorder.Visibility = Visibility.Collapsed;
         _thumbService.ClearCache();
+        _hoverReqSeq++;
+        HoverPreviewBorder.Visibility = Visibility.Collapsed;
+        HoverPreviewImg.Source = null;
+        HoverPreviewImg.Visibility = Visibility.Collapsed;
         _lyrics.Clear();
         _appliedFolderPrefs = false;
         _activeSkipChapter = null;
@@ -781,6 +785,10 @@ public partial class MainWindow : Window
         _dualSub.Clear();
         DualSubtitleBorder.Visibility = Visibility.Collapsed;
         _thumbService.ClearCache();
+        _hoverReqSeq++;
+        HoverPreviewBorder.Visibility = Visibility.Collapsed;
+        HoverPreviewImg.Source = null;
+        HoverPreviewImg.Visibility = Visibility.Collapsed;
         _lyrics.Clear();
         _cachedChapters = null;
         _activeSkipChapter = null;
@@ -1419,6 +1427,29 @@ public partial class MainWindow : Window
             App.ResumeDb.SavePosition(path, title, pos, len);
     }
 
+    private const double SeekThumbHalfDip = 5.0;
+
+    private static double ComputeTrackRatio(Slider sl, Point pos)
+    {
+        if (sl.Orientation == Orientation.Vertical)
+        {
+            double usableV = Math.Max(1.0, sl.ActualHeight - (SeekThumbHalfDip * 2.0));
+            double rawTopDown = Math.Clamp((pos.Y - SeekThumbHalfDip) / usableV, 0.0, 1.0);
+            return sl.IsDirectionReversed ? rawTopDown : (1.0 - rawTopDown);
+        }
+        double usableH = Math.Max(1.0, sl.ActualWidth - (SeekThumbHalfDip * 2.0));
+        return Math.Clamp((pos.X - SeekThumbHalfDip) / usableH, 0.0, 1.0);
+    }
+
+    private static double TrackRatioToX(double ratio, double totalWidth) =>
+        SeekThumbHalfDip + Math.Clamp(ratio, 0.0, 1.0) * Math.Max(0.0, totalWidth - (SeekThumbHalfDip * 2.0));
+
+    private void TimelineHostGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged)
+            DrawChapterMarkers();
+    }
+
     private void DrawChapterMarkers()
     {
         ChapterMarkersCanvas.Children.Clear();
@@ -1438,34 +1469,35 @@ public partial class MainWindow : Window
                 foreach (var ch in chapters)
                 {
                     if (ch.TimeOffset <= 0 || ch.TimeOffset >= len) continue;
-                    double x = ((double)ch.TimeOffset / len) * w;
+                    double x = TrackRatioToX((double)ch.TimeOffset / len, w);
                     var tick = new Rectangle
                     {
                         Width = 2.5,
-                        Height = 6,
+                        Height = 10,
                         Fill = new SolidColorBrush(Color.FromRgb(249, 115, 22)),
-                        RadiusX = 1,
-                        RadiusY = 1
+                        RadiusX = 1.2,
+                        RadiusY = 1.2
                     };
-                    Canvas.SetLeft(tick, x);
+                    Canvas.SetLeft(tick, Math.Max(0, x - 1.25));
                     ChapterMarkersCanvas.Children.Add(tick);
                 }
             }
 
-            // Also render golden Scene Bookmark markers on timeline
+            // Also render golden Scene Bookmark markers on timeline (aligned strictly with thumb center!)
             if (!string.IsNullOrEmpty(_currentFilePath))
             {
                 foreach (var bm in App.ResumeDb.GetBookmarks(_currentFilePath))
                 {
                     if (bm.TimeMs <= 0 || bm.TimeMs >= len) continue;
-                    double x = ((double)bm.TimeMs / len) * w;
+                    double x = TrackRatioToX((double)bm.TimeMs / len, w);
                     var dot = new Ellipse
                     {
-                        Width = 6,
-                        Height = 6,
+                        Width = 7,
+                        Height = 7,
                         Fill = new SolidColorBrush(Color.FromRgb(250, 204, 21))
                     };
-                    Canvas.SetLeft(dot, x - 3);
+                    Canvas.SetLeft(dot, Math.Max(0, x - 3.5));
+                    Canvas.SetTop(dot, 1.5);
                     ChapterMarkersCanvas.Children.Add(dot);
                 }
             }
@@ -1510,14 +1542,17 @@ public partial class MainWindow : Window
             {
                 var track = new Grid { Height = 3, Margin = new Thickness(0, 6, 0, 0) };
                 track.Children.Add(new Border { CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)) });
+                var pctGrid = new Grid();
+                pctGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.015, pct), GridUnitType.Star) });
+                pctGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - pct), GridUnitType.Star) });
                 var fill = new Border
                 {
                     CornerRadius = new CornerRadius(2),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Width = Math.Max(4, 500 * pct),
                     Background = new LinearGradientBrush(Color.FromRgb(139, 92, 246), Color.FromRgb(249, 115, 22), 0)
                 };
-                track.Children.Add(fill);
+                Grid.SetColumn(fill, 0);
+                pctGrid.Children.Add(fill);
+                track.Children.Add(pctGrid);
                 card.Children.Add(track);
             }
 
@@ -2317,19 +2352,22 @@ public partial class MainWindow : Window
         (_studioWin?.IsVisible == true) ||
         (_shortcutsWin?.IsVisible == true) ||
         (_subSearchWin?.IsVisible == true) ||
-        (_watchWin?.IsVisible == true);
+        (_watchWin?.IsVisible == true) ||
+        (_changelogWin?.IsVisible == true);
 
     private bool IsAnyToolWindowActive() =>
         (_studioWin?.IsActive == true) ||
         (_shortcutsWin?.IsActive == true) ||
         (_subSearchWin?.IsActive == true) ||
-        (_watchWin?.IsActive == true);
+        (_watchWin?.IsActive == true) ||
+        (_changelogWin?.IsActive == true);
 
     private bool IsCursorOverAnyToolWindow() =>
         Win11Dwm.IsCursorInsideWindow(_studioWin) ||
         Win11Dwm.IsCursorInsideWindow(_shortcutsWin) ||
         Win11Dwm.IsCursorInsideWindow(_subSearchWin) ||
-        Win11Dwm.IsCursorInsideWindow(_watchWin);
+        Win11Dwm.IsCursorInsideWindow(_watchWin) ||
+        Win11Dwm.IsCursorInsideWindow(_changelogWin);
 
     private void SyncToolWindowsTopmost()
     {
@@ -2338,11 +2376,12 @@ public partial class MainWindow : Window
         try { if (_shortcutsWin != null) _shortcutsWin.Topmost = top; } catch { }
         try { if (_subSearchWin != null) _subSearchWin.Topmost = top; } catch { }
         try { if (_watchWin != null) _watchWin.Topmost = top; } catch { }
+        try { if (_changelogWin != null) _changelogWin.Topmost = top; } catch { }
     }
 
     private void EnsureOverlayAboveVideo()
     {
-        Win11Dwm.EnsureOverlayZOrder(this, GetOverlayHostWindow(), _studioWin, _shortcutsWin, _subSearchWin, _watchWin);
+        Win11Dwm.EnsureOverlayZOrder(this, GetOverlayHostWindow(), _studioWin, _shortcutsWin, _subSearchWin, _watchWin, _changelogWin);
     }
 
     private void AnimateBars(bool show)
@@ -2464,7 +2503,18 @@ public partial class MainWindow : Window
         long maxSafe = Math.Max(0, _mp.Length - 500);
         long next = Math.Clamp(_mp.Time + deltaMs, 0, maxSafe);
         _mp.Time = next;
-        SeekSlider.Value = Math.Clamp((double)next / _mp.Length * 1000.0, 0, 1000);
+        double sv = Math.Clamp((double)next / _mp.Length * 1000.0, 0, 1000);
+        SeekSlider.Value = sv;
+        if (_isWindowShade)
+        {
+            _syncingShadeControls = true;
+            try
+            {
+                ShadeHSeekSlider.Value = sv;
+                ShadeVSeekSlider.Value = sv;
+            }
+            finally { _syncingShadeControls = false; }
+        }
         SetDisplayTime(next, _mp.Length);
         int sec = (int)Math.Round(deltaMs / 1000.0);
         ShowCenterOsd(deltaMs >= 0 ? "⏩" : "⏪", $"{(sec >= 0 ? "+" : "")}{sec}s");
@@ -3382,35 +3432,52 @@ public partial class MainWindow : Window
 
     private void SeekSlider_MouseDown(object sender, MouseButtonEventArgs e)
     {
+        e.Handled = true;
         _isSeeking = true;
         SeekSlider.CaptureMouse();
         if (_mp != null && _mp.Length > 0 && SeekSlider.ActualWidth > 1)
         {
-            double ratio = Math.Clamp(e.GetPosition(SeekSlider).X / SeekSlider.ActualWidth, 0, 1);
+            double ratio = ComputeTrackRatio(SeekSlider, e.GetPosition(SeekSlider));
             SeekSlider.Value = ratio * 1000.0;
-            _mp.Time = (long)(ratio * _mp.Length);
+            long target = (long)(ratio * _mp.Length);
+            _mp.Time = target;
+            SetDisplayTime(target, _mp.Length);
+            _lastDragSeekTick = Environment.TickCount64;
         }
     }
 
     private void SeekSlider_MouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (SeekSlider.IsMouseCaptured) SeekSlider.ReleaseMouseCapture();
+        e.Handled = true;
+        bool wasSeeking = _isSeeking;
         _isSeeking = false;
-        if (_mp == null || _mp.Length <= 0) return;
+        if (SeekSlider.IsMouseCaptured) SeekSlider.ReleaseMouseCapture();
+        if (!SeekSlider.IsMouseOver)
+        {
+            HoverPreviewBorder.Visibility = Visibility.Collapsed;
+            _thumbService.CancelPending();
+        }
+        if (!wasSeeking || _mp == null || _mp.Length <= 0) return;
         long target = (long)(SeekSlider.Value / 1000.0 * _mp.Length);
         _mp.Time = target;
+        SetDisplayTime(target, _mp.Length);
+        BroadcastSyncIfActive("seek");
     }
 
     private void SeekSlider_LostMouseCapture(object sender, MouseEventArgs e)
     {
         _isSeeking = false;
+        if (!SeekSlider.IsMouseOver)
+        {
+            HoverPreviewBorder.Visibility = Visibility.Collapsed;
+            _thumbService.CancelPending();
+        }
     }
 
     private async void SeekSlider_MouseMove(object sender, MouseEventArgs e)
     {
         if (_mp == null || _mp.Length <= 0 || !_hasLoadedMedia) return;
-        var pos = e.GetPosition(SeekSlider);
-        double ratio = Math.Clamp(pos.X / Math.Max(1, SeekSlider.ActualWidth), 0, 1);
+        double ratio = ComputeTrackRatio(SeekSlider, e.GetPosition(SeekSlider));
         double sec = (_mp.Length / 1000.0) * ratio;
 
         if (_isSeeking && e.LeftButton == MouseButtonState.Pressed)
@@ -3418,11 +3485,16 @@ public partial class MainWindow : Window
             SeekSlider.Value = ratio * 1000.0;
             SetDisplayTime((long)(sec * 1000), _mp.Length);
             long nowTick = Environment.TickCount64;
-            if (nowTick - _lastDragSeekTick >= 90)
+            if (nowTick - _lastDragSeekTick >= 75)
             {
                 _lastDragSeekTick = nowTick;
                 _mp.Time = (long)(ratio * _mp.Length);
             }
+        }
+        else if (_isSeeking && e.LeftButton != MouseButtonState.Pressed)
+        {
+            _isSeeking = false;
+            if (SeekSlider.IsMouseCaptured) SeekSlider.ReleaseMouseCapture();
         }
 
         HoverPreviewTime.Text = FormatTime((long)(sec * 1000));
@@ -3433,8 +3505,9 @@ public partial class MainWindow : Window
 
         if (_thumbService.IsAvailable && !string.IsNullOrEmpty(_currentFilePath) && !_isAudioMode)
         {
+            long reqId = ++_hoverReqSeq;
             var bmp = await _thumbService.GetFrameAsync(_currentFilePath, sec);
-            if (bmp != null && HoverPreviewBorder.IsVisible)
+            if (reqId == _hoverReqSeq && bmp != null && HoverPreviewBorder.IsVisible)
             {
                 HoverPreviewImg.Source = bmp;
                 HoverPreviewImg.Visibility = Visibility.Visible;
@@ -3448,6 +3521,8 @@ public partial class MainWindow : Window
 
     private void SeekSlider_MouseLeave(object sender, MouseEventArgs e)
     {
+        if (_isSeeking) return;
+        _hoverReqSeq++;
         HoverPreviewBorder.Visibility = Visibility.Collapsed;
         _thumbService.CancelPending();
     }
@@ -3523,6 +3598,10 @@ public partial class MainWindow : Window
         SetAlbumCoverBrush(null);
         ChapterMarkersCanvas.Children.Clear();
         AbRangeCanvas.Children.Clear();
+        _hoverReqSeq++;
+        HoverPreviewBorder.Visibility = Visibility.Collapsed;
+        HoverPreviewImg.Source = null;
+        HoverPreviewImg.Visibility = Visibility.Collapsed;
         SeekSlider.Value = 0;
         SetDisplayTime(0, 0);
         Title = "Aether Pulse";
@@ -4207,8 +4286,8 @@ public partial class MainWindow : Window
         _isWindowShade = false;
 
         WindowShadeOverlay.Visibility = Visibility.Collapsed;
-        TopBar.Visibility = Visibility.Visible;
-        BottomBar.Visibility = Visibility.Visible;
+        _barsVisible = false;
+        AnimateBars(true);
         MinWidth = 330;
         MinHeight = 212;
         Chrome.CaptionHeight = 38;
@@ -4432,30 +4511,37 @@ public partial class MainWindow : Window
 
     private void ShadeSeekSlider_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (_mp == null || _mp.Length <= 0 || sender is not Slider sl) return;
+        if (sender is not Slider sl) return;
+        e.Handled = true;
+        if (_mp == null || _mp.Length <= 0) return;
         _isShadeSeeking = true;
-        var pos = e.GetPosition(sl);
-        double ratio = sl.Orientation == Orientation.Vertical
-            ? 1.0 - Math.Clamp(pos.Y / Math.Max(1, sl.ActualHeight), 0, 1)
-            : Math.Clamp(pos.X / Math.Max(1, sl.ActualWidth), 0, 1);
+        sl.CaptureMouse();
+        double ratio = ComputeTrackRatio(sl, e.GetPosition(sl));
         sl.Value = ratio * 1000.0;
+        SeekSlider.Value = sl.Value;
         long target = (long)(ratio * _mp.Length);
         _mp.Time = target;
         SetDisplayTime(target, _mp.Length);
+        _lastDragSeekTick = Environment.TickCount64;
     }
 
     private void ShadeSeekSlider_MouseMove(object sender, MouseEventArgs e)
     {
-        if (!_isShadeSeeking || e.LeftButton != MouseButtonState.Pressed || _mp == null || _mp.Length <= 0 || sender is not Slider sl) return;
-        var pos = e.GetPosition(sl);
-        double ratio = sl.Orientation == Orientation.Vertical
-            ? 1.0 - Math.Clamp(pos.Y / Math.Max(1, sl.ActualHeight), 0, 1)
-            : Math.Clamp(pos.X / Math.Max(1, sl.ActualWidth), 0, 1);
+        if (!_isShadeSeeking || sender is not Slider sl) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _isShadeSeeking = false;
+            if (sl.IsMouseCaptured) sl.ReleaseMouseCapture();
+            return;
+        }
+        if (_mp == null || _mp.Length <= 0) return;
+        double ratio = ComputeTrackRatio(sl, e.GetPosition(sl));
         sl.Value = ratio * 1000.0;
+        SeekSlider.Value = sl.Value;
         long target = (long)(ratio * _mp.Length);
         SetDisplayTime(target, _mp.Length);
         long nowTick = Environment.TickCount64;
-        if (nowTick - _lastDragSeekTick >= 85)
+        if (nowTick - _lastDragSeekTick >= 75)
         {
             _lastDragSeekTick = nowTick;
             _mp.Time = target;
@@ -4464,12 +4550,21 @@ public partial class MainWindow : Window
 
     private void ShadeSeekSlider_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (sender is Slider cap && cap.IsMouseCaptured) cap.ReleaseMouseCapture();
         if (!_isShadeSeeking) return;
+        e.Handled = true;
         _isShadeSeeking = false;
         if (_mp == null || _mp.Length <= 0 || sender is not Slider sl) return;
         long target = (long)(sl.Value / 1000.0 * _mp.Length);
         _mp.Time = target;
+        SeekSlider.Value = sl.Value;
         SetDisplayTime(target, _mp.Length);
+        BroadcastSyncIfActive("seek");
+    }
+
+    private void ShadeSeekSlider_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        _isShadeSeeking = false;
     }
 
     private void FullscreenBtn_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
@@ -4484,28 +4579,28 @@ public partial class MainWindow : Window
         if (w < 50) return;
         long len = _mp.Length;
 
-        double xA = Math.Clamp((double)_abStartMs / len, 0, 1) * w;
+        double xA = TrackRatioToX((double)_abStartMs / len, w);
         if (_abEndMs > _abStartMs)
         {
-            double xB = Math.Clamp((double)_abEndMs / len, 0, 1) * w;
+            double xB = TrackRatioToX((double)_abEndMs / len, w);
             var band = new Rectangle
             {
                 Width = Math.Max(4, xB - xA),
-                Height = 6,
+                Height = 8,
                 RadiusX = 3,
                 RadiusY = 3,
-                Fill = new LinearGradientBrush(Color.FromArgb(200, 139, 92, 246), Color.FromArgb(220, 249, 115, 22), 0)
+                Fill = new LinearGradientBrush(Color.FromArgb(140, 139, 92, 246), Color.FromArgb(165, 249, 115, 22), 0)
             };
             Canvas.SetLeft(band, xA);
             Canvas.SetTop(band, 2);
             AbRangeCanvas.Children.Add(band);
 
-            var tickB = new Rectangle { Width = 3, Height = 10, RadiusX = 1.5, RadiusY = 1.5, Fill = new SolidColorBrush(Color.FromRgb(249, 115, 22)) };
+            var tickB = new Rectangle { Width = 3, Height = 12, RadiusX = 1.5, RadiusY = 1.5, Fill = new SolidColorBrush(Color.FromRgb(249, 115, 22)) };
             Canvas.SetLeft(tickB, Math.Max(0, xB - 1.5));
             AbRangeCanvas.Children.Add(tickB);
         }
 
-        var tickA = new Rectangle { Width = 3, Height = 10, RadiusX = 1.5, RadiusY = 1.5, Fill = new SolidColorBrush(Color.FromRgb(192, 132, 252)) };
+        var tickA = new Rectangle { Width = 3, Height = 12, RadiusX = 1.5, RadiusY = 1.5, Fill = new SolidColorBrush(Color.FromRgb(192, 132, 252)) };
         Canvas.SetLeft(tickA, Math.Max(0, xA - 1.5));
         AbRangeCanvas.Children.Add(tickA);
     }
@@ -4566,7 +4661,14 @@ public partial class MainWindow : Window
 
     private void OpenPulseChangelogWindow()
     {
-        var win = new PulseChangelogWindow(
+        if (_changelogWin != null && _changelogWin.IsVisible)
+        {
+            _changelogWin.Topmost = IsTopmostMode;
+            _changelogWin.Activate();
+            EnsureOverlayAboveVideo();
+            return;
+        }
+        _changelogWin = new PulseChangelogWindow(
             this,
             hasStagedUpdate: _stagedPlayerUpdate != null,
             stagedVersion: _stagedPlayerUpdate?.VersionTag,
@@ -4592,8 +4694,8 @@ public partial class MainWindow : Window
                 return (true, $"⚠ İndirme hatası: {err}", false);
             },
             onApplyUpdate: () => PlayerUpdateBtn_Click(this, new RoutedEventArgs()));
-        AttachToolWindowLifecycle(win, () => { });
-        win.Show();
+        AttachToolWindowLifecycle(_changelogWin, () => _changelogWin = null);
+        _changelogWin.Show();
         EnsureOverlayAboveVideo();
     }
 
@@ -4664,6 +4766,7 @@ public partial class MainWindow : Window
         try { _shortcutsWin?.Close(); } catch { }
         try { _subSearchWin?.Close(); } catch { }
         try { _watchWin?.Close(); } catch { }
+        try { _changelogWin?.Close(); } catch { }
         try { _watchTogether.Dispose(); } catch { }
 
         // Detach VideoView HWND first to prevent LibVLC Stop() UI-thread deadlock
@@ -4744,6 +4847,7 @@ public partial class MainWindow : Window
         }
         _pendingStartMs = resumeAt;
         _mp.Play(_currentMedia);
+        _mp.SetRate((float)_playbackSpeed);
         if (!wasPlaying) _ = Task.Delay(250).ContinueWith(_ => Dispatcher.BeginInvoke(() => { try { _mp?.Pause(); } catch { } }));
         ShowOsd($"↻ Döndürme: {_videoRotationDeg}°");
     }
@@ -4886,7 +4990,7 @@ public partial class MainWindow : Window
 
     private void OpenSubtitleSearch()
     {
-        if (_subSearchWin != null && _subSearchWin.IsVisible) { _subSearchWin.Topmost = _isFullscreen || _isMiniPiP; _subSearchWin.Activate(); EnsureOverlayAboveVideo(); return; }
+        if (_subSearchWin != null && _subSearchWin.IsVisible) { _subSearchWin.Topmost = IsTopmostMode; _subSearchWin.Activate(); EnsureOverlayAboveVideo(); return; }
         _subSearchWin = new SubtitleSearchWindow(this, _currentDisplayTitle, path =>
         {
             if (_mp == null) return;
@@ -4905,7 +5009,7 @@ public partial class MainWindow : Window
 
     private void WatchTogetherBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_watchWin != null && _watchWin.IsVisible) { _watchWin.Topmost = _isFullscreen || _isMiniPiP; _watchWin.Activate(); EnsureOverlayAboveVideo(); return; }
+        if (_watchWin != null && _watchWin.IsVisible) { _watchWin.Topmost = IsTopmostMode; _watchWin.Activate(); EnsureOverlayAboveVideo(); return; }
         _watchWin = new WatchTogetherWindow(this, _watchTogether);
         AttachToolWindowLifecycle(_watchWin, () => _watchWin = null);
         _watchWin.Show();
@@ -4918,7 +5022,7 @@ public partial class MainWindow : Window
         {
             Title = "🌐 URL / Yayın veya Oynatma Listesi Aç — Aether Pulse",
             Owner = this,
-            Topmost = _isFullscreen || _isMiniPiP,
+            Topmost = IsTopmostMode,
             Width = 510,
             Height = 180,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
