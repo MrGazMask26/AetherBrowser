@@ -30,9 +30,4 @@
     </Content>
   </ItemGroup>
 
-  <ItemGroup>
-    <Compile Remove="AetherPlayer\**\*.cs" />
-    <Page Remove="AetherPlayer\**\*.xaml" />
-  </ItemGroup>
-
 </Project>

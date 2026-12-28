@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text;
 
 namespace AetherV2.Core;
@@ -34,7 +34,7 @@ public static class WhatsNewPageGenerator
             "Daha Güvenli Yerinde Güncelleme: Güncelleyici artık tüm Aether örnekleri kapanana kadar gerçekten bekliyor (~60 sn) ve dosyalar hâlâ kilitliyse kuruluma hiç dokunmadan güncellemeyi bir sonraki açılışa bırakıyor.",
             "Aether Pulse v1.3.12: Uzantısız Icecast/Shoutcast radyo, HLS/DASH akışları, açık Podcast/RSS beslemeleri (tüm bölümleri listeye çekme), .pls/.m3u radyo listeleri ve anlaşılır Türkçe hata mesajları."
         ]),
-        new("2.36.3", "2026-12-28", "Tam Ekosistem Otomatik Güncelleme, Yama Günlükleri & Sıfır Kişisel Veri Dağıtımı", "Güncel",
+        new("2.36.3", "2026-12-28", "Tam Ekosistem Otomatik Güncelleme, Yama Günlükleri & Sıfır Kişisel Veri Dağıtımı", "Önceki",
         [
             "Aether Folio Bağımsız Otomatik Güncelleyici & Yama Günlüğü: Aether Folio tek başına açıldığında bile GitHub Releases üzerinden arka planda ETag 304 ile güncelleme denetler, Setup açmadan yerinde günceller ve üst çubuktaki sürüm rozetinden tüm Folio yama geçmişini gösterir.",
             "Aether Pulse v1.3.11 Sürüm & Yama Notları Merkezi: Üst çubuktaki sürüm rozeti (ve Araçlar menüsü) ile tüm geçmiş sürümleri, yamaları ve canlı GitHub player-latest otomatik güncelleme durumunu tek pencerede takip etme.",

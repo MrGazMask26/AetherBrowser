@@ -149,6 +149,70 @@ public static class Win11Dwm
     }
 
     public const string AppId = "Aether.Browser.2";
+    public const string FolioAppId = "Aether.Folio.1";
+
+    private const uint WM_SETICON = 0x0080;
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x0010;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    private static readonly Dictionary<string, (IntPtr Big, IntPtr Small)> CachedHIcons = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Stamps crisp native Win32 ICON_BIG (48px) and ICON_SMALL (16px) via WM_SETICON directly from a .ico file
+    /// and sets WPF Window.Icon using BitmapCacheOption.OnLoad so the .ico file is never locked and no window
+    /// ever falls back to the generic Windows white-page taskbar icon.
+    /// </summary>
+    public static void ApplyWindowIconFromIco(Window window, string? icoPath = null)
+    {
+        try
+        {
+            var path = string.IsNullOrWhiteSpace(icoPath)
+                ? Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico")
+                : icoPath;
+            if (!File.Exists(path)) return;
+
+            if (window.Icon == null)
+            {
+                try
+                {
+                    using var fs = File.OpenRead(path);
+                    var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                        fs,
+                        System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    var best = dec.Frames.OrderByDescending(f => f.PixelWidth).FirstOrDefault();
+                    if (best != null)
+                    {
+                        best.Freeze();
+                        window.Icon = best;
+                    }
+                }
+                catch { }
+            }
+
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            if (!CachedHIcons.TryGetValue(path, out var pair))
+            {
+                IntPtr big = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+                if (big == IntPtr.Zero) big = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+                IntPtr small = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+                pair = (big, small);
+                if (big != IntPtr.Zero || small != IntPtr.Zero)
+                    CachedHIcons[path] = pair;
+            }
+            if (pair.Big != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)1, pair.Big);
+            if (pair.Small != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)0, pair.Small);
+        }
+        catch { }
+    }
 
     public static void SetAppUserModelId(string appId)
     {
@@ -224,7 +288,7 @@ public static class Win11Dwm
     /// Stamps System.AppUserModel.ID + RelaunchCommand/DisplayName/Icon on the HWND so Windows Taskbar
     /// "Pin to taskbar" pins cleanly with crisp icon, "Aether Browser" name, and zero duplicate icons.
     /// </summary>
-    public static void ApplyTaskbarPinProperties(Window window, string appId = AppId, string? exePath = null, string displayName = "Aether Browser")
+    public static void ApplyTaskbarPinProperties(Window window, string appId = AppId, string? exePath = null, string displayName = "Aether Browser", string? relaunchArgs = null, string? iconResource = null)
     {
         try
         {
@@ -232,6 +296,8 @@ public static class Win11Dwm
             if (hwnd == IntPtr.Zero) return;
             var exe = string.IsNullOrWhiteSpace(exePath) ? Environment.ProcessPath : exePath;
             if (string.IsNullOrWhiteSpace(exe)) return;
+            var cmd = string.IsNullOrWhiteSpace(relaunchArgs) ? $"\"{exe}\"" : $"\"{exe}\" {relaunchArgs}";
+            var ico = string.IsNullOrWhiteSpace(iconResource) ? $"{exe},0" : iconResource;
 
             Guid iid = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
             if (SHGetPropertyStoreForWindow(hwnd, ref iid, out var store) != 0 || store == null) return;
@@ -239,9 +305,9 @@ public static class Win11Dwm
             {
                 Guid gAppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
                 SetPropString(store, new PROPERTYKEY(gAppUserModel, 5), appId);               // System.AppUserModel.ID
-                SetPropString(store, new PROPERTYKEY(gAppUserModel, 2), $"\"{exe}\"");       // System.AppUserModel.RelaunchCommand
-                SetPropString(store, new PROPERTYKEY(gAppUserModel, 4), displayName);        // System.AppUserModel.RelaunchDisplayNameResource
-                SetPropString(store, new PROPERTYKEY(gAppUserModel, 3), $"{exe},0");         // System.AppUserModel.RelaunchIconResource
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 2), cmd);                 // System.AppUserModel.RelaunchCommand
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 4), displayName);         // System.AppUserModel.RelaunchDisplayNameResource
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 3), ico);                 // System.AppUserModel.RelaunchIconResource
                 store.Commit();
             }
             finally
@@ -297,6 +363,15 @@ public static class Win11Dwm
             ];
             foreach (var lnk in links)
                 StampShortcutAppUserModelId(lnk, AppId);
+
+            string[] folioLinks =
+            [
+                Path.Combine(roaming, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", "Aether Folio.lnk"),
+                Path.Combine(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Aether Folio.lnk"),
+                Path.Combine(desktop, "Aether Folio.lnk")
+            ];
+            foreach (var lnk in folioLinks)
+                StampShortcutAppUserModelId(lnk, FolioAppId);
         }
         catch { }
     }

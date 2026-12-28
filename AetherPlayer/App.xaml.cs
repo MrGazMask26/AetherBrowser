@@ -45,6 +45,18 @@ public partial class App : Application
         };
 
         Win11Dwm.SetAppId();
+        Win11Dwm.EnsureTaskbarAppRegistration();
+
+        // Automatically stamp crisp native Win32 taskbar & titlebar icons on EVERY Pulse window
+        // (MainWindow, StudioWindow, ShortcutsWindow, PulseChangelogWindow, SubtitleSearchWindow, WatchTogetherWindow)
+        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
+            new RoutedEventHandler((s, _) =>
+            {
+                if (s is not Window w) return;
+                Win11Dwm.ApplyWindowIconFromIco(w);
+                if (w is MainWindow)
+                    Win11Dwm.ApplyTaskbarPinProperties(w);
+            }));
         var req = ParseArgs(e.Args);
         _instanceMutex = new Mutex(true, MutexName, out bool isFirstInstance);
         if (!isFirstInstance && TryForwardToRunningInstance(req))

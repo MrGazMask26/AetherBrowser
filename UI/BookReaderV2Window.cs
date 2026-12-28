@@ -236,6 +236,9 @@ public class BookReaderV2Window : Window
         Loaded += (_, _) =>
         {
             ApplyDwmDarkTitlebar();
+            var folioIco = Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.ico");
+            Win11Dwm.ApplyWindowIconFromIco(this, folioIco);
+            Win11Dwm.ApplyTaskbarPinProperties(this, Win11Dwm.FolioAppId, Environment.ProcessPath, "Aether Folio", "--reader", File.Exists(folioIco) ? $"{folioIco},0" : null);
             FolioLogger.Info("Startup", $"BookReaderV2Window Loaded ({ctorSw.ElapsedMilliseconds}ms since ctor)");
         };
 

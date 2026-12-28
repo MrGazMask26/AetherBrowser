@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Microsoft.Win32;
 
 namespace AetherPlayer.Core;
 
@@ -170,9 +172,196 @@ public static class Win11Dwm
         return GetStockObject(BLACK_BRUSH);
     }
 
-    public static void SetAppId(string appId = "Aether.MediaPlayer.v1")
+    public const string PulseAppId = "Aether.MediaPlayer.v1";
+
+    private const uint WM_SETICON = 0x0080;
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x0010;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PROPERTYKEY
+    {
+        public Guid fmtid;
+        public uint pid;
+        public PROPERTYKEY(Guid g, uint p) { fmtid = g; pid = p; }
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct PROPVARIANT
+    {
+        [FieldOffset(0)] public ushort vt;
+        [FieldOffset(8)] public IntPtr ptr;
+        [FieldOffset(16)] public ulong padding;
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PROPERTYKEY pkey);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        int Commit();
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore ppv);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetPropertyStoreFromParsingName(string pszPath, IntPtr pbc, uint flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore ppv);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    private static IntPtr _cachedBigIcon = IntPtr.Zero;
+    private static IntPtr _cachedSmallIcon = IntPtr.Zero;
+
+    private static void SetPropString(IPropertyStore store, PROPERTYKEY key, string value)
+    {
+        var pv = new PROPVARIANT { vt = 31 /* VT_LPWSTR */, ptr = Marshal.StringToCoTaskMemUni(value) };
+        try { store.SetValue(ref key, ref pv); }
+        finally { _ = PropVariantClear(ref pv); }
+    }
+
+    public static void SetAppId(string appId = PulseAppId)
     {
         try { _ = SetCurrentProcessExplicitAppUserModelID(appId); } catch { }
+    }
+
+    public static void ApplyWindowIconFromIco(Window window)
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            if (!File.Exists(path)) return;
+
+            if (window.Icon == null)
+            {
+                try
+                {
+                    using var fs = File.OpenRead(path);
+                    var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                        fs,
+                        System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    var best = dec.Frames.OrderByDescending(f => f.PixelWidth).FirstOrDefault();
+                    if (best != null)
+                    {
+                        best.Freeze();
+                        window.Icon = best;
+                    }
+                }
+                catch { }
+            }
+
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            if (_cachedBigIcon == IntPtr.Zero)
+            {
+                _cachedBigIcon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+                if (_cachedBigIcon == IntPtr.Zero) _cachedBigIcon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+            }
+            if (_cachedSmallIcon == IntPtr.Zero)
+                _cachedSmallIcon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+
+            if (_cachedBigIcon != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)1, _cachedBigIcon);
+            if (_cachedSmallIcon != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)0, _cachedSmallIcon);
+        }
+        catch { }
+    }
+
+    public static void ApplyTaskbarPinProperties(Window window)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe)) return;
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            var iconRes = File.Exists(ico) ? $"{ico},0" : $"{exe},0";
+
+            Guid iid = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out var store) != 0 || store == null) return;
+            try
+            {
+                Guid gAppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 5), PulseAppId);
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 2), $"\"{exe}\"");
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 4), "Aether Pulse");
+                SetPropString(store, new PROPERTYKEY(gAppUserModel, 3), iconRes);
+                store.Commit();
+            }
+            finally
+            {
+                try { Marshal.ReleaseComObject(store); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    public static void EnsureTaskbarAppRegistration()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+
+            const string appKey = @"Software\Classes\Applications\AetherPlayer.exe";
+            using (var k = Registry.CurrentUser.CreateSubKey(appKey, true))
+            {
+                k?.SetValue("FriendlyAppName", "Aether Pulse", RegistryValueKind.String);
+                k?.SetValue("AppUserModelID", PulseAppId, RegistryValueKind.String);
+            }
+            using (var k = Registry.CurrentUser.CreateSubKey($@"{appKey}\DefaultIcon", true))
+                k?.SetValue("", $"{exe},0", RegistryValueKind.String);
+            using (var k = Registry.CurrentUser.CreateSubKey($@"{appKey}\shell\open\command", true))
+                k?.SetValue("", $"\"{exe}\" \"%1\"", RegistryValueKind.String);
+
+            try
+            {
+                using var mui = Registry.CurrentUser.CreateSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache", true);
+                if (mui != null)
+                {
+                    mui.SetValue($"{exe}.FriendlyAppName", "Aether Pulse", RegistryValueKind.String);
+                    mui.SetValue($"{exe}.ApplicationCompany", "Aether", RegistryValueKind.String);
+                }
+            }
+            catch { }
+
+            var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            string[] links =
+            [
+                Path.Combine(roaming, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", "Aether Pulse.lnk"),
+                Path.Combine(roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Aether Pulse.lnk"),
+                Path.Combine(desktop, "Aether Pulse.lnk")
+            ];
+            Guid iid = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+            Guid gAppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+            foreach (var lnk in links)
+            {
+                if (!File.Exists(lnk)) continue;
+                try
+                {
+                    if (SHGetPropertyStoreFromParsingName(lnk, IntPtr.Zero, 0x2, ref iid, out var store) == 0 && store != null)
+                    {
+                        try
+                        {
+                            SetPropString(store, new PROPERTYKEY(gAppUserModel, 5), PulseAppId);
+                            store.Commit();
+                        }
+                        finally { try { Marshal.ReleaseComObject(store); } catch { } }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
     }
 
     public static void ApplyDarkRounded(Window window)

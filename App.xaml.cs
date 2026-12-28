@@ -20,7 +20,9 @@ public partial class App : Application
     public static List<MainWindow> OpenWindows { get; } = [];
 
     /// <summary>
-    /// Hidden helper windows would otherwise keep the process alive after the last browser window closes.
+    /// Hidden helper windows (Ctrl+Tab HUD, previews, log window) would otherwise keep the process alive
+    /// as a windowless "ghost" that locks Aether.exe/Aether.dll and breaks in-place updates.
+    /// Shuts the app down once no browser window and no other visible window remains.
     /// </summary>
     public static void ShutdownIfNoVisibleWindows(System.Windows.Window? closing = null)
     {
@@ -96,6 +98,10 @@ public partial class App : Application
             {
                 if (s is not Window w) return;
                 Win11Dwm.ApplyDarkTitleBar(w);
+                var iconFile = (w is BookReaderV2Window || w is FolioChangelogWindow)
+                    ? Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.ico")
+                    : Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+                Win11Dwm.ApplyWindowIconFromIco(w, iconFile);
                 if (HookedWindows.TryGetValue(w, out object? _)) return;
                 HookedWindows.Add(w, new object());
                 w.Closing += (sender, _) =>

@@ -544,7 +544,9 @@ public static class GitHubUpdateService
             sb.AppendLine($"set \"LOG={logPath}\"");
             sb.AppendLine($"echo [%DATE% %TIME%] Starting atomic in-place update to v{cleanVer} > \"%LOG%\"");
 
-            // Wait for all Aether instances and leave the installation untouched if another process holds files.
+            // 1. Wait for EVERY Aether.exe instance (not only this PID) to exit - real ~1s sleeps, up to ~60s.
+            //    NOTE: 'ping -n 1 127.0.0.1' returns instantly, so use '-n 2' (= ~1 second) per iteration.
+            //    If files are still locked after the timeout, ABORT without touching the install (staged update stays for next launch).
             sb.AppendLine("set /a TRIES=0");
             sb.AppendLine(":wait_all");
             sb.AppendLine("tasklist /FI \"IMAGENAME eq Aether.exe\" /NH 2>NUL | find /I \"Aether.exe\" >NUL");
