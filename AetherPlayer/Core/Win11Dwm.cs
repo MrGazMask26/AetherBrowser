@@ -177,6 +177,8 @@ public static class Win11Dwm
     private const uint WM_SETICON = 0x0080;
     private const uint IMAGE_ICON = 1;
     private const uint LR_LOADFROMFILE = 0x0010;
+    private const int GCLP_HICON = -14;
+    private const int GCLP_HICONSM = -34;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
@@ -268,8 +270,17 @@ public static class Win11Dwm
             if (_cachedSmallIcon == IntPtr.Zero)
                 _cachedSmallIcon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
 
-            if (_cachedBigIcon != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)1, _cachedBigIcon);
-            if (_cachedSmallIcon != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)0, _cachedSmallIcon);
+            if (_cachedBigIcon != IntPtr.Zero)
+            {
+                SendMessage(hwnd, WM_SETICON, (IntPtr)1, _cachedBigIcon);
+                SetClassLongPtr(hwnd, GCLP_HICON, _cachedBigIcon);
+            }
+            if (_cachedSmallIcon != IntPtr.Zero)
+            {
+                SendMessage(hwnd, WM_SETICON, (IntPtr)0, _cachedSmallIcon);
+                SendMessage(hwnd, WM_SETICON, (IntPtr)2, _cachedSmallIcon);
+                SetClassLongPtr(hwnd, GCLP_HICONSM, _cachedSmallIcon);
+            }
         }
         catch { }
     }

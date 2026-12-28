@@ -430,11 +430,13 @@ public partial class MainWindow : Window
         {
             var png = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.png");
             if (File.Exists(png))
-                BrandLogo.Source = new BitmapImage(new Uri(png));
+            {
+                var lb = new BitmapImage();
+                lb.BeginInit(); lb.CacheOption = BitmapCacheOption.OnLoad; lb.DecodePixelWidth = 64; lb.UriSource = new Uri(png); lb.EndInit(); lb.Freeze();
+                BrandLogo.Source = lb;
+            }
 
-            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
-            if (File.Exists(ico))
-                Icon = BitmapFrame.Create(new Uri(ico));
+            Win11Dwm.ApplyWindowIconFromIco(this);
 
             // Load cohesive sibling brand icons (Aether Folio & Aether Pulse) onto the sidebar rail buttons
             var folioPng = Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.png");

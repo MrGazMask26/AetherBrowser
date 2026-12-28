@@ -12,7 +12,7 @@
     <AssemblyName>Aether</AssemblyName>
     <AssemblyTitle>Aether Browser</AssemblyTitle>
     <RootNamespace>AetherV2</RootNamespace>
-    <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\aether_browser.ico</ApplicationIcon>
     <Version>2.36.4</Version>
     <Product>Aether Browser</Product>
     <Company>Aether</Company>

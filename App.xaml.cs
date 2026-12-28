@@ -100,7 +100,7 @@ public partial class App : Application
                 Win11Dwm.ApplyDarkTitleBar(w);
                 var iconFile = (w is BookReaderV2Window || w is FolioChangelogWindow)
                     ? Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.ico")
-                    : Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+                    : null;
                 Win11Dwm.ApplyWindowIconFromIco(w, iconFile);
                 if (HookedWindows.TryGetValue(w, out object? _)) return;
                 HookedWindows.Add(w, new object());

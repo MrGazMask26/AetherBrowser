@@ -43,11 +43,11 @@
                                         Background="#30FFFFFF"/>
                                 <Track x:Name="PART_Track" HorizontalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
-                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton x:Name="VDecreaseFill" Width="4" Command="Slider.DecreaseLarge" Focusable="False" HorizontalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Width="{Binding ActualWidth, ElementName=VTrackBg}"
-                                                            CornerRadius="0,0,2,2"
+                                                    <Border Width="{TemplateBinding Width}"
+                                                            CornerRadius="0,0,3,3"
                                                             Background="{StaticResource CinemaTrackGradientVert}"
                                                             HorizontalAlignment="Center"/>
                                                 </ControlTemplate>
@@ -82,6 +82,7 @@
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="VTrackBg" Property="Width" Value="6"/>
                                     <Setter TargetName="VTrackBg" Property="CornerRadius" Value="3"/>
+                                    <Setter TargetName="VDecreaseFill" Property="Width" Value="6"/>
                                     <Setter TargetName="VThumb" Property="Width" Value="14"/>
                                     <Setter TargetName="VThumb" Property="Height" Value="14"/>
                                 </Trigger>
@@ -105,10 +106,10 @@
                                         Background="#33FFFFFF"/>
                                 <Track x:Name="PART_Track" VerticalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
-                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton x:Name="DecreaseFill" Height="4" Command="Slider.DecreaseLarge" Focusable="False" VerticalAlignment="Center">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="{Binding ActualHeight, ElementName=TrackBg}"
+                                                    <Border Height="{TemplateBinding Height}"
                                                             CornerRadius="3,0,0,3"
                                                             Background="{StaticResource CinemaTrackGradient}"
                                                             VerticalAlignment="Center"/>
@@ -144,6 +145,7 @@
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="TrackBg" Property="Height" Value="6"/>
                                     <Setter TargetName="TrackBg" Property="CornerRadius" Value="3"/>
+                                    <Setter TargetName="DecreaseFill" Property="Height" Value="6"/>
                                     <Setter TargetName="Thumb" Property="Width" Value="16"/>
                                     <Setter TargetName="Thumb" Property="Height" Value="16"/>
                                 </Trigger>

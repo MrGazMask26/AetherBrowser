@@ -149,17 +149,22 @@ public static class Win11Dwm
     }
 
     public const string AppId = "Aether.Browser.2";
-    public const string FolioAppId = "Aether.Folio.1";
+    public const string FolioAppId = "Aether.Folio.2";
 
     private const uint WM_SETICON = 0x0080;
     private const uint IMAGE_ICON = 1;
     private const uint LR_LOADFROMFILE = 0x0010;
+    private const int GCLP_HICON = -14;
+    private const int GCLP_HICONSM = -34;
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "SetClassLongPtrW")]
+    private static extern IntPtr SetClassLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
     private static readonly Dictionary<string, (IntPtr Big, IntPtr Small)> CachedHIcons = new(StringComparer.OrdinalIgnoreCase);
 
@@ -172,9 +177,12 @@ public static class Win11Dwm
     {
         try
         {
-            var path = string.IsNullOrWhiteSpace(icoPath)
-                ? Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico")
-                : icoPath;
+            var path = icoPath;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                var hybrid = Path.Combine(AppContext.BaseDirectory, "Assets", "aether_browser.ico");
+                path = File.Exists(hybrid) ? hybrid : Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            }
             if (!File.Exists(path)) return;
 
             if (window.Icon == null)
@@ -208,8 +216,17 @@ public static class Win11Dwm
                 if (big != IntPtr.Zero || small != IntPtr.Zero)
                     CachedHIcons[path] = pair;
             }
-            if (pair.Big != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)1, pair.Big);
-            if (pair.Small != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)0, pair.Small);
+            if (pair.Big != IntPtr.Zero)
+            {
+                SendMessage(hwnd, WM_SETICON, (IntPtr)1, pair.Big);
+                SetClassLongPtr(hwnd, GCLP_HICON, pair.Big);
+            }
+            if (pair.Small != IntPtr.Zero)
+            {
+                SendMessage(hwnd, WM_SETICON, (IntPtr)0, pair.Small);
+                SendMessage(hwnd, WM_SETICON, (IntPtr)2, pair.Small);
+                SetClassLongPtr(hwnd, GCLP_HICONSM, pair.Small);
+            }
         }
         catch { }
     }
@@ -297,7 +314,7 @@ public static class Win11Dwm
             var exe = string.IsNullOrWhiteSpace(exePath) ? Environment.ProcessPath : exePath;
             if (string.IsNullOrWhiteSpace(exe)) return;
             var cmd = string.IsNullOrWhiteSpace(relaunchArgs) ? $"\"{exe}\"" : $"\"{exe}\" {relaunchArgs}";
-            var ico = string.IsNullOrWhiteSpace(iconResource) ? $"{exe},0" : iconResource;
+            var ico = string.IsNullOrWhiteSpace(iconResource) ? $"{exe},-32512" : iconResource;
 
             Guid iid = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
             if (SHGetPropertyStoreForWindow(hwnd, ref iid, out var store) != 0 || store == null) return;
