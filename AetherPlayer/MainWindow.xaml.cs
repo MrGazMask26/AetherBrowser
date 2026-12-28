@@ -27,8 +27,9 @@ public partial class MainWindow : Window
     private readonly ThumbnailScrubService _thumbService = new();
     private readonly LyricsService _lyrics = new();
     private readonly WatchTogetherService _watchTogether = new();
-    private readonly List<string> _playlist = [];
+    private readonly List<PlaylistEntry> _playlist = [];
     private readonly Border[] _vizBars = new Border[14];
+    private readonly double[] _vizHeights = new double[14];
     private readonly Random _rng = new();
 
     private readonly DispatcherTimer _uiTimer;
@@ -37,9 +38,23 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _centerOsdTimer;
     private readonly DispatcherTimer _nextEpTimer;
     private readonly DispatcherTimer _singleClickTimer;
+    private readonly DispatcherTimer _volumeSaveTimer;
 
     private string _currentFilePath = "";
+    private string _currentMediaSource = "";
     private string _currentDisplayTitle = "";
+    private bool _isCurrentStream;
+    private bool _hasLoadedMedia;
+    private bool _isAudioMode;
+    private string _activePlaylistName = "";
+    private bool _suppressSavedPlaylistCombo;
+    private string _lastResolvedMediaUrl = "";
+    private string? _lastResolvedAudioSlaveUrl;
+    private double _colorBrightness = 1.0;
+    private double _colorContrast = 1.0;
+    private double _colorSaturation = 1.0;
+    private double _colorGamma = 1.0;
+    private bool _colorFilterPipelineActive;
     private bool _isSeeking;
     private bool _isFullscreen;
     private WindowState _preFsState = WindowState.Normal;
@@ -138,14 +153,93 @@ public partial class MainWindow : Window
         _singleClickTimer.Tick += (_, _) =>
         {
             _singleClickTimer.Stop();
-            TogglePlayPause();
+            if (_hasLoadedMedia)
+                TogglePlayPause(allowOpenDialogIfEmpty: false);
         };
+
+        _volumeSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _volumeSaveTimer.Tick += (_, _) =>
+        {
+            _volumeSaveTimer.Stop();
+            App.Settings.Save();
+        };
+
+        _shuffleEnabled = App.Settings.Data.ShuffleEnabled;
+        _repeatMode = Math.Clamp(App.Settings.Data.RepeatMode, 0, 2);
 
         ApplyLocalizedLabels();
         InitVisualizerBars();
         WireWatchTogetherEvents();
         Loaded += OnWindowLoaded;
         Closing += OnWindowClosing;
+    }
+
+    private Point _resizeStartScreenPt;
+    private Rect _resizeStartBounds;
+
+    private void ResizeThumb_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (_isFullscreen || WindowState != WindowState.Normal) return;
+        _resizeStartScreenPt = Win11Dwm.GetCursorScreenPos();
+        _resizeStartBounds = new Rect(Left, Top, Width, Height);
+    }
+
+    private void ResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (_isFullscreen || WindowState != WindowState.Normal) return;
+        if (sender is not FrameworkElement fe || fe.Tag is not string dir) return;
+
+        var cur = Win11Dwm.GetCursorScreenPos();
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        double dx = (cur.X - _resizeStartScreenPt.X) / sx;
+        double dy = (cur.Y - _resizeStartScreenPt.Y) / sy;
+
+        double newLeft = _resizeStartBounds.Left;
+        double newTop = _resizeStartBounds.Top;
+        double newWidth = _resizeStartBounds.Width;
+        double newHeight = _resizeStartBounds.Height;
+
+        if (dir.Contains('R'))
+        {
+            newWidth = Math.Max(MinWidth, _resizeStartBounds.Width + dx);
+        }
+        if (dir.Contains('L'))
+        {
+            newWidth = Math.Max(MinWidth, _resizeStartBounds.Width - dx);
+            newLeft = _resizeStartBounds.Right - newWidth;
+        }
+        if (dir.Contains('B'))
+        {
+            newHeight = Math.Max(MinHeight, _resizeStartBounds.Height + dy);
+        }
+        if (dir.Contains('T'))
+        {
+            newHeight = Math.Max(MinHeight, _resizeStartBounds.Height - dy);
+            newTop = _resizeStartBounds.Bottom - newHeight;
+        }
+
+        Left = newLeft;
+        Top = newTop;
+        Width = newWidth;
+        Height = newHeight;
+        EnsureOverlayAboveVideo();
+    }
+
+    private void ResizeThumb_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        Win11Dwm.ForceBlackHwndTree(this);
+        EnsureOverlayAboveVideo();
+        DrawChapterMarkers();
+    }
+
+    private void UpdateResizeGripsVisibility()
+    {
+        if (ResizeGripsLayer == null) return;
+        ResizeGripsLayer.Visibility = (!_isFullscreen && WindowState == WindowState.Normal)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void InitVisualizerBars()
@@ -205,6 +299,29 @@ public partial class MainWindow : Window
         _watchTogether.Broadcast(new SyncPacket(type, Math.Max(0, _mp.Time), _mp.IsPlaying, _playbackSpeed));
     }
 
+    private void LoadPulseBrandIcons()
+    {
+        try
+        {
+            var ico = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+            if (File.Exists(ico))
+                Icon = BitmapFrame.Create(new Uri(ico));
+            var png = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.png");
+            if (File.Exists(png))
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.DecodePixelWidth = 48;
+                bmp.UriSource = new Uri(png);
+                bmp.EndInit();
+                bmp.Freeze();
+                BrandLogoImg.Source = bmp;
+            }
+        }
+        catch { }
+    }
+
     private void ApplyLocalizedLabels()
     {
         WelcomeTitleText.Text = PlayerLocalization.T("drop.title");
@@ -220,14 +337,25 @@ public partial class MainWindow : Window
     {
         Win11Dwm.ApplyDarkRounded(this);
         Win11Dwm.ForceBlackHwndTree(this);
+        LoadPulseBrandIcons();
         ApplySubtitleStyle();
         if (PresentationSource.FromVisual(this) is HwndSource src)
             src.AddHook(WndProc);
         InitLibVlc();
         RefreshRecentList();
+        RefreshSavedPlaylistCombo();
+        SyncShuffleRepeatUi();
+        UpdateResizeGripsVisibility();
 
-        if (!string.IsNullOrWhiteSpace(_initialRequest.FilePath) && File.Exists(_initialRequest.FilePath))
-            OpenMediaFile(_initialRequest.FilePath, _initialRequest.StartSeconds, _initialRequest.SubtitlePath, _initialRequest.Title);
+        if (!string.IsNullOrWhiteSpace(_initialRequest.FilePath))
+        {
+            if (PlaylistManagerService.IsPlaylistFile(_initialRequest.FilePath))
+                ImportAndPlayPlaylistFile(_initialRequest.FilePath);
+            else if (Directory.Exists(_initialRequest.FilePath))
+                ImportAndPlayFolder(_initialRequest.FilePath);
+            else if (File.Exists(_initialRequest.FilePath))
+                OpenMediaFile(_initialRequest.FilePath, _initialRequest.StartSeconds, _initialRequest.SubtitlePath, _initialRequest.Title);
+        }
 
         // Background Setup-less GitHub update check (5s after launch, ETag 304)
         _ = Task.Delay(5000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = CheckPlayerUpdatesAsync(manual: false)));
@@ -297,26 +425,47 @@ public partial class MainWindow : Window
                 "--file-caching=250",
                 "--network-caching=800");
             int savedVol = Math.Clamp(App.Settings.Data.LastVolume, 0, 200);
+            bool savedMute = App.Settings.Data.IsMuted;
             _mp = new LibVLCSharp.Shared.MediaPlayer(_libVlc)
             {
                 Volume = savedVol,
+                Mute = savedMute,
                 EnableMouseInput = false,
                 EnableKeyInput = false
             };
             _initializingVolume = true;
             VolumeSlider.Value = savedVol;
             VolPctText.Text = $"%{savedVol}";
-            MuteBtn.Content = savedVol == 0 ? "🔇" : "🔊";
+            MuteBtn.Content = (savedMute || savedVol == 0) ? "🔇" : "🔊";
             _initializingVolume = false;
 
             _equalizer = new Equalizer();
+            SyncEqualizerObjectFromSettings();
             VideoView.MediaPlayer = _mp;
 
-            _mp.Vout += (_, _) => Dispatcher.BeginInvoke(() => Win11Dwm.ForceBlackHwndTree(this));
+            _mp.Vout += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                Win11Dwm.ForceBlackHwndTree(this);
+                EnsureOverlayAboveVideo();
+            });
             _mp.Playing += (_, _) => Dispatcher.BeginInvoke(OnMediaPlaying);
-            _mp.Paused += (_, _) => Dispatcher.BeginInvoke(() => PlayPauseBtn.Content = "▶");
-            _mp.Stopped += (_, _) => Dispatcher.BeginInvoke(() => PlayPauseBtn.Content = "▶");
-            _mp.EndReached += (_, _) => Dispatcher.BeginInvoke(OnMediaEnded);
+            _mp.Paused += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                PlayPauseBtn.Content = "▶";
+                Win11Dwm.PreventSystemSleep(false, false);
+            });
+            _mp.Stopped += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                PlayPauseBtn.Content = "▶";
+                Win11Dwm.PreventSystemSleep(false, false);
+            });
+            _mp.EndReached += (_, _) => _ = Task.Delay(70).ContinueWith(_ => Dispatcher.BeginInvoke(OnMediaEnded));
+            _mp.EncounteredError += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                PlayPauseBtn.Content = "▶";
+                ShowOsd("⚠ Medya veya yayın akışı oynatılamadı — bağlantıyı kontrol edin.");
+                ShowControlsTemporarily();
+            });
             _mp.LengthChanged += (_, _) => Dispatcher.BeginInvoke(() =>
             {
                 RefreshChapterCache();
@@ -337,13 +486,30 @@ public partial class MainWindow : Window
     {
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        if (string.IsNullOrWhiteSpace(req.FilePath) || !File.Exists(req.FilePath)) return;
+        if (string.IsNullOrWhiteSpace(req.FilePath)) return;
 
-        if (req.Enqueue && !string.IsNullOrWhiteSpace(_currentFilePath))
+        if (PlaylistManagerService.IsPlaylistFile(req.FilePath) && File.Exists(req.FilePath))
         {
-            if (!_playlist.Contains(req.FilePath, StringComparer.OrdinalIgnoreCase))
+            ImportAndPlayPlaylistFile(req.FilePath);
+            return;
+        }
+        if (Directory.Exists(req.FilePath))
+        {
+            ImportAndPlayFolder(req.FilePath);
+            return;
+        }
+        if (!File.Exists(req.FilePath)) return;
+
+        if (req.Enqueue && _hasLoadedMedia)
+        {
+            if (!_playlist.Any(p => string.Equals(p.Source, req.FilePath, StringComparison.OrdinalIgnoreCase)))
             {
-                _playlist.Add(req.FilePath);
+                _playlist.Add(new PlaylistEntry
+                {
+                    Source = req.FilePath,
+                    Title = System.IO.Path.GetFileNameWithoutExtension(req.FilePath),
+                    IsStream = false
+                });
                 RefreshPlaylistUi();
                 ShowOsd($"☰ Listeye eklendi: {System.IO.Path.GetFileName(req.FilePath)}");
             }
@@ -352,7 +518,7 @@ public partial class MainWindow : Window
         OpenMediaFile(req.FilePath, req.StartSeconds, req.SubtitlePath, req.Title);
     }
 
-    private void OpenMediaFile(string filePath, double explicitStartSec = 0, string? subtitlePath = null, string? customTitle = null)
+    private void OpenMediaFile(string filePath, double explicitStartSec = 0, string? subtitlePath = null, string? customTitle = null, bool preservePlaylist = false)
     {
         if (_libVlc == null || _mp == null || !File.Exists(filePath)) return;
 
@@ -374,16 +540,23 @@ public partial class MainWindow : Window
         MusicLyricNext.Visibility = Visibility.Collapsed;
 
         _currentFilePath = System.IO.Path.GetFullPath(filePath);
+        _currentMediaSource = _currentFilePath;
+        _isCurrentStream = false;
+        _hasLoadedMedia = true;
+        _lastResolvedMediaUrl = "";
+        _lastResolvedAudioSlaveUrl = null;
         _currentDisplayTitle = !string.IsNullOrWhiteSpace(customTitle)
             ? customTitle
             : System.IO.Path.GetFileNameWithoutExtension(_currentFilePath);
 
-        Title = $"{_currentDisplayTitle} — Aether Player";
+        Title = $"{_currentDisplayTitle} — Aether Pulse";
         TitleText.Text = _currentDisplayTitle;
         WelcomeOverlay.Visibility = Visibility.Collapsed;
 
         bool isAudio = EpisodeDetector.IsAudioFile(_currentFilePath);
+        _isAudioMode = isAudio;
         MusicModeOverlay.Visibility = isAudio ? Visibility.Visible : Visibility.Collapsed;
+        MusicQuickBar.Visibility = isAudio ? Visibility.Visible : Visibility.Collapsed;
         MusicTitleText.Text = _currentDisplayTitle;
         MusicArtistText.Visibility = Visibility.Collapsed;
         MusicCoverImg.Source = null;
@@ -392,37 +565,67 @@ public partial class MainWindow : Window
         if (isAudio)
         {
             MusicFormatText.Text = System.IO.Path.GetExtension(_currentFilePath).TrimStart('.').ToUpperInvariant() + " AUDIO";
-            TryLoadFolderAlbumArt(_currentFilePath);
+            var embeddedBmp = PlaylistManagerService.TryExtractEmbeddedCoverArt(_currentFilePath);
+            if (embeddedBmp != null)
+            {
+                MusicCoverImg.Source = embeddedBmp;
+                MusicCoverImg.Visibility = Visibility.Visible;
+                MusicNoteFallback.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                TryLoadFolderAlbumArt(_currentFilePath);
+            }
             _lyrics.TryLoadForAudio(_currentFilePath);
         }
 
-        // Build natural-sorted folder playlist asynchronously so playback starts instantly without disk-scan delay
-        var targetForList = _currentFilePath;
-        _playlist.Clear();
-        _playlist.Add(targetForList);
-        _ = Task.Run(() => EpisodeDetector.GetFolderPlaylist(targetForList)).ContinueWith(t =>
+        // Preserve user's active/saved playlist when playing a track already in the queue; otherwise auto-scan folder
+        bool alreadyInList = _playlist.Any(p => string.Equals(p.Source, _currentFilePath, StringComparison.OrdinalIgnoreCase));
+        if (!preservePlaylist && !alreadyInList && string.IsNullOrEmpty(_activePlaylistName))
         {
-            if (t.IsCompletedSuccessfully)
+            var targetForList = _currentFilePath;
+            _playlist.Clear();
+            _playlist.Add(new PlaylistEntry { Source = targetForList, Title = _currentDisplayTitle, IsStream = false });
+            _ = Task.Run(() => EpisodeDetector.GetFolderPlaylist(targetForList)).ContinueWith(t =>
             {
-                Dispatcher.BeginInvoke(() =>
+                if (t.IsCompletedSuccessfully)
                 {
-                    if (!string.Equals(_currentFilePath, targetForList, StringComparison.OrdinalIgnoreCase)) return;
-                    _playlist.Clear();
-                    _playlist.AddRange(t.Result);
-                    RefreshPlaylistUi();
-                });
-            }
-        });
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!string.Equals(_currentFilePath, targetForList, StringComparison.OrdinalIgnoreCase)) return;
+                        _playlist.Clear();
+                        foreach (var f in t.Result)
+                            _playlist.Add(new PlaylistEntry { Source = f, Title = System.IO.Path.GetFileNameWithoutExtension(f), IsStream = false });
+                        RefreshPlaylistUi();
+                        UpdateMusicQueueBadge();
+                    });
+                }
+            });
+        }
+        else if (!alreadyInList)
+        {
+            _playlist.Add(new PlaylistEntry { Source = _currentFilePath, Title = _currentDisplayTitle, IsStream = false });
+        }
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
         RefreshBookmarksUi();
 
-        // Resume from explicit start or SQLite saved timestamp
+        // Resume from explicit start or SQLite saved timestamp (audio tracks start from 0 unless explicit)
         _pendingStartMs = explicitStartSec > 0
             ? (long)(explicitStartSec * 1000)
-            : App.ResumeDb.GetSavedPositionMs(_currentFilePath);
+            : (isAudio ? 0 : App.ResumeDb.GetSavedPositionMs(_currentFilePath));
         _pendingSubtitlePath = subtitlePath;
+
+        bool needColorFilter = HasActiveColorAdjustments();
+        _colorFilterPipelineActive = needColorFilter;
 
         _currentMedia?.Dispose();
         _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+        if (needColorFilter)
+        {
+            _currentMedia.AddOption(":avcodec-hw=none");
+            _currentMedia.AddOption(":video-filter=adjust");
+        }
         _videoRotationDeg = 0;
         _videoZoom = 1.0;
         SeekSlider.Value = 0;
@@ -433,13 +636,142 @@ public partial class MainWindow : Window
         _mp.Play(_currentMedia);
         _mp.SetRate((float)_playbackSpeed);
         Win11Dwm.ForceBlackHwndTree(this);
+        EnsureOverlayAboveVideo();
         ShowControlsTemporarily();
+    }
+
+    private async Task OpenStreamUrlAsync(string rawUrl, string? overrideTitle = null, bool addToPlaylistIfMissing = true)
+    {
+        if (_libVlc == null || _mp == null || string.IsNullOrWhiteSpace(rawUrl)) return;
+        ShowOsd("🌐 Yayın çözümleniyor...");
+        var res = await StreamResolverService.ResolveAsync(rawUrl, status => Dispatcher.BeginInvoke(() => ShowOsd(status)));
+        if (!res.Ok)
+        {
+            ShowOsd("⚠ " + res.Error);
+            ShowControlsTemporarily();
+            return;
+        }
+
+        SaveCurrentPosition();
+        CancelNextEpCountdown();
+        _abStartMs = -1;
+        _abEndMs = -1;
+        AbLoopBtn.Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240));
+        _dualSub.Clear();
+        DualSubtitleBorder.Visibility = Visibility.Collapsed;
+        _thumbService.ClearCache();
+        _lyrics.Clear();
+        _cachedChapters = null;
+        _activeSkipChapter = null;
+        SkipChapterBtn.Visibility = Visibility.Collapsed;
+
+        _currentFilePath = "";
+        _currentMediaSource = rawUrl.Trim();
+        _isCurrentStream = true;
+        _hasLoadedMedia = true;
+        _lastResolvedMediaUrl = res.MediaUrl;
+        _lastResolvedAudioSlaveUrl = res.AudioSlaveUrl;
+        _currentDisplayTitle = !string.IsNullOrWhiteSpace(overrideTitle)
+            ? overrideTitle
+            : (string.IsNullOrWhiteSpace(res.Title) ? "Canlı Yayın" : res.Title);
+
+        Title = $"{_currentDisplayTitle} — Aether Pulse";
+        TitleText.Text = _currentDisplayTitle;
+        WelcomeOverlay.Visibility = Visibility.Collapsed;
+
+        _isAudioMode = res.IsAudioOnly;
+        MusicModeOverlay.Visibility = res.IsAudioOnly ? Visibility.Visible : Visibility.Collapsed;
+        MusicQuickBar.Visibility = res.IsAudioOnly ? Visibility.Visible : Visibility.Collapsed;
+        if (res.IsAudioOnly)
+        {
+            MusicTitleText.Text = _currentDisplayTitle;
+            MusicArtistText.Visibility = Visibility.Collapsed;
+            MusicCoverImg.Source = null;
+            MusicCoverImg.Visibility = Visibility.Collapsed;
+            MusicNoteFallback.Visibility = Visibility.Visible;
+            MusicFormatText.Text = "ONLINE AUDIO";
+        }
+
+        if (addToPlaylistIfMissing && !_playlist.Any(p => string.Equals(p.Source, _currentMediaSource, StringComparison.OrdinalIgnoreCase)))
+        {
+            _playlist.Add(new PlaylistEntry { Source = _currentMediaSource, Title = _currentDisplayTitle, IsStream = true });
+        }
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+
+        bool needColorFilter = HasActiveColorAdjustments() && !res.IsAudioOnly;
+        _colorFilterPipelineActive = needColorFilter;
+
+        _currentMedia?.Dispose();
+        // CRITICAL: Use FromType.FromLocation so %-encoded YouTube/HLS signatures are NEVER mangled by Uri!
+        _currentMedia = new Media(_libVlc, res.MediaUrl, FromType.FromLocation);
+        _currentMedia.AddOption(":network-caching=1200");
+        _currentMedia.AddOption(":http-reconnect=true");
+        if (!string.IsNullOrWhiteSpace(res.AudioSlaveUrl))
+            _currentMedia.AddOption($":input-slave={res.AudioSlaveUrl}");
+        if (needColorFilter)
+        {
+            _currentMedia.AddOption(":avcodec-hw=none");
+            _currentMedia.AddOption(":video-filter=adjust");
+        }
+
+        SeekSlider.Value = 0;
+        TimeText.Text = "00:00 / 00:00";
+        _mp.Scale = 0f;
+        _mp.AspectRatio = null;
+        _mp.CropGeometry = null;
+        _mp.Play(_currentMedia);
+        _mp.SetRate((float)_playbackSpeed);
+        Win11Dwm.ForceBlackHwndTree(this);
+        EnsureOverlayAboveVideo();
+        ShowControlsTemporarily();
+        ShowOsd($"▶ Yayın açıldı: {_currentDisplayTitle}");
+    }
+
+    private void PlayPlaylistEntry(PlaylistEntry entry)
+    {
+        if (entry.IsStream || entry.Source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || entry.Source.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            _ = OpenStreamUrlAsync(entry.Source, entry.DisplayTitle, addToPlaylistIfMissing: false);
+        else if (File.Exists(entry.Source))
+            OpenMediaFile(entry.Source, customTitle: entry.Title, preservePlaylist: true);
+        else
+            ShowOsd($"⚠ Dosya bulunamadı: {entry.DisplayTitle}");
     }
 
     private void OnMediaPlaying()
     {
         PlayPauseBtn.Content = "⏸";
         if (_mp == null) return;
+        // Prevent Windows screen-off / sleep during video playback (keep system awake for music)
+        Win11Dwm.PreventSystemSleep(keepDisplayOn: !_isAudioMode, keepSystemAwake: true);
+
+        // Re-apply persisted volume, mute, equalizer, and color studio now that LibVLC's aout/vout exist!
+        void ApplySavedAudioAndColor()
+        {
+            if (_mp == null) return;
+            try
+            {
+                int vol = Math.Clamp(App.Settings.Data.LastVolume, 0, 200);
+                _mp.Volume = vol;
+                _mp.Mute = App.Settings.Data.IsMuted;
+                if (_equalizer != null)
+                {
+                    if (App.Settings.Data.EqEnabled) _mp.SetEqualizer(_equalizer);
+                    else _mp.UnsetEqualizer();
+                }
+                if (_colorFilterPipelineActive && HasActiveColorAdjustments())
+                {
+                    _mp.SetAdjustInt(VideoAdjustOption.Enable, 1);
+                    _mp.SetAdjustFloat(VideoAdjustOption.Brightness, (float)_colorBrightness);
+                    _mp.SetAdjustFloat(VideoAdjustOption.Contrast, (float)_colorContrast);
+                    _mp.SetAdjustFloat(VideoAdjustOption.Saturation, (float)_colorSaturation);
+                    _mp.SetAdjustFloat(VideoAdjustOption.Gamma, (float)_colorGamma);
+                }
+            }
+            catch { }
+        }
+        ApplySavedAudioAndColor();
+        _ = Task.Delay(200).ContinueWith(_ => Dispatcher.BeginInvoke(ApplySavedAudioAndColor));
 
         if (_pendingStartMs > 0)
         {
@@ -451,7 +783,12 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(_pendingSubtitlePath) && File.Exists(_pendingSubtitlePath))
         {
-            try { _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(_pendingSubtitlePath).AbsoluteUri, true); } catch { }
+            try
+            {
+                var safeSub = SubtitleOverlayService.EnsureUtf8SubtitleCopy(_pendingSubtitlePath);
+                _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(safeSub).AbsoluteUri, true);
+            }
+            catch { }
             _pendingSubtitlePath = null;
         }
 
@@ -465,9 +802,25 @@ public partial class MainWindow : Window
                 MediaInfoText.Text = $"{w}×{h}";
                 MediaInfoBadge.Visibility = Visibility.Visible;
             }
-            else if (EpisodeDetector.IsAudioFile(_currentFilePath))
+            else if (_isAudioMode || (!string.IsNullOrEmpty(_currentFilePath) && EpisodeDetector.IsAudioFile(_currentFilePath)))
             {
-                var ext = System.IO.Path.GetExtension(_currentFilePath).TrimStart('.').ToUpperInvariant();
+                var ext = !string.IsNullOrEmpty(_currentFilePath)
+                    ? System.IO.Path.GetExtension(_currentFilePath).TrimStart('.').ToUpperInvariant()
+                    : "STREAM";
+                string extra = "";
+                try
+                {
+                    var aTrack = _currentMedia?.Tracks?.FirstOrDefault(t => t.TrackType == TrackType.Audio);
+                    if (aTrack != null)
+                    {
+                        var parts = new List<string>();
+                        if (aTrack.Value.Data.Audio.Rate > 0) parts.Add($"{aTrack.Value.Data.Audio.Rate / 1000.0:0.#} kHz");
+                        if (aTrack.Value.Bitrate > 0) parts.Add($"{aTrack.Value.Bitrate / 1000} kbps");
+                        if (parts.Count > 0) extra = " • " + string.Join(" • ", parts);
+                    }
+                }
+                catch { }
+                MusicFormatText.Text = $"{ext}{extra}";
                 MediaInfoText.Text = ext;
                 MediaInfoBadge.Visibility = Visibility.Visible;
                 LoadEmbeddedMusicMetadata();
@@ -485,7 +838,12 @@ public partial class MainWindow : Window
         RefreshChapterCache();
         DrawChapterMarkers();
         Win11Dwm.ForceBlackHwndTree(this);
-        _ = Task.Delay(140).ContinueWith(_ => Dispatcher.BeginInvoke(() => Win11Dwm.ForceBlackHwndTree(this)));
+        EnsureOverlayAboveVideo();
+        _ = Task.Delay(140).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+        {
+            Win11Dwm.ForceBlackHwndTree(this);
+            EnsureOverlayAboveVideo();
+        }));
         ShowControlsTemporarily();
     }
 
@@ -578,9 +936,12 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private PlaylistEntry? _pendingNextEntry;
+
     private void OnMediaEnded()
     {
         PlayPauseBtn.Content = "▶";
+        Win11Dwm.PreventSystemSleep(false, false);
         SaveCurrentPosition(forceFinished: true);
         ShowControlsTemporarily();
 
@@ -592,33 +953,43 @@ public partial class MainWindow : Window
         }
 
         // Repeat One mode: replay current media immediately
-        if (_repeatMode == 1 && !string.IsNullOrEmpty(_currentFilePath) && File.Exists(_currentFilePath))
+        if (_repeatMode == 1 && _hasLoadedMedia)
         {
-            OpenMediaFile(_currentFilePath, explicitStartSec: 0.01);
+            if (_isCurrentStream && !string.IsNullOrEmpty(_currentMediaSource))
+                _ = OpenStreamUrlAsync(_currentMediaSource, _currentDisplayTitle, addToPlaylistIfMissing: false);
+            else if (!string.IsNullOrEmpty(_currentFilePath) && File.Exists(_currentFilePath))
+                OpenMediaFile(_currentFilePath, explicitStartSec: 0.01, preservePlaylist: true);
             return;
         }
 
-        var next = GetNextPlaylistTrack(allowWrap: _repeatMode == 2);
-        if (!string.IsNullOrEmpty(next) && File.Exists(next))
+        var next = GetNextPlaylistEntry(allowWrap: _repeatMode == 2);
+        if (next == null) return;
+
+        // Seamless instant auto-next for Music Mode (no 5-second video countdown delay!)
+        if (_isAudioMode)
         {
-            _pendingNextEpPath = next;
-            _nextEpCountdown = 5;
-            NextEpTitle.Text = System.IO.Path.GetFileNameWithoutExtension(next);
-            NextEpHeader.Text = $"{PlayerLocalization.T("lbl.next_ep")} — {_nextEpCountdown}s";
-            NextEpCard.Visibility = Visibility.Visible;
-            _nextEpTimer.Start();
+            PlayPlaylistEntry(next);
+            return;
         }
+
+        _pendingNextEntry = next;
+        _pendingNextEpPath = next.Source;
+        _nextEpCountdown = 5;
+        NextEpTitle.Text = next.DisplayTitle;
+        NextEpHeader.Text = $"{PlayerLocalization.T("lbl.next_ep")} — {_nextEpCountdown}s";
+        NextEpCard.Visibility = Visibility.Visible;
+        _nextEpTimer.Start();
     }
 
-    private string? GetNextPlaylistTrack(bool allowWrap)
+    private PlaylistEntry? GetNextPlaylistEntry(bool allowWrap)
     {
         if (_playlist.Count == 0) return null;
         if (_shuffleEnabled && _playlist.Count > 1)
         {
-            var candidates = _playlist.Where(f => !string.Equals(f, _currentFilePath, StringComparison.OrdinalIgnoreCase)).ToList();
+            var candidates = _playlist.Where(e => !string.Equals(e.Source, _currentMediaSource, StringComparison.OrdinalIgnoreCase)).ToList();
             return candidates.Count > 0 ? candidates[_rng.Next(candidates.Count)] : _playlist[0];
         }
-        int idx = _playlist.FindIndex(f => string.Equals(f, _currentFilePath, StringComparison.OrdinalIgnoreCase));
+        int idx = _playlist.FindIndex(e => string.Equals(e.Source, _currentMediaSource, StringComparison.OrdinalIgnoreCase));
         if (idx >= 0 && idx + 1 < _playlist.Count) return _playlist[idx + 1];
         if (allowWrap && _playlist.Count > 0) return _playlist[0];
         return null;
@@ -629,9 +1000,9 @@ public partial class MainWindow : Window
         _nextEpCountdown--;
         if (_nextEpCountdown <= 0)
         {
-            var next = _pendingNextEpPath;
+            var next = _pendingNextEntry;
             CancelNextEpCountdown();
-            if (!string.IsNullOrEmpty(next)) OpenMediaFile(next);
+            if (next != null) PlayPlaylistEntry(next);
             return;
         }
         NextEpHeader.Text = $"{PlayerLocalization.T("lbl.next_ep")} — {_nextEpCountdown}s";
@@ -641,12 +1012,13 @@ public partial class MainWindow : Window
     {
         _nextEpTimer.Stop();
         _pendingNextEpPath = null;
+        _pendingNextEntry = null;
         NextEpCard.Visibility = Visibility.Collapsed;
     }
 
     private void OnUiTick(object? sender, EventArgs e)
     {
-        if (_mp == null || string.IsNullOrEmpty(_currentFilePath)) return;
+        if (_mp == null || !_hasLoadedMedia) return;
         long len = _mp.Length;
         long cur = _mp.Time;
 
@@ -680,13 +1052,14 @@ public partial class MainWindow : Window
             DualSubtitleBorder.Visibility = Visibility.Collapsed;
         }
 
-        // Music Mode: Synced .lrc Lyrics & Animated Rhythm Visualizer
+        // Music Mode: Synced .lrc Lyrics & Smooth Interpolated Rhythm Visualizer
         if (MusicModeOverlay.IsVisible)
         {
-            if (_mp.IsPlaying)
+            for (int i = 0; i < _vizBars.Length; i++)
             {
-                for (int i = 0; i < _vizBars.Length; i++)
-                    _vizBars[i].Height = _rng.Next(6, 33);
+                double target = _mp.IsPlaying ? _rng.Next(7, 35) : 6.0;
+                _vizHeights[i] = _vizHeights[i] <= 0 ? target : (_vizHeights[i] * 0.45 + target * 0.55);
+                _vizBars[i].Height = _vizHeights[i];
             }
             if (_lyrics.HasLyrics)
             {
@@ -877,6 +1250,307 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateMusicQueueBadge()
+    {
+        if (MusicQueueBadge == null) return;
+        if (!_isAudioMode || _playlist.Count == 0)
+        {
+            MusicQueueBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+        int idx = _playlist.FindIndex(e => string.Equals(e.Source, _currentMediaSource, StringComparison.OrdinalIgnoreCase));
+        var plSuffix = string.IsNullOrWhiteSpace(_activePlaylistName) ? "" : $"  •  {_activePlaylistName}";
+        MusicQueueBadgeText.Text = idx >= 0
+            ? $"♫ Parça {idx + 1} / {_playlist.Count}{plSuffix}"
+            : $"♫ {_playlist.Count} Parça{plSuffix}";
+        MusicQueueBadge.Visibility = Visibility.Visible;
+    }
+
+    private void SyncShuffleRepeatUi()
+    {
+        if (PlShuffleBtn != null)
+        {
+            PlShuffleBtn.Foreground = _shuffleEnabled
+                ? new SolidColorBrush(Color.FromRgb(192, 132, 252))
+                : new SolidColorBrush(Color.FromRgb(203, 213, 225));
+            PlShuffleBtn.Background = _shuffleEnabled
+                ? new SolidColorBrush(Color.FromArgb(48, 139, 92, 246))
+                : Brushes.Transparent;
+        }
+        if (MusicShufflePill != null)
+        {
+            MusicShufflePill.Content = _shuffleEnabled ? "🔀 Karıştır: Açık" : "🔀 Karıştır";
+            MusicShufflePill.Foreground = _shuffleEnabled
+                ? new SolidColorBrush(Color.FromRgb(192, 132, 252))
+                : new SolidColorBrush(Color.FromRgb(226, 232, 240));
+        }
+        if (PlRepeatBtn != null)
+        {
+            PlRepeatBtn.Content = _repeatMode switch { 1 => "🔂", 2 => "🔁∞", _ => "🔁" };
+            PlRepeatBtn.Foreground = _repeatMode > 0
+                ? new SolidColorBrush(Color.FromRgb(251, 146, 60))
+                : new SolidColorBrush(Color.FromRgb(203, 213, 225));
+            PlRepeatBtn.Background = _repeatMode > 0
+                ? new SolidColorBrush(Color.FromArgb(40, 249, 115, 22))
+                : Brushes.Transparent;
+        }
+        if (MusicRepeatPill != null)
+        {
+            MusicRepeatPill.Content = _repeatMode switch
+            {
+                1 => "🔂 Tekrar: Tek",
+                2 => "🔁 Tekrar: Liste",
+                _ => "🔁 Tekrar: Kapalı"
+            };
+            MusicRepeatPill.Foreground = _repeatMode > 0
+                ? new SolidColorBrush(Color.FromRgb(251, 146, 60))
+                : new SolidColorBrush(Color.FromRgb(226, 232, 240));
+        }
+    }
+
+    private void RefreshSavedPlaylistCombo()
+    {
+        if (SavedPlaylistCombo == null) return;
+        _suppressSavedPlaylistCombo = true;
+        try
+        {
+            SavedPlaylistCombo.Items.Clear();
+            SavedPlaylistCombo.Items.Add(new ComboBoxItem { Tag = "", Content = "— Anlık Liste —" });
+            int selIdx = 0;
+            var names = PlaylistManagerService.ListSavedPlaylistNames();
+            for (int i = 0; i < names.Count; i++)
+            {
+                SavedPlaylistCombo.Items.Add(new ComboBoxItem { Tag = names[i], Content = "🎵 " + names[i] });
+                if (string.Equals(names[i], _activePlaylistName, StringComparison.OrdinalIgnoreCase))
+                    selIdx = i + 1;
+            }
+            SavedPlaylistCombo.SelectedIndex = selIdx;
+        }
+        finally { _suppressSavedPlaylistCombo = false; }
+    }
+
+    private void SavedPlaylistCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSavedPlaylistCombo || !IsLoaded) return;
+        if (SavedPlaylistCombo.SelectedItem is not ComboBoxItem ci) return;
+        var name = ci.Tag?.ToString() ?? "";
+        if (string.IsNullOrEmpty(name))
+        {
+            _activePlaylistName = "";
+            UpdateMusicQueueBadge();
+            return;
+        }
+        var loaded = PlaylistManagerService.LoadSavedPlaylist(name);
+        if (loaded == null) return;
+        _activePlaylistName = loaded.Name;
+        _playlist.Clear();
+        _playlist.AddRange(loaded.Items);
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+        ShowOsd($"☰ '{loaded.Name}' yüklendi ({_playlist.Count} öğe)");
+        if (_playlist.Count > 0 && !_hasLoadedMedia)
+            PlayPlaylistEntry(_playlist[0]);
+    }
+
+    private void PlaylistSaveAsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var defaultName = string.IsNullOrWhiteSpace(_activePlaylistName) ? $"Listem {DateTime.Now:dd.MM}" : _activePlaylistName;
+        var name = PromptTextDialog("💾 Oynatma Listesi Oluştur / Kaydet", "Liste adını girin:", defaultName);
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (PlaylistManagerService.SavePlaylist(name, _playlist))
+        {
+            _activePlaylistName = name.Trim();
+            RefreshSavedPlaylistCombo();
+            UpdateMusicQueueBadge();
+            ShowOsd($"💾 '{_activePlaylistName}' kaydedildi ({_playlist.Count} öğe)");
+        }
+        else ShowOsd("⚠ Liste kaydedilemedi.");
+    }
+
+    private void PlaylistDeleteSavedBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_activePlaylistName))
+        {
+            ShowOsd("Silmek için önce kayıtlı bir liste seçin.");
+            return;
+        }
+        var target = _activePlaylistName;
+        if (PlaylistManagerService.DeleteSavedPlaylist(target))
+        {
+            _activePlaylistName = "";
+            RefreshSavedPlaylistCombo();
+            UpdateMusicQueueBadge();
+            ShowOsd($"🗑 '{target}' kayıtlı listesi silindi.");
+        }
+    }
+
+    private void PlaylistImportFolderBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog { Title = "Müzik veya Video Klasörünü Seç" };
+        if (dlg.ShowDialog(GetOverlayHostWindow()) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+            ImportAndPlayFolder(dlg.FolderName);
+    }
+
+    private void ImportAndPlayFolder(string folderPath)
+    {
+        var items = PlaylistManagerService.ImportFolder(folderPath, includeSubfolders: true);
+        if (items.Count == 0) { ShowOsd("⚠ Klasörde medya dosyası bulunamadı."); return; }
+        int added = 0;
+        foreach (var it in items)
+        {
+            if (!_playlist.Any(p => string.Equals(p.Source, it.Source, StringComparison.OrdinalIgnoreCase)))
+            {
+                _playlist.Add(it);
+                added++;
+            }
+        }
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+        ShowOsd($"📁 Klasörden {added} parça listeye çekildi.");
+        if (!_hasLoadedMedia && _playlist.Count > 0) PlayPlaylistEntry(_playlist[0]);
+    }
+
+    private void ImportAndPlayPlaylistFile(string playlistPath)
+    {
+        var items = PlaylistManagerService.ImportPlaylistFile(playlistPath);
+        if (items.Count == 0) { ShowOsd("⚠ Oynatma listesi dosyasında geçerli öğe bulunamadı."); return; }
+        _playlist.Clear();
+        _playlist.AddRange(items);
+        _activePlaylistName = System.IO.Path.GetFileNameWithoutExtension(playlistPath);
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+        ShowOsd($"📥 '{_activePlaylistName}' çekildi ({items.Count} öğe)");
+        PlayPlaylistEntry(_playlist[0]);
+    }
+
+    private void PlaylistPullMenuBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = PlPullBtn, Placement = PlacementMode.Bottom };
+        void Add(string text, Action act)
+        {
+            var mi = new MenuItem { Header = text };
+            mi.Click += (_, _) => act();
+            menu.Items.Add(mi);
+        }
+        Add("📂 Liste Dosyası Çek (.m3u / .m3u8 / .pls / .xspf)...", () =>
+        {
+            var ofd = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Oynatma Listesi Dosyası Seç",
+                Filter = "Oynatma Listeleri|*.m3u;*.m3u8;*.pls;*.xspf|Tüm Dosyalar|*.*"
+            };
+            if (ofd.ShowDialog(GetOverlayHostWindow()) == true)
+                ImportAndPlayPlaylistFile(ofd.FileName);
+        });
+        Add("🌐 Online Liste Çek (YouTube / SoundCloud / URL)...", PullOnlinePlaylistDialog);
+        menu.Items.Add(new Separator());
+        Add("✨ Yeni Boş Liste Oluştur...", () =>
+        {
+            var name = PromptTextDialog("✨ Yeni Oynatma Listesi", "Yeni liste adını girin:", "Yeni Listem");
+            if (string.IsNullOrWhiteSpace(name)) return;
+            _playlist.Clear();
+            _activePlaylistName = name.Trim();
+            PlaylistManagerService.SavePlaylist(_activePlaylistName, _playlist);
+            RefreshSavedPlaylistCombo();
+            RefreshPlaylistUi();
+            UpdateMusicQueueBadge();
+            ShowOsd($"✨ '{_activePlaylistName}' oluşturuldu — dosya/klasör ekleyebilirsin.");
+        });
+        Add("💾 Mevcut Listeyi .m3u8 Olarak Dışa Aktar...", () =>
+        {
+            if (_playlist.Count == 0) { ShowOsd("Dışa aktarılacak öğe yok."); return; }
+            var sfd = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Oynatma Listesini Dışa Aktar (.m3u8)",
+                Filter = "M3U8 Oynatma Listesi|*.m3u8",
+                FileName = string.IsNullOrWhiteSpace(_activePlaylistName) ? "AetherPlaylist.m3u8" : $"{_activePlaylistName}.m3u8"
+            };
+            if (sfd.ShowDialog(GetOverlayHostWindow()) == true)
+            {
+                bool ok = PlaylistManagerService.ExportM3u8(sfd.FileName, _playlist);
+                ShowOsd(ok ? $"💾 Dışa aktarıldı: {System.IO.Path.GetFileName(sfd.FileName)}" : "⚠ Dışa aktarılamadı.");
+            }
+        });
+        _isMenuOpen = true;
+        menu.Closed += (_, _) => { _isMenuOpen = false; ShowControlsTemporarily(); };
+        menu.IsOpen = true;
+    }
+
+    private async void PullOnlinePlaylistDialog()
+    {
+        var defaultUrl = Clipboard.ContainsText() && Clipboard.GetText().StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? Clipboard.GetText().Trim() : "";
+        var url = PromptTextDialog("🌐 Online Oynatma Listesi Çek", "YouTube / YouTube Music / SoundCloud oynatma listesi URL'si:", defaultUrl);
+        if (string.IsNullOrWhiteSpace(url)) return;
+
+        var (ok, items, err) = await StreamResolverService.ResolvePlaylistAsync(url, s => Dispatcher.BeginInvoke(() => ShowOsd(s)));
+        if (!ok || items.Count == 0)
+        {
+            ShowOsd("⚠ Liste çekilemedi: " + err);
+            return;
+        }
+        int added = 0;
+        foreach (var it in items)
+        {
+            if (!_playlist.Any(p => string.Equals(p.Source, it.Source, StringComparison.OrdinalIgnoreCase)))
+            {
+                _playlist.Add(it);
+                added++;
+            }
+        }
+        PlaylistDrawer.Visibility = Visibility.Visible;
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+        ShowOsd($"🌐 {added} parça online listeden çekildi!");
+        if (!_hasLoadedMedia && _playlist.Count > 0) PlayPlaylistEntry(_playlist[0]);
+    }
+
+    private string? PromptTextDialog(string title, string prompt, string defaultValue = "")
+    {
+        var dlg = new Window
+        {
+            Title = title,
+            Owner = GetOverlayHostWindow(),
+            Topmost = _isFullscreen || _isMiniPiP,
+            Width = 440,
+            Height = 172,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ResizeMode = ResizeMode.NoResize,
+            Background = new SolidColorBrush(Color.FromRgb(14, 14, 20)),
+            Foreground = Brushes.White
+        };
+        dlg.Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(dlg);
+        var sp = new StackPanel { Margin = new Thickness(18) };
+        sp.Children.Add(new TextBlock { Text = prompt, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 8) });
+        var tb = new TextBox
+        {
+            Text = defaultValue,
+            Background = new SolidColorBrush(Color.FromRgb(24, 24, 36)),
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 192, 132, 252)),
+            Padding = new Thickness(10, 7, 10, 7),
+            FontSize = 12.5
+        };
+        sp.Children.Add(tb);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var cancel = new Button { Content = "İptal", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(14, 5, 14, 5) };
+        var ok = new Button { Content = "Tamam", Style = (Style)Application.Current.Resources["PillBtn"], Background = new SolidColorBrush(Color.FromArgb(80, 139, 92, 246)), Padding = new Thickness(16, 5, 16, 5) };
+        cancel.Click += (_, _) => dlg.DialogResult = false;
+        ok.Click += (_, _) => dlg.DialogResult = true;
+        tb.KeyDown += (_, ke) =>
+        {
+            if (ke.Key == Key.Enter) { ke.Handled = true; dlg.DialogResult = true; }
+            else if (ke.Key == Key.Escape) { ke.Handled = true; dlg.DialogResult = false; }
+        };
+        dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
+        row.Children.Add(cancel);
+        row.Children.Add(ok);
+        sp.Children.Add(row);
+        dlg.Content = sp;
+        return dlg.ShowDialog() == true ? tb.Text.Trim() : null;
+    }
+
     private void RefreshPlaylistUi()
     {
         PlaylistBox.Items.Clear();
@@ -888,23 +1562,27 @@ public partial class MainWindow : Window
 
         for (int i = 0; i < _playlist.Count; i++)
         {
-            var f = _playlist[i];
-            var name = System.IO.Path.GetFileNameWithoutExtension(f);
+            var entry = _playlist[i];
+            var name = entry.DisplayTitle;
             if (!string.IsNullOrEmpty(filter) && !name.Contains(filter, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            bool cur = string.Equals(f, _currentFilePath, StringComparison.OrdinalIgnoreCase);
-            var ext = System.IO.Path.GetExtension(f).TrimStart('.').ToUpperInvariant();
+            bool cur = string.Equals(entry.Source, _currentMediaSource, StringComparison.OrdinalIgnoreCase);
 
             var row = new DockPanel();
             var badge = new Border
             {
                 CornerRadius = new CornerRadius(4),
-                Background = new SolidColorBrush(Color.FromArgb(30, 192, 132, 252)),
+                Background = new SolidColorBrush(entry.IsStream ? Color.FromArgb(34, 56, 189, 248) : Color.FromArgb(30, 192, 132, 252)),
                 Padding = new Thickness(5, 1, 5, 1),
                 Margin = new Thickness(6, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = ext, FontSize = 9.5, Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)) }
+                Child = new TextBlock
+                {
+                    Text = !string.IsNullOrEmpty(entry.DurationText) ? entry.DurationText : entry.FormatBadge,
+                    FontSize = 9.5,
+                    Foreground = new SolidColorBrush(entry.IsStream ? Color.FromRgb(125, 211, 252) : Color.FromRgb(192, 132, 252))
+                }
             };
             DockPanel.SetDock(badge, Dock.Right);
             row.Children.Add(badge);
@@ -921,7 +1599,7 @@ public partial class MainWindow : Window
             };
             row.Children.Add(title);
 
-            var item = new ListBoxItem { Tag = f, Content = row };
+            var item = new ListBoxItem { Tag = entry, Content = row };
             PlaylistBox.Items.Add(item);
         }
     }
@@ -934,48 +1612,53 @@ public partial class MainWindow : Window
         {
             Title = "Oynatma Listesine Dosya Ekle",
             Multiselect = true,
-            Filter = "Medya Dosyaları|*.mkv;*.mp4;*.webm;*.avi;*.mov;*.ts;*.m2ts;*.flv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.m4a|Tüm Dosyalar|*.*"
+            Filter = "Medya Dosyaları|*.mkv;*.mp4;*.webm;*.avi;*.mov;*.ts;*.m2ts;*.flv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.m4a;*.aac|Oynatma Listeleri|*.m3u;*.m3u8;*.pls;*.xspf|Tüm Dosyalar|*.*"
         };
-        if (ofd.ShowDialog(this) != true || ofd.FileNames.Length == 0) return;
+        if (ofd.ShowDialog(GetOverlayHostWindow()) != true || ofd.FileNames.Length == 0) return;
 
         int added = 0;
         foreach (var f in ofd.FileNames)
         {
-            if (!_playlist.Contains(f, StringComparer.OrdinalIgnoreCase))
+            if (PlaylistManagerService.IsPlaylistFile(f))
             {
-                _playlist.Add(f);
+                foreach (var it in PlaylistManagerService.ImportPlaylistFile(f))
+                {
+                    if (!_playlist.Any(p => string.Equals(p.Source, it.Source, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _playlist.Add(it);
+                        added++;
+                    }
+                }
+            }
+            else if (!_playlist.Any(p => string.Equals(p.Source, f, StringComparison.OrdinalIgnoreCase)))
+            {
+                _playlist.Add(new PlaylistEntry { Source = f, Title = System.IO.Path.GetFileNameWithoutExtension(f), IsStream = false });
                 added++;
             }
         }
         RefreshPlaylistUi();
-        if (string.IsNullOrEmpty(_currentFilePath) && _playlist.Count > 0)
-            OpenMediaFile(_playlist[0]);
+        UpdateMusicQueueBadge();
+        if (!_hasLoadedMedia && _playlist.Count > 0)
+            PlayPlaylistEntry(_playlist[0]);
         else if (added > 0)
-            ShowOsd($"☰ Listeye {added} dosya eklendi");
+            ShowOsd($"☰ Listeye {added} öğe eklendi");
     }
 
     private void PlaylistShuffleBtn_Click(object sender, RoutedEventArgs e)
     {
         _shuffleEnabled = !_shuffleEnabled;
-        PlShuffleBtn.Foreground = _shuffleEnabled
-            ? new SolidColorBrush(Color.FromRgb(192, 132, 252))
-            : new SolidColorBrush(Color.FromRgb(203, 213, 225));
-        PlShuffleBtn.Background = _shuffleEnabled
-            ? new SolidColorBrush(Color.FromArgb(48, 139, 92, 246))
-            : Brushes.Transparent;
+        App.Settings.Data.ShuffleEnabled = _shuffleEnabled;
+        App.Settings.Save();
+        SyncShuffleRepeatUi();
         ShowOsd(_shuffleEnabled ? "🔀 Karıştır (Shuffle): AÇIK" : "🔀 Karıştır (Shuffle): KAPALI");
     }
 
     private void PlaylistRepeatBtn_Click(object sender, RoutedEventArgs e)
     {
         _repeatMode = (_repeatMode + 1) % 3;
-        PlRepeatBtn.Content = _repeatMode switch { 1 => "🔂", 2 => "🔁∞", _ => "🔁" };
-        PlRepeatBtn.Foreground = _repeatMode > 0
-            ? new SolidColorBrush(Color.FromRgb(251, 146, 60))
-            : new SolidColorBrush(Color.FromRgb(203, 213, 225));
-        PlRepeatBtn.Background = _repeatMode > 0
-            ? new SolidColorBrush(Color.FromArgb(40, 249, 115, 22))
-            : Brushes.Transparent;
+        App.Settings.Data.RepeatMode = _repeatMode;
+        App.Settings.Save();
+        SyncShuffleRepeatUi();
         ShowOsd(_repeatMode switch
         {
             1 => "🔂 Tekrar Modu: Tek Parça",
@@ -986,8 +1669,8 @@ public partial class MainWindow : Window
 
     private void PlaylistMoveUpBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (PlaylistBox.SelectedItem is not ListBoxItem li || li.Tag is not string path) return;
-        int idx = _playlist.FindIndex(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
+        if (PlaylistBox.SelectedItem is not ListBoxItem li || li.Tag is not PlaylistEntry entry) return;
+        int idx = _playlist.IndexOf(entry);
         if (idx <= 0) return;
         (_playlist[idx - 1], _playlist[idx]) = (_playlist[idx], _playlist[idx - 1]);
         RefreshPlaylistUi();
@@ -996,8 +1679,8 @@ public partial class MainWindow : Window
 
     private void PlaylistMoveDownBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (PlaylistBox.SelectedItem is not ListBoxItem li || li.Tag is not string path) return;
-        int idx = _playlist.FindIndex(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
+        if (PlaylistBox.SelectedItem is not ListBoxItem li || li.Tag is not PlaylistEntry entry) return;
+        int idx = _playlist.IndexOf(entry);
         if (idx < 0 || idx >= _playlist.Count - 1) return;
         (_playlist[idx + 1], _playlist[idx]) = (_playlist[idx], _playlist[idx + 1]);
         RefreshPlaylistUi();
@@ -1006,22 +1689,70 @@ public partial class MainWindow : Window
 
     private void PlaylistRemoveBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (PlaylistBox.SelectedItem is not ListBoxItem li || li.Tag is not string path) return;
-        _playlist.RemoveAll(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));
+        if (PlaylistBox.SelectedItem is not ListBoxItem li || li.Tag is not PlaylistEntry entry) return;
+        _playlist.Remove(entry);
         RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
     }
 
     private void PlaylistClearBtn_Click(object sender, RoutedEventArgs e)
     {
         _playlist.Clear();
-        if (!string.IsNullOrEmpty(_currentFilePath)) _playlist.Add(_currentFilePath);
+        _activePlaylistName = "";
+        RefreshSavedPlaylistCombo();
         RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
         ShowOsd("🧹 Oynatma listesi temizlendi");
+    }
+
+    private Window GetOverlayHostWindow() => Window.GetWindow(OverlayRoot) ?? this;
+
+    private bool IsAnyToolWindowOpen() =>
+        (_studioWin?.IsVisible == true) ||
+        (_shortcutsWin?.IsVisible == true) ||
+        (_subSearchWin?.IsVisible == true) ||
+        (_watchWin?.IsVisible == true);
+
+    private bool IsAnyToolWindowActive() =>
+        (_studioWin?.IsActive == true) ||
+        (_shortcutsWin?.IsActive == true) ||
+        (_subSearchWin?.IsActive == true) ||
+        (_watchWin?.IsActive == true);
+
+    private bool IsCursorOverAnyToolWindow() =>
+        Win11Dwm.IsCursorInsideWindow(_studioWin) ||
+        Win11Dwm.IsCursorInsideWindow(_shortcutsWin) ||
+        Win11Dwm.IsCursorInsideWindow(_subSearchWin) ||
+        Win11Dwm.IsCursorInsideWindow(_watchWin);
+
+    private void SyncToolWindowsTopmost()
+    {
+        bool top = _isFullscreen || _isMiniPiP;
+        try { if (_studioWin != null) _studioWin.Topmost = top; } catch { }
+        try { if (_shortcutsWin != null) _shortcutsWin.Topmost = top; } catch { }
+        try { if (_subSearchWin != null) _subSearchWin.Topmost = top; } catch { }
+        try { if (_watchWin != null) _watchWin.Topmost = top; } catch { }
+    }
+
+    private void EnsureOverlayAboveVideo()
+    {
+        Win11Dwm.EnsureOverlayZOrder(this, GetOverlayHostWindow(), _studioWin, _shortcutsWin, _subSearchWin, _watchWin);
     }
 
     private void AnimateBars(bool show)
     {
-        if (_barsVisible == show) return;
+        if (_barsVisible == show)
+        {
+            if (show)
+            {
+                if (TopBar.Visibility != Visibility.Visible) TopBar.Visibility = Visibility.Visible;
+                if (BottomBar.Visibility != Visibility.Visible) BottomBar.Visibility = Visibility.Visible;
+                TopBar.IsHitTestVisible = true;
+                BottomBar.IsHitTestVisible = true;
+                EnsureOverlayAboveVideo();
+            }
+            return;
+        }
         _barsVisible = show;
 
         var dur = TimeSpan.FromMilliseconds(220);
@@ -1029,8 +1760,11 @@ public partial class MainWindow : Window
 
         if (show)
         {
+            TopBar.BeginAnimation(OpacityProperty, null);
+            BottomBar.BeginAnimation(OpacityProperty, null);
             TopBar.Visibility = Visibility.Visible;
             BottomBar.Visibility = Visibility.Visible;
+            EnsureOverlayAboveVideo();
         }
         TopBar.IsHitTestVisible = show;
         BottomBar.IsHitTestVisible = show;
@@ -1086,16 +1820,22 @@ public partial class MainWindow : Window
     private void ShowControlsTemporarily()
     {
         if (!_barsVisible) AnimateBars(true);
+        else if (_isFullscreen) EnsureOverlayAboveVideo();
         if (Cursor != Cursors.Arrow) Cursor = Cursors.Arrow;
         _hideControlsTimer.Stop();
         if (_mp?.IsPlaying == true && !MusicModeOverlay.IsVisible && !WelcomeOverlay.IsVisible)
             _hideControlsTimer.Start();
     }
 
-    private void TogglePlayPause()
+    private void TogglePlayPause(bool allowOpenDialogIfEmpty = false)
     {
         if (_mp == null) return;
-        if (string.IsNullOrEmpty(_currentFilePath)) { OpenFileBtn_Click(this, new RoutedEventArgs()); return; }
+        if (!_hasLoadedMedia)
+        {
+            if (allowOpenDialogIfEmpty)
+                OpenFileBtn_Click(this, new RoutedEventArgs());
+            return;
+        }
         if (_mp.IsPlaying)
         {
             _mp.Pause();
@@ -1115,8 +1855,13 @@ public partial class MainWindow : Window
     private void SeekRelativeMs(long deltaMs)
     {
         if (_mp == null || _mp.Length <= 0) return;
-        long next = Math.Clamp(_mp.Time + deltaMs, 0, _mp.Length - 200);
+        long maxSafe = Math.Max(0, _mp.Length - 500);
+        long next = Math.Clamp(_mp.Time + deltaMs, 0, maxSafe);
         _mp.Time = next;
+        SeekSlider.Value = Math.Clamp((double)next / _mp.Length * 1000.0, 0, 1000);
+        TimeText.Text = _showRemainingTime
+            ? $"-{FormatTime(Math.Max(0, _mp.Length - next))} / {FormatTime(_mp.Length)}"
+            : $"{FormatTime(next)} / {FormatTime(_mp.Length)}";
         int sec = (int)Math.Round(deltaMs / 1000.0);
         ShowCenterOsd(deltaMs >= 0 ? "⏩" : "⏪", $"{(sec >= 0 ? "+" : "")}{sec}s");
         ShowOsd($"{(deltaMs >= 0 ? "⏩" : "⏪")} {FormatTime(next)}");
@@ -1169,12 +1914,21 @@ public partial class MainWindow : Window
                 Height = mon.Height;
             }
 
-            // Lock to exact physical pixel bounds (eliminates 1919x1079 1px DPI gap & #F0F0F0 Win32 erase edges)
+            // Lock to exact physical pixel bounds WITHOUT burying ForegroundWindow HUD!
             Win11Dwm.ApplyExactMonitorFullscreen(this, explicitMonitor);
-            _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            UpdateResizeGripsVisibility();
+            SyncToolWindowsTopmost();
+            EnsureOverlayAboveVideo();
+            _ = Task.Delay(70).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
             {
                 if (_isFullscreen) Win11Dwm.ApplyExactMonitorFullscreen(this, _fullscreenTargetMonitor);
+                EnsureOverlayAboveVideo();
                 DrawChapterMarkers();
+            }));
+            _ = Task.Delay(200).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                EnsureOverlayAboveVideo();
+                ShowControlsTemporarily();
             }));
         }
         else
@@ -1188,18 +1942,28 @@ public partial class MainWindow : Window
 
             if (_preFsBounds.Width >= MinWidth && _preFsBounds.Height >= MinHeight)
             {
-                Left = _preFsBounds.Left;
-                Top = _preFsBounds.Top;
-                Width = _preFsBounds.Width;
-                Height = _preFsBounds.Height;
+                var safeRect = Win11Dwm.ClampBoundsToVirtualScreen(_preFsBounds);
+                Left = safeRect.Left;
+                Top = safeRect.Top;
+                Width = safeRect.Width;
+                Height = safeRect.Height;
             }
             WindowState = _preFsState;
             ApplyWindowStateChrome();
+            UpdateResizeGripsVisibility();
             Win11Dwm.RefreshWindowFrame(this);
-            _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            SyncToolWindowsTopmost();
+            EnsureOverlayAboveVideo();
+            _ = Task.Delay(80).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
             {
                 Win11Dwm.ForceBlackHwndTree(this);
+                EnsureOverlayAboveVideo();
                 DrawChapterMarkers();
+            }));
+            _ = Task.Delay(200).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                EnsureOverlayAboveVideo();
+                ShowControlsTemporarily();
             }));
         }
         ShowControlsTemporarily();
@@ -1214,6 +1978,8 @@ public partial class MainWindow : Window
         MaxBtn.Content = maximized ? "\uE923" : "\uE922";
         Win11Dwm.SetRoundedCorners(this, !maximized);
         Win11Dwm.ForceBlackHwndTree(this);
+        UpdateResizeGripsVisibility();
+        EnsureOverlayAboveVideo();
     }
 
     private void Window_StateChanged(object? sender, EventArgs e) => ApplyWindowStateChrome();
@@ -1273,19 +2039,88 @@ public partial class MainWindow : Window
 
     private void VideoSurface_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (WelcomeOverlay.IsVisible || TopBar.IsMouseOver || BottomBar.IsMouseOver || PlaylistDrawer.IsMouseOver) return;
+        if (TopBar.IsMouseOver || BottomBar.IsMouseOver || PlaylistDrawer.IsMouseOver || MusicQuickBar.IsMouseOver) return;
         e.Handled = true;
 
         var menu = new ContextMenu();
-        void Add(string header, Action act)
+        MenuItem AddTo(ItemsControl parent, string header, Action act, bool bold = false, bool enabled = true)
         {
-            var mi = new MenuItem { Header = header };
+            var mi = new MenuItem
+            {
+                Header = header,
+                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+                IsEnabled = enabled
+            };
             mi.Click += (_, _) => act();
-            menu.Items.Add(mi);
+            parent.Items.Add(mi);
+            return mi;
         }
 
-        Add(_mp?.IsPlaying == true ? "⏸  Duraklat (Space)" : "▶  Oynat (Space)", TogglePlayPause);
-        Add(_isFullscreen ? "⛶  Tam Ekrandan Çık (F)" : "⛶  Tam Ekran (F)", () => ToggleFullscreen());
+        // Top quick playback actions
+        if (_hasLoadedMedia)
+        {
+            AddTo(menu, _mp?.IsPlaying == true ? "⏸  Duraklat (Space)" : "▶  Oynat (Space)", () => TogglePlayPause(allowOpenDialogIfEmpty: false), bold: true);
+            AddTo(menu, "⏹  Durdur & Ana Ekrana Dön", StopAndReturnHome);
+            if (_playlist.Count > 1)
+            {
+                AddTo(menu, "⏮  Önceki Parça / Bölüm", () => PrevBtn_Click(this, new RoutedEventArgs()));
+                AddTo(menu, "⏭  Sonraki Parça / Bölüm", () => NextBtn_Click(this, new RoutedEventArgs()));
+            }
+            menu.Items.Add(new Separator());
+        }
+
+        // 1. Oynatma (Playback)
+        var mPlayback = new MenuItem { Header = "🎬  Oynatma" };
+        var mSpeed = new MenuItem { Header = $"⚡  Oynatma Hızı ({_playbackSpeed:0.##}x)" };
+        foreach (double sp in new[] { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0 })
+        {
+            double sVal = sp;
+            bool curSp = Math.Abs(_playbackSpeed - sVal) < 0.03;
+            AddTo(mSpeed, (curSp ? "✓  " : "     ") + (sVal == 1.0 ? "1.0x (Normal)" : $"{sVal:0.##}x"), () => SetSpeed(sVal), bold: curSp);
+        }
+        mPlayback.Items.Add(mSpeed);
+        AddTo(mPlayback, "🔁  A-B Döngü İşaretle (L)", () => AbLoopBtn_Click(this, new RoutedEventArgs()), enabled: _hasLoadedMedia);
+        AddTo(mPlayback, "⏭  Kare Kare İleri (.)", () => { try { _mp?.NextFrame(); ShowCenterOsd("⏭", "+1 Kare"); } catch { } }, enabled: _hasLoadedMedia && !_isAudioMode);
+        if (_cachedChapters is { Length: > 1 })
+        {
+            mPlayback.Items.Add(new Separator());
+            AddTo(mPlayback, "⏮  Önceki Sahne / Bölüm (Alt+←)", () => JumpChapter(-1));
+            AddTo(mPlayback, "⏭  Sonraki Sahne / Bölüm (Alt+→)", () => JumpChapter(+1));
+        }
+        menu.Items.Add(mPlayback);
+
+        // 2. Ses (Audio)
+        var mAudio = new MenuItem { Header = "🎧  Ses" };
+        var aTracks = _mp?.AudioTrackDescription;
+        if (aTracks != null && aTracks.Length > 0)
+        {
+            var mAudTracks = new MenuItem { Header = "Ses Kanalları" };
+            foreach (var t in aTracks)
+            {
+                int id = t.Id;
+                string name = t.Name;
+                bool active = id == _mp!.AudioTrack;
+                AddTo(mAudTracks, (active ? "✓  " : "     ") + name, () =>
+                {
+                    _mp.SetAudioTrack(id);
+                    if (!string.IsNullOrEmpty(_currentFilePath)) App.ResumeDb.SaveFolderTrackPref(_currentFilePath, name, null);
+                    ShowOsd($"🎧 Ses Kanalı: {name}");
+                }, bold: active);
+            }
+            mAudio.Items.Add(mAudTracks);
+            mAudio.Items.Add(new Separator());
+        }
+        AddTo(mAudio, _mp?.Mute == true ? "🔊  Sesi Aç (M)" : "🔇  Sesi Sustur (M)", () => MuteBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mAudio, "🔊  Ses Artır +%5 (↑)", () => AdjustVolume(+5));
+        AddTo(mAudio, "🔉  Ses Azalt -%5 (↓)", () => AdjustVolume(-5));
+        mAudio.Items.Add(new Separator());
+        AddTo(mAudio, "⏱  Ses Gecikmesi -50ms", () => AdjustAudioDelay(-50), enabled: _hasLoadedMedia);
+        AddTo(mAudio, "⏱  Ses Gecikmesi +50ms", () => AdjustAudioDelay(+50), enabled: _hasLoadedMedia);
+        menu.Items.Add(mAudio);
+
+        // 3. Görüntü (Video)
+        var mVideo = new MenuItem { Header = "📺  Görüntü" };
+        AddTo(mVideo, _isFullscreen ? "⛶  Tam Ekrandan Çık (F)" : "⛶  Tam Ekran (F)", () => ToggleFullscreen());
         var monitors = Win11Dwm.EnumerateMonitors();
         if (monitors.Count > 0)
         {
@@ -1293,38 +2128,96 @@ public partial class MainWindow : Window
             foreach (var mon in monitors)
             {
                 var m = mon;
-                var mi = new MenuItem { Header = m.Label };
-                mi.Click += (_, _) =>
-                {
-                    ToggleFullscreen(m);
-                    ShowOsd($"🖥 Tam Ekran: {m.Label}");
-                };
-                monMenu.Items.Add(mi);
+                AddTo(monMenu, m.Label, () => { ToggleFullscreen(m); ShowOsd($"🖥 Tam Ekran: {m.Label}"); });
             }
-            menu.Items.Add(monMenu);
+            mVideo.Items.Add(monMenu);
         }
-        Add(_isMiniPiP ? "📌  Mini Oynatıcıyı Kapat (P)" : "📌  Mini Oynatıcı (P)", () => PinBtn_Click(this, new RoutedEventArgs()));
-        menu.Items.Add(new Separator());
-        Add("🎧  Ses Kanalı Değiştir (B)", CycleAudioTrack);
-        Add("💬  Altyazı Değiştir (V)", CycleSubtitleTrack);
-        Add("🌐  Online Altyazı Ara (Ctrl+D)", OpenSubtitleSearch);
-        Add("🔖  Sahne Yer İmi Ekle (Ctrl+B)", () => AddBookmarkBtn_Click(this, new RoutedEventArgs()));
-        menu.Items.Add(new Separator());
-        Add("🎛  Ses & Görüntü Stüdyosu (E)", () => StudioBtn_Click(this, new RoutedEventArgs()));
-        Add("⌨  Kısayollar & Fare Ayarları (Ctrl+K)", () => ShortcutsBtn_Click(this, new RoutedEventArgs()));
-        Add("📊  Medya İstatistikleri (Tab)", ToggleStatsHud);
-        menu.Items.Add(new Separator());
-        Add("📂  Dosya Aç (Ctrl+O)", () => OpenFileBtn_Click(this, new RoutedEventArgs()));
-        Add("🌐  URL / Yayın Aç (Ctrl+U)", () => OpenUrlBtn_Click(this, new RoutedEventArgs()));
-        if (_cachedChapters is { Length: > 1 })
+        AddTo(mVideo, _isMiniPiP ? "📌  Mini Oynatıcıyı Kapat (P)" : "📌  Mini Oynatıcı / Üstte Tut (P)", () => PinBtn_Click(this, new RoutedEventArgs()));
+        mVideo.Items.Add(new Separator());
+        var mAspect = new MenuItem { Header = "📐  En-Boy Oranı" };
+        foreach (var (lbl, asp) in new (string, string?)[] { ("Otomatik", null), ("16:9", "16:9"), ("21:9", "21:9"), ("4:3", "4:3") })
         {
-            menu.Items.Add(new Separator());
-            Add("⏮  Önceki Sahne / Bölüm (Alt+←)", () => JumpChapter(-1));
-            Add("⏭  Sonraki Sahne / Bölüm (Alt+→)", () => JumpChapter(+1));
+            var a = asp;
+            AddTo(mAspect, lbl, () => { try { if (_mp != null) _mp.AspectRatio = a; ShowOsd($"📐 En-Boy: {lbl}"); } catch { } });
         }
+        mVideo.Items.Add(mAspect);
+        var mCrop = new MenuItem { Header = "✂  Kenar Kırpma" };
+        foreach (var (lbl, crp) in new (string, string?)[] { ("Kapalı", null), ("16:9", "16:9"), ("21:9", "21:9") })
+        {
+            var c = crp;
+            AddTo(mCrop, lbl, () => { try { if (_mp != null) _mp.CropGeometry = c; ShowOsd($"✂ Kırpma: {lbl}"); } catch { } });
+        }
+        mVideo.Items.Add(mCrop);
+        AddTo(mVideo, "↻  90° Döndür (R)", RotateVideo90, enabled: _hasLoadedMedia && !_isAudioMode);
+        AddTo(mVideo, "📸  Kayıpsız PNG Kare Yakala (Shift+S)", TakeLosslessSnapshot, enabled: _hasLoadedMedia && !_isAudioMode);
+        menu.Items.Add(mVideo);
+
+        // 4. Altyazı (Subtitles)
+        var mSub = new MenuItem { Header = "💬  Altyazı" };
+        var sTracks = _mp?.SpuDescription;
+        if (sTracks != null && sTracks.Length > 0)
+        {
+            var mSubTracks = new MenuItem { Header = "Altyazı Kanalları" };
+            foreach (var t in sTracks)
+            {
+                int id = t.Id;
+                string name = t.Name;
+                bool active = id == _mp!.Spu;
+                AddTo(mSubTracks, (active ? "✓  " : "     ") + name, () =>
+                {
+                    _mp.SetSpu(id);
+                    if (!string.IsNullOrEmpty(_currentFilePath)) App.ResumeDb.SaveFolderTrackPref(_currentFilePath, null, name);
+                    ShowOsd($"💬 Altyazı: {name}");
+                }, bold: active);
+            }
+            mSub.Items.Add(mSubTracks);
+            mSub.Items.Add(new Separator());
+        }
+        AddTo(mSub, "📂  Harici Altyazı Ekle (.srt / .ass / .vtt)...", LoadExternalSubtitleDialog, enabled: _hasLoadedMedia);
+        AddTo(mSub, "➕  İkincil Altyazı (Çift Altyazı Aç/Kapa)", ToggleDualSubtitle, enabled: _hasLoadedMedia);
+        AddTo(mSub, "🌐  Online Altyazı Ara (Ctrl+D)...", OpenSubtitleSearch);
+        mSub.Items.Add(new Separator());
+        AddTo(mSub, "⏱  Altyazı Gecikmesi -50ms (G)", () => AdjustSubtitleDelay(-50), enabled: _hasLoadedMedia);
+        AddTo(mSub, "⏱  Altyazı Gecikmesi +50ms (H)", () => AdjustSubtitleDelay(+50), enabled: _hasLoadedMedia);
+        menu.Items.Add(mSub);
+
+        // 5. Araçlar (Tools) — Classic Pro Tools Menu!
+        var mTools = new MenuItem { Header = "🛠  Araçlar (Tools)" };
+        AddTo(mTools, "🎛  Ses & Görüntü Stüdyosu (E)", () => StudioBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mTools, "⌨  Kısayollar & Fare Ayarları (Ctrl+K)", () => ShortcutsBtn_Click(this, new RoutedEventArgs()));
+        mTools.Items.Add(new Separator());
+        AddTo(mTools, "✂  A-B Aralığını Klip (MP4) Kaydet (Ctrl+E)", () => _ = ExportAbClipAsync(false), enabled: _hasLoadedMedia && !_isAudioMode);
+        AddTo(mTools, "🎞  A-B Aralığını GIF Olarak Kaydet", () => _ = ExportAbClipAsync(true), enabled: _hasLoadedMedia && !_isAudioMode);
+        AddTo(mTools, "🔖  Sahne Yer İmi Ekle (Ctrl+B)", () => AddBookmarkBtn_Click(this, new RoutedEventArgs()), enabled: _hasLoadedMedia);
+        mTools.Items.Add(new Separator());
+        var mSleep = new MenuItem { Header = "⏰  Uyku Zamanlayıcısı" };
+        AddTo(mSleep, "✕  Zamanlayıcıyı Kapat", () => { _sleepAtUtc = null; _sleepAfterEpisode = false; SleepBadge.Visibility = Visibility.Collapsed; ShowOsd("⏰ Uyku zamanlayıcısı kapatıldı"); });
+        AddTo(mSleep, "🎬  Bölüm Bitince Kapat", () => { _sleepAtUtc = null; _sleepAfterEpisode = true; _sleepPcMode = false; SleepBadgeText.Text = "⏰ Bölüm sonu"; SleepBadge.Visibility = Visibility.Visible; ShowOsd("⏰ Bölüm bitince kapatılacak"); });
+        AddTo(mSleep, "⏱  15 Dakika Sonra Kapat", () => SetSleepTimer(15, false));
+        AddTo(mSleep, "⏱  30 Dakika Sonra Kapat", () => SetSleepTimer(30, false));
+        AddTo(mSleep, "⏱  60 Dakika Sonra Kapat", () => SetSleepTimer(60, false));
+        AddTo(mSleep, "🌙  30 Dakika Sonra PC'yi Uyut", () => SetSleepTimer(30, true));
+        mTools.Items.Add(mSleep);
+        AddTo(mTools, "👥  Birlikte İzle / Oda Senkron (Ctrl+W)", () => WatchTogetherBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mTools, "📊  Medya İstatistikleri — Stats for Nerds (Tab)", ToggleStatsHud);
+        mTools.Items.Add(new Separator());
+        AddTo(mTools, "🔄  Güncellemeleri Kontrol Et (GitHub)", () => _ = CheckPlayerUpdatesAsync(manual: true));
+        menu.Items.Add(mTools);
+
+        // 6. Oynatma Listesi (Playlist)
+        var mList = new MenuItem { Header = $"☰  Oynatma Listesi ({_playlist.Count})" };
+        AddTo(mList, PlaylistDrawer.IsVisible ? "Listeyi Gizle (Q)" : "Listeyi Göster (Q)", () => PlaylistToggleBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mList, _shuffleEnabled ? "✓  Karıştır (Shuffle) — Açık" : "🔀  Karıştır (Shuffle)", () => PlaylistShuffleBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mList, "🔁  Tekrar Modunu Değiştir", () => PlaylistRepeatBtn_Click(this, new RoutedEventArgs()));
+        mList.Items.Add(new Separator());
+        AddTo(mList, "📁  Klasörden Çek...", () => PlaylistImportFolderBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mList, "🌐  Online Liste Çek (YouTube / URL)...", PullOnlinePlaylistDialog);
+        AddTo(mList, "💾  Listeyi Kaydet / Yeni Liste Oluştur...", () => PlaylistSaveAsBtn_Click(this, new RoutedEventArgs()));
+        menu.Items.Add(mList);
+
         menu.Items.Add(new Separator());
-        Add("🔄  Güncellemeleri Kontrol Et (GitHub)", () => _ = CheckPlayerUpdatesAsync(manual: true));
-        Add("⏹  Durdur & Ana Ekrana Dön", StopAndReturnHome);
+        AddTo(menu, "📂  Dosya Aç (Ctrl+O)", () => OpenFileBtn_Click(this, new RoutedEventArgs()));
+        AddTo(menu, "🌐  URL / Yayın Aç (Ctrl+U)", () => OpenUrlBtn_Click(this, new RoutedEventArgs()));
 
         _isMenuOpen = true;
         menu.Closed += (_, _) => { _isMenuOpen = false; ShowControlsTemporarily(); };
@@ -1341,9 +2234,9 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.Enter && PlaylistBox.Items.Count > 0)
         {
-            if (PlaylistBox.Items[0] is ListBoxItem li && li.Tag is string path)
+            if (PlaylistBox.Items[0] is ListBoxItem li && li.Tag is PlaylistEntry entry)
             {
-                OpenMediaFile(path);
+                PlayPlaylistEntry(entry);
                 OverlayRoot.Focus();
             }
             e.Handled = true;
@@ -1355,6 +2248,7 @@ public partial class MainWindow : Window
         DrawChapterMarkers();
         UpdateResponsiveLayout();
         Win11Dwm.ForceBlackHwndTree(this);
+        EnsureOverlayAboveVideo();
         if (_videoZoom > 1.01) ApplyVideoZoom(_videoZoom);
     }
 
@@ -1437,9 +2331,10 @@ public partial class MainWindow : Window
     {
         if (_mp == null) return;
         var ofd = new Microsoft.Win32.OpenFileDialog { Filter = "Altyazı (*.ass;*.ssa;*.srt;*.vtt)|*.ass;*.ssa;*.srt;*.vtt" };
-        if (ofd.ShowDialog(this) == true)
+        if (ofd.ShowDialog(GetOverlayHostWindow()) == true)
         {
-            _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(ofd.FileName).AbsoluteUri, true);
+            var safeSub = SubtitleOverlayService.EnsureUtf8SubtitleCopy(ofd.FileName);
+            _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(safeSub).AbsoluteUri, true);
             ShowOsd($"💬 Altyazı yüklendi: {System.IO.Path.GetFileName(ofd.FileName)}");
         }
     }
@@ -1481,9 +2376,29 @@ public partial class MainWindow : Window
         Cursor = Cursors.Arrow;
     }
 
+    private static bool IsInsideScrollableControl(DependencyObject? dep)
+    {
+        var cur = dep;
+        while (cur != null)
+        {
+            if (cur is ScrollViewer or ListBox or ComboBox or TextBoxBase)
+                return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (e.Handled || PlaylistDrawer.IsMouseOver) return;
+        if (e.Handled) return;
+        // NEVER hijack scroll wheel when over any settings/tool window, playlist drawer, welcome screen, bars, menus, or scrollable controls!
+        if (WelcomeOverlay.IsVisible || PlaylistDrawer.IsMouseOver || TopBar.IsMouseOver || BottomBar.IsMouseOver || _isMenuOpen)
+            return;
+        if (IsAnyToolWindowActive() || IsCursorOverAnyToolWindow())
+            return;
+        if (e.OriginalSource is DependencyObject dep && IsInsideScrollableControl(dep))
+            return;
+
         e.Handled = true;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
         {
@@ -1505,22 +2420,21 @@ public partial class MainWindow : Window
 
     private void VideoSurface_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (WelcomeOverlay.IsVisible) return;
-        if (TopBar.IsMouseOver || BottomBar.IsMouseOver || PlaylistDrawer.IsMouseOver || NextEpCard.IsMouseOver) return;
+        if (WelcomeOverlay.IsVisible || !_hasLoadedMedia) return;
+        if (TopBar.IsMouseOver || BottomBar.IsMouseOver || PlaylistDrawer.IsMouseOver || NextEpCard.IsMouseOver || MusicQuickBar.IsMouseOver) return;
+        if (IsCursorOverAnyToolWindow()) return;
 
-        OverlayRoot.Focus();
-        if (e.ClickCount == 2)
+        // Only focus OverlayRoot if no Settings/Studio tool window is currently active.
+        // Single left-click NEVER pauses or toggles playback (prevents accidental pauses when focusing the window).
+        if (!IsAnyToolWindowActive())
+            OverlayRoot.Focus();
+
+        if (e.ClickCount == 2 && e.ChangedButton == MouseButton.Left)
         {
-            _singleClickTimer.Stop();
             if (string.Equals(App.Settings.Data.DoubleClickAction, "play_pause", StringComparison.OrdinalIgnoreCase))
-                TogglePlayPause();
+                TogglePlayPause(allowOpenDialogIfEmpty: false);
             else
                 ToggleFullscreen();
-        }
-        else if (e.ChangedButton == MouseButton.Left && e.ClickCount == 1)
-        {
-            _singleClickTimer.Stop();
-            _singleClickTimer.Start();
         }
     }
 
@@ -1551,14 +2465,21 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!App.Settings.TryMatchAction(Keyboard.Modifiers, key, out var actionId)) return;
+        if (TryExecuteShortcut(Keyboard.Modifiers, key, out _))
+            e.Handled = true;
+    }
+
+    private bool TryExecuteShortcut(ModifierKeys mods, Key key, out string? executedLabel)
+    {
+        executedLabel = null;
+        if (!App.Settings.TryMatchAction(mods, key, out var actionId)) return false;
 
         int shortMs = Math.Max(1, App.Settings.Data.ShortSeekSeconds) * 1000;
         int longMs = Math.Max(5, App.Settings.Data.LongSeekSeconds) * 1000;
 
         switch (actionId)
         {
-            case "play_pause": TogglePlayPause(); break;
+            case "play_pause": TogglePlayPause(allowOpenDialogIfEmpty: false); break;
             case "fullscreen": ToggleFullscreen(); break;
             case "pip_mini": PinBtn_Click(this, new RoutedEventArgs()); break;
             case "mute": MuteBtn_Click(this, new RoutedEventArgs()); break;
@@ -1594,9 +2515,10 @@ public partial class MainWindow : Window
             case "export_clip": _ = ExportAbClipAsync(asGif: false); break;
             case "open_sub_search": OpenSubtitleSearch(); break;
             case "open_watch_together": WatchTogetherBtn_Click(this, new RoutedEventArgs()); break;
-            default: return;
+            default: return false;
         }
-        e.Handled = true;
+        executedLabel = PlayerSettingsService.Definitions.FirstOrDefault(d => d.ActionId == actionId)?.Label ?? actionId;
+        return true;
     }
 
     private void Window_DragOver(object sender, DragEventArgs e)
@@ -1610,35 +2532,49 @@ public partial class MainWindow : Window
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
 
-        var droppedMedia = new List<string>();
+        var droppedEntries = new List<PlaylistEntry>();
         foreach (var f in files)
         {
-            if (EpisodeDetector.IsSubtitleFile(f) && _mp != null && !string.IsNullOrEmpty(_currentFilePath))
+            if (Directory.Exists(f))
+            {
+                droppedEntries.AddRange(PlaylistManagerService.ImportFolder(f, includeSubfolders: true));
+            }
+            else if (PlaylistManagerService.IsPlaylistFile(f))
+            {
+                droppedEntries.AddRange(PlaylistManagerService.ImportPlaylistFile(f));
+            }
+            else if (EpisodeDetector.IsSubtitleFile(f) && _mp != null && _hasLoadedMedia)
             {
                 try
                 {
-                    _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(f).AbsoluteUri, true);
+                    var safeSub = SubtitleOverlayService.EnsureUtf8SubtitleCopy(f);
+                    _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(safeSub).AbsoluteUri, true);
                     ShowOsd($"💬 Altyazı yüklendi: {System.IO.Path.GetFileName(f)}");
                 }
                 catch { }
             }
             else if (EpisodeDetector.IsMediaFile(f))
             {
-                droppedMedia.Add(f);
+                droppedEntries.Add(new PlaylistEntry { Source = f, Title = System.IO.Path.GetFileNameWithoutExtension(f), IsStream = false });
             }
         }
-        if (droppedMedia.Count > 0)
+        if (droppedEntries.Count > 0)
         {
-            OpenMediaFile(droppedMedia[0]);
-            if (droppedMedia.Count > 1)
+            if (droppedEntries.Count > 1)
             {
-                for (int i = 1; i < droppedMedia.Count; i++)
+                foreach (var it in droppedEntries)
                 {
-                    if (!_playlist.Contains(droppedMedia[i], StringComparer.OrdinalIgnoreCase))
-                        _playlist.Add(droppedMedia[i]);
+                    if (!_playlist.Any(p => string.Equals(p.Source, it.Source, StringComparison.OrdinalIgnoreCase)))
+                        _playlist.Add(it);
                 }
                 RefreshPlaylistUi();
-                ShowOsd($"☰ {droppedMedia.Count} dosya listeye eklendi");
+                UpdateMusicQueueBadge();
+                PlayPlaylistEntry(droppedEntries[0]);
+                ShowOsd($"☰ {droppedEntries.Count} öğe listeye eklendi");
+            }
+            else
+            {
+                PlayPlaylistEntry(droppedEntries[0]);
             }
         }
     }
@@ -1671,7 +2607,7 @@ public partial class MainWindow : Window
 
     private async void SeekSlider_MouseMove(object sender, MouseEventArgs e)
     {
-        if (_mp == null || _mp.Length <= 0 || string.IsNullOrEmpty(_currentFilePath)) return;
+        if (_mp == null || _mp.Length <= 0 || !_hasLoadedMedia) return;
         var pos = e.GetPosition(SeekSlider);
         double ratio = Math.Clamp(pos.X / Math.Max(1, SeekSlider.ActualWidth), 0, 1);
         double sec = (_mp.Length / 1000.0) * ratio;
@@ -1694,7 +2630,7 @@ public partial class MainWindow : Window
         HoverPreviewBorder.Margin = new Thickness(leftX, 0, 0, 114);
         HoverPreviewBorder.Visibility = Visibility.Visible;
 
-        if (_thumbService.IsAvailable && !EpisodeDetector.IsAudioFile(_currentFilePath))
+        if (_thumbService.IsAvailable && !string.IsNullOrEmpty(_currentFilePath) && !_isAudioMode)
         {
             var bmp = await _thumbService.GetFrameAsync(_currentFilePath, sec);
             if (bmp != null && HoverPreviewBorder.IsVisible)
@@ -1715,25 +2651,28 @@ public partial class MainWindow : Window
         _thumbService.CancelPending();
     }
 
-    private void PlayPauseBtn_Click(object sender, RoutedEventArgs e) => TogglePlayPause();
+    private void PlayPauseBtn_Click(object sender, RoutedEventArgs e) => TogglePlayPause(allowOpenDialogIfEmpty: true);
 
     private void PrevBtn_Click(object sender, RoutedEventArgs e)
     {
-        int idx = _playlist.FindIndex(f => string.Equals(f, _currentFilePath, StringComparison.OrdinalIgnoreCase));
-        if (idx > 0) OpenMediaFile(_playlist[idx - 1]);
-        else if (_repeatMode == 2 && _playlist.Count > 0) OpenMediaFile(_playlist[^1]);
+        int idx = _playlist.FindIndex(p => string.Equals(p.Source, _currentMediaSource, StringComparison.OrdinalIgnoreCase));
+        if (idx > 0) PlayPlaylistEntry(_playlist[idx - 1]);
+        else if (_repeatMode == 2 && _playlist.Count > 0) PlayPlaylistEntry(_playlist[^1]);
     }
 
     private void NextBtn_Click(object sender, RoutedEventArgs e)
     {
-        var next = GetNextPlaylistTrack(allowWrap: _repeatMode == 2);
-        if (!string.IsNullOrEmpty(next)) OpenMediaFile(next);
+        var next = GetNextPlaylistEntry(allowWrap: _repeatMode == 2);
+        if (next != null) PlayPlaylistEntry(next);
     }
 
     private void MuteBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_mp == null) return;
         _mp.Mute = !_mp.Mute;
+        App.Settings.Data.IsMuted = _mp.Mute;
+        _volumeSaveTimer.Stop();
+        _volumeSaveTimer.Start();
         MuteBtn.Content = _mp.Mute ? "🔇" : "🔊";
         ShowOsd(_mp.Mute ? "🔇 Sessiz" : $"🔊 Ses: %{_mp.Volume}");
     }
@@ -1766,18 +2705,25 @@ public partial class MainWindow : Window
         CancelNextEpCountdown();
         try { _mp?.Stop(); } catch { }
         _currentFilePath = "";
+        _currentMediaSource = "";
         _currentDisplayTitle = "";
+        _isCurrentStream = false;
+        _hasLoadedMedia = false;
+        _isAudioMode = false;
         _cachedChapters = null;
         _activeSkipChapter = null;
         SkipChapterBtn.Visibility = Visibility.Collapsed;
         DualSubtitleBorder.Visibility = Visibility.Collapsed;
         MusicModeOverlay.Visibility = Visibility.Collapsed;
+        MusicQuickBar.Visibility = Visibility.Collapsed;
+        MusicQueueBadge.Visibility = Visibility.Collapsed;
         MediaInfoBadge.Visibility = Visibility.Collapsed;
         ChapterMarkersCanvas.Children.Clear();
+        AbRangeCanvas.Children.Clear();
         SeekSlider.Value = 0;
         TimeText.Text = "00:00 / 00:00";
-        Title = "Aether Player";
-        TitleText.Text = "Aether Player";
+        Title = "Aether Pulse";
+        TitleText.Text = "Aether Pulse";
         WelcomeOverlay.Visibility = Visibility.Visible;
         RefreshRecentList();
         ShowControlsTemporarily();
@@ -1788,7 +2734,11 @@ public partial class MainWindow : Window
         if (_mp == null || VolPctText == null) return;
         int v = (int)Math.Round(e.NewValue);
         _mp.Volume = v;
-        if (v > 0 && _mp.Mute) _mp.Mute = false;
+        if (v > 0 && _mp.Mute)
+        {
+            _mp.Mute = false;
+            if (!_initializingVolume) App.Settings.Data.IsMuted = false;
+        }
         VolPctText.Text = $"%{v}";
         VolPctText.Foreground = v > 100
             ? new SolidColorBrush(Color.FromRgb(251, 146, 60))
@@ -1796,10 +2746,12 @@ public partial class MainWindow : Window
         VolumeSlider.Foreground = v > 100
             ? new SolidColorBrush(Color.FromRgb(249, 115, 22))
             : new SolidColorBrush(Color.FromRgb(192, 132, 252));
-        MuteBtn.Content = v == 0 ? "🔇" : "🔊";
+        MuteBtn.Content = (v == 0 || _mp.Mute) ? "🔇" : "🔊";
         if (!_initializingVolume)
         {
             App.Settings.Data.LastVolume = v;
+            _volumeSaveTimer.Stop();
+            _volumeSaveTimer.Start();
         }
     }
 
@@ -1913,12 +2865,136 @@ public partial class MainWindow : Window
 
     private void SnapBtn_Click(object sender, RoutedEventArgs e) => TakeLosslessSnapshot();
 
+    private bool HasActiveColorAdjustments() =>
+        Math.Abs(_colorBrightness - 1.0) > 0.015 ||
+        Math.Abs(_colorContrast - 1.0) > 0.015 ||
+        Math.Abs(_colorSaturation - 1.0) > 0.015 ||
+        Math.Abs(_colorGamma - 1.0) > 0.015;
+
+    private void SyncEqualizerObjectFromSettings()
+    {
+        if (_equalizer == null) return;
+        try
+        {
+            var d = App.Settings.Data;
+            _equalizer.SetPreamp(Math.Clamp(d.EqPreamp, -12f, 12f));
+            for (int i = 0; i < 10; i++)
+            {
+                float v = d.EqBands != null && i < d.EqBands.Length ? Math.Clamp(d.EqBands[i], -16f, 16f) : 0f;
+                _equalizer.SetAmp(v, (uint)i);
+            }
+        }
+        catch { }
+    }
+
+    private void ApplyEqualizerState(bool enabled, float preamp, float[] bands, string presetName)
+    {
+        var d = App.Settings.Data;
+        d.EqEnabled = enabled;
+        d.EqPreamp = Math.Clamp(preamp, -12f, 12f);
+        d.EqBands = bands.Length == 10 ? bands : new float[10];
+        d.EqPresetName = presetName;
+        App.Settings.Save();
+
+        if (_equalizer == null || _mp == null) return;
+        try
+        {
+            SyncEqualizerObjectFromSettings();
+            if (enabled) _mp.SetEqualizer(_equalizer);
+            else _mp.UnsetEqualizer();
+            ShowOsd(enabled ? $"🎛 Ekolayzır: {presetName}" : "🎛 Ekolayzır: Kapalı");
+        }
+        catch { }
+    }
+
+    private void ApplyColorStudio(double brightness, double contrast, double saturation, double gamma)
+    {
+        _colorBrightness = Math.Clamp(brightness, 0.3, 1.9);
+        _colorContrast = Math.Clamp(contrast, 0.3, 1.9);
+        _colorSaturation = Math.Clamp(saturation, 0.0, 2.5);
+        _colorGamma = Math.Clamp(gamma, 0.4, 2.2);
+
+        if (_mp == null || _libVlc == null || !_hasLoadedMedia || _isAudioMode) return;
+
+        // On Intel Iris Xe & D3D11VA hardware decode, LibVLC's adjust filter cannot run on opaque DXGI surfaces.
+        // Seamlessly switch ONCE to software decode + D3D11 render (:avcodec-hw=none :video-filter=adjust) at exact current timestamp!
+        if (!_colorFilterPipelineActive && HasActiveColorAdjustments())
+        {
+            _colorFilterPipelineActive = true;
+            long resumeAt = Math.Max(0, _mp.Time);
+            bool wasPlaying = _mp.IsPlaying;
+            _pendingStartMs = resumeAt;
+
+            _currentMedia?.Dispose();
+            if (_isCurrentStream && !string.IsNullOrEmpty(_lastResolvedMediaUrl))
+            {
+                _currentMedia = new Media(_libVlc, _lastResolvedMediaUrl, FromType.FromLocation);
+                _currentMedia.AddOption(":network-caching=1200");
+                if (!string.IsNullOrWhiteSpace(_lastResolvedAudioSlaveUrl))
+                    _currentMedia.AddOption($":input-slave={_lastResolvedAudioSlaveUrl}");
+            }
+            else if (!string.IsNullOrEmpty(_currentFilePath) && File.Exists(_currentFilePath))
+            {
+                _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+            }
+            else return;
+
+            _currentMedia.AddOption(":avcodec-hw=none");
+            _currentMedia.AddOption(":video-filter=adjust");
+            if (_videoRotationDeg != 0)
+            {
+                _currentMedia.AddOption(":video-filter=transform:adjust");
+                _currentMedia.AddOption($":transform-type={_videoRotationDeg}");
+            }
+            _mp.Play(_currentMedia);
+            _mp.SetRate((float)_playbackSpeed);
+            if (!wasPlaying)
+                _ = Task.Delay(300).ContinueWith(_ => Dispatcher.BeginInvoke(() => { try { _mp?.Pause(); } catch { } }));
+            ShowOsd("🎨 Renk Stüdyosu etkinleştirildi");
+            return;
+        }
+
+        try
+        {
+            _mp.SetAdjustInt(VideoAdjustOption.Enable, 1);
+            _mp.SetAdjustFloat(VideoAdjustOption.Brightness, (float)_colorBrightness);
+            _mp.SetAdjustFloat(VideoAdjustOption.Contrast, (float)_colorContrast);
+            _mp.SetAdjustFloat(VideoAdjustOption.Saturation, (float)_colorSaturation);
+            _mp.SetAdjustFloat(VideoAdjustOption.Gamma, (float)_colorGamma);
+        }
+        catch { }
+    }
+
+    private void ResetColorStudio()
+    {
+        _colorBrightness = 1.0;
+        _colorContrast = 1.0;
+        _colorSaturation = 1.0;
+        _colorGamma = 1.0;
+        _colorFilterPipelineActive = false;
+        if (_mp == null) return;
+        try
+        {
+            _mp.SetAdjustFloat(VideoAdjustOption.Brightness, 1.0f);
+            _mp.SetAdjustFloat(VideoAdjustOption.Contrast, 1.0f);
+            _mp.SetAdjustFloat(VideoAdjustOption.Saturation, 1.0f);
+            _mp.SetAdjustFloat(VideoAdjustOption.Gamma, 1.0f);
+            _mp.SetAdjustInt(VideoAdjustOption.Enable, 0);
+            ShowOsd("↺ Görüntü & çerçeve ayarları sıfırlandı");
+        }
+        catch { }
+    }
+
     private void StudioBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_mp == null || _equalizer == null) return;
-        if (_studioWin != null && _studioWin.IsVisible) { _studioWin.Activate(); return; }
+        if (_studioWin != null && _studioWin.IsVisible) { _studioWin.Topmost = _isFullscreen || _isMiniPiP; _studioWin.Activate(); return; }
         _studioWin = new StudioWindow(
-            this, _mp, _equalizer,
+            GetOverlayHostWindow(), _mp,
+            onApplyEqualizer: ApplyEqualizerState,
+            getColorState: () => (_colorBrightness, _colorContrast, _colorSaturation, _colorGamma),
+            onApplyColorStudio: ApplyColorStudio,
+            onResetColorStudio: ResetColorStudio,
             onLoadDualSub: path =>
             {
                 if (_dualSub.LoadFile(path))
@@ -1940,15 +3016,21 @@ public partial class MainWindow : Window
             onZoomChange: z => { _videoZoom = z; ApplyVideoZoom(z); },
             currentZoom: _videoZoom,
             onAudioDelayDelta: AdjustAudioDelay,
-            onSubtitleStyleChanged: ApplySubtitleStyle);
+            onSubtitleStyleChanged: ApplySubtitleStyle,
+            onTestShortcut: (mods, key) => TryExecuteShortcut(mods, key, out var lbl) ? lbl : null);
+        _studioWin.Topmost = _isFullscreen || _isMiniPiP;
         _studioWin.Closed += (_, _) => _studioWin = null;
         _studioWin.Show();
     }
 
     private void ShortcutsBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_shortcutsWin != null && _shortcutsWin.IsVisible) { _shortcutsWin.Activate(); return; }
-        _shortcutsWin = new ShortcutsWindow(this, App.Settings);
+        if (_shortcutsWin != null && _shortcutsWin.IsVisible) { _shortcutsWin.Topmost = _isFullscreen || _isMiniPiP; _shortcutsWin.Activate(); return; }
+        _shortcutsWin = new ShortcutsWindow(
+            GetOverlayHostWindow(),
+            App.Settings,
+            onTestShortcut: (mods, key) => TryExecuteShortcut(mods, key, out var lbl) ? lbl : null);
+        _shortcutsWin.Topmost = _isFullscreen || _isMiniPiP;
         _shortcutsWin.Closed += (_, _) => _shortcutsWin = null;
         _shortcutsWin.Show();
     }
@@ -1963,19 +3045,24 @@ public partial class MainWindow : Window
 
     private void PlaylistBox_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (PlaylistBox.SelectedItem is ListBoxItem li && li.Tag is string path)
-            OpenMediaFile(path);
+        if (PlaylistBox.SelectedItem is ListBoxItem li && li.Tag is PlaylistEntry entry)
+            PlayPlaylistEntry(entry);
     }
 
     private void OpenFileBtn_Click(object sender, RoutedEventArgs e)
     {
         var ofd = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Medya Dosyası Aç",
-            Filter = "Medya Dosyaları|*.mkv;*.mp4;*.webm;*.avi;*.mov;*.ts;*.m2ts;*.flv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.m4a|Tüm Dosyalar|*.*"
+            Title = "Medya veya Oynatma Listesi Aç",
+            Filter = "Medya Dosyaları|*.mkv;*.mp4;*.webm;*.avi;*.mov;*.ts;*.m2ts;*.flv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.m4a;*.aac|Oynatma Listeleri|*.m3u;*.m3u8;*.pls;*.xspf|Tüm Dosyalar|*.*"
         };
-        if (ofd.ShowDialog(this) == true)
-            OpenMediaFile(ofd.FileName);
+        if (ofd.ShowDialog(GetOverlayHostWindow()) == true)
+        {
+            if (PlaylistManagerService.IsPlaylistFile(ofd.FileName))
+                ImportAndPlayPlaylistFile(ofd.FileName);
+            else
+                OpenMediaFile(ofd.FileName);
+        }
     }
 
     private void PinBtn_Click(object sender, RoutedEventArgs e)
@@ -1990,16 +3077,21 @@ public partial class MainWindow : Window
             Left = SystemParameters.WorkArea.Right - Width - 18;
             Top = SystemParameters.WorkArea.Bottom - Height - 18;
             _isMiniPiP = true;
+            SyncToolWindowsTopmost();
+            EnsureOverlayAboveVideo();
             ShowOsd("📌 Mini Oynatıcı (Üstte Tut): AÇIK");
         }
         else
         {
             Topmost = false;
-            Left = _preMiniBounds.Left;
-            Top = _preMiniBounds.Top;
-            Width = _preMiniBounds.Width;
-            Height = _preMiniBounds.Height;
+            var safeMini = Win11Dwm.ClampBoundsToVirtualScreen(_preMiniBounds);
+            Left = safeMini.Left;
+            Top = safeMini.Top;
+            Width = safeMini.Width;
+            Height = safeMini.Height;
             _isMiniPiP = false;
+            SyncToolWindowsTopmost();
+            EnsureOverlayAboveVideo();
             ShowOsd("📌 Mini Oynatıcı: KAPALI");
         }
     }
@@ -2115,9 +3207,9 @@ public partial class MainWindow : Window
     private void NextEpCancel_Click(object sender, RoutedEventArgs e) => CancelNextEpCountdown();
     private void NextEpPlayNow_Click(object sender, RoutedEventArgs e)
     {
-        var next = _pendingNextEpPath;
+        var next = _pendingNextEntry;
         CancelNextEpCountdown();
-        if (!string.IsNullOrEmpty(next)) OpenMediaFile(next);
+        if (next != null) PlayPlaylistEntry(next);
     }
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -2128,6 +3220,8 @@ public partial class MainWindow : Window
         _centerOsdTimer.Stop();
         _nextEpTimer.Stop();
         _singleClickTimer.Stop();
+        _volumeSaveTimer.Stop();
+        Win11Dwm.PreventSystemSleep(false, false);
         SaveCurrentPosition();
         App.Settings.Save();
         _thumbService.ClearCache();
@@ -2197,10 +3291,21 @@ public partial class MainWindow : Window
 
         _currentMedia?.Dispose();
         _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
-        if (_videoRotationDeg != 0)
+        if (_videoRotationDeg != 0 && _colorFilterPipelineActive)
+        {
+            _currentMedia.AddOption(":avcodec-hw=none");
+            _currentMedia.AddOption(":video-filter=transform:adjust");
+            _currentMedia.AddOption($":transform-type={_videoRotationDeg}");
+        }
+        else if (_videoRotationDeg != 0)
         {
             _currentMedia.AddOption(":video-filter=transform");
             _currentMedia.AddOption($":transform-type={_videoRotationDeg}");
+        }
+        else if (_colorFilterPipelineActive)
+        {
+            _currentMedia.AddOption(":avcodec-hw=none");
+            _currentMedia.AddOption(":video-filter=adjust");
         }
         _pendingStartMs = resumeAt;
         _mp.Play(_currentMedia);
@@ -2325,25 +3430,28 @@ public partial class MainWindow : Window
 
     private void OpenSubtitleSearch()
     {
-        if (_subSearchWin != null && _subSearchWin.IsVisible) { _subSearchWin.Activate(); return; }
-        _subSearchWin = new SubtitleSearchWindow(this, _currentDisplayTitle, path =>
+        if (_subSearchWin != null && _subSearchWin.IsVisible) { _subSearchWin.Topmost = _isFullscreen || _isMiniPiP; _subSearchWin.Activate(); return; }
+        _subSearchWin = new SubtitleSearchWindow(GetOverlayHostWindow(), _currentDisplayTitle, path =>
         {
             if (_mp == null) return;
             try
             {
-                _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(path).AbsoluteUri, true);
+                var safeSub = SubtitleOverlayService.EnsureUtf8SubtitleCopy(path);
+                _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(safeSub).AbsoluteUri, true);
                 ShowOsd($"💬 Altyazı eklendi: {System.IO.Path.GetFileName(path)}");
             }
             catch { }
         });
+        _subSearchWin.Topmost = _isFullscreen || _isMiniPiP;
         _subSearchWin.Closed += (_, _) => _subSearchWin = null;
         _subSearchWin.Show();
     }
 
     private void WatchTogetherBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_watchWin != null && _watchWin.IsVisible) { _watchWin.Activate(); return; }
-        _watchWin = new WatchTogetherWindow(this, _watchTogether);
+        if (_watchWin != null && _watchWin.IsVisible) { _watchWin.Topmost = _isFullscreen || _isMiniPiP; _watchWin.Activate(); return; }
+        _watchWin = new WatchTogetherWindow(GetOverlayHostWindow(), _watchTogether);
+        _watchWin.Topmost = _isFullscreen || _isMiniPiP;
         _watchWin.Closed += (_, _) => _watchWin = null;
         _watchWin.Show();
     }
@@ -2352,10 +3460,11 @@ public partial class MainWindow : Window
     {
         var dlg = new Window
         {
-            Title = "🌐 URL / Akış Aç — Aether Player",
-            Owner = this,
-            Width = 480,
-            Height = 165,
+            Title = "🌐 URL / Yayın veya Oynatma Listesi Aç — Aether Pulse",
+            Owner = GetOverlayHostWindow(),
+            Topmost = _isFullscreen || _isMiniPiP,
+            Width = 510,
+            Height = 180,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(14, 14, 20)),
@@ -2363,7 +3472,13 @@ public partial class MainWindow : Window
         };
         dlg.Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(dlg);
         var sp = new StackPanel { Margin = new Thickness(18) };
-        sp.Children.Add(new TextBlock { Text = "YouTube, Twitch, M3U8 veya doğrudan video URL'si yapıştır:", FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 8) });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "YouTube, SoundCloud, Twitch, M3U8, radyo veya doğrudan video/müzik URL'si yapıştır:",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            Margin = new Thickness(0, 0, 0, 8)
+        });
         var tb = new TextBox
         {
             Background = new SolidColorBrush(Color.FromRgb(24, 24, 36)),
@@ -2376,43 +3491,72 @@ public partial class MainWindow : Window
         if (Clipboard.ContainsText() && Clipboard.GetText().StartsWith("http", StringComparison.OrdinalIgnoreCase))
             tb.Text = Clipboard.GetText().Trim();
         sp.Children.Add(tb);
-        var btn = new Button
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        var pullListBtn = new Button
+        {
+            Content = "☰ Liste Olarak Çek",
+            Style = (Style)Application.Current.Resources["PillBtn"],
+            Margin = new Thickness(0, 0, 8, 0),
+            Padding = new Thickness(13, 6, 13, 6)
+        };
+        var playBtn = new Button
         {
             Content = "▶ Oynat",
             Style = (Style)Application.Current.Resources["PillBtn"],
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 12, 0, 0),
+            Background = new SolidColorBrush(Color.FromArgb(80, 139, 92, 246)),
             Padding = new Thickness(16, 6, 16, 6)
         };
-        async Task SubmitUrlAsync()
+
+        string? chosenUrl = null;
+        bool asPlaylist = false;
+        playBtn.Click += (_, _) => { chosenUrl = tb.Text.Trim(); asPlaylist = false; dlg.Close(); };
+        pullListBtn.Click += (_, _) => { chosenUrl = tb.Text.Trim(); asPlaylist = true; dlg.Close(); };
+        tb.KeyDown += (_, ke) =>
         {
-            var raw = tb.Text.Trim();
-            dlg.Close();
-            if (string.IsNullOrEmpty(raw) || _libVlc == null || _mp == null) return;
-            ShowOsd("🌐 Yayın çözümleniyor...");
-            var (ok, mediaUrl, title, err) = await StreamResolverService.ResolveAsync(raw);
-            if (!ok) { ShowOsd("⚠ " + err); return; }
-            WelcomeOverlay.Visibility = Visibility.Collapsed;
-            MusicModeOverlay.Visibility = Visibility.Collapsed;
-            _currentFilePath = "";
-            _currentDisplayTitle = string.IsNullOrWhiteSpace(title) ? "Canlı Yayın" : title;
-            Title = $"{_currentDisplayTitle} — Aether Player";
-            TitleText.Text = _currentDisplayTitle;
-            _currentMedia?.Dispose();
-            _currentMedia = new Media(_libVlc, new Uri(mediaUrl));
-            _mp.Play(_currentMedia);
-            ShowOsd($"▶ Yayın açıldı: {_currentDisplayTitle}");
-        }
-        btn.Click += async (_, _) => await SubmitUrlAsync();
-        tb.KeyDown += async (_, ke) =>
-        {
-            if (ke.Key == Key.Enter) { ke.Handled = true; await SubmitUrlAsync(); }
+            if (ke.Key == Key.Enter) { ke.Handled = true; chosenUrl = tb.Text.Trim(); asPlaylist = false; dlg.Close(); }
             else if (ke.Key == Key.Escape) { ke.Handled = true; dlg.Close(); }
         };
         dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
-        sp.Children.Add(btn);
+        btnRow.Children.Add(pullListBtn);
+        btnRow.Children.Add(playBtn);
+        sp.Children.Add(btnRow);
         dlg.Content = sp;
         dlg.ShowDialog();
+
+        if (string.IsNullOrWhiteSpace(chosenUrl)) return;
+        if (asPlaylist || chosenUrl.Contains("playlist?list=", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = PullOnlinePlaylistFromUrlAsync(chosenUrl);
+        }
+        else
+        {
+            _ = OpenStreamUrlAsync(chosenUrl);
+        }
+    }
+
+    private async Task PullOnlinePlaylistFromUrlAsync(string url)
+    {
+        var (ok, items, err) = await StreamResolverService.ResolvePlaylistAsync(url, s => Dispatcher.BeginInvoke(() => ShowOsd(s)));
+        if (!ok || items.Count == 0)
+        {
+            ShowOsd("⚠ Liste çekilemedi: " + err);
+            return;
+        }
+        int added = 0;
+        foreach (var it in items)
+        {
+            if (!_playlist.Any(p => string.Equals(p.Source, it.Source, StringComparison.OrdinalIgnoreCase)))
+            {
+                _playlist.Add(it);
+                added++;
+            }
+        }
+        PlaylistDrawer.Visibility = Visibility.Visible;
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+        ShowOsd($"🌐 {added} öğe oynatma listesine çekildi!");
+        if (!_hasLoadedMedia && _playlist.Count > 0) PlayPlaylistEntry(_playlist[0]);
     }
 
     private void SleepBtn_Click(object sender, RoutedEventArgs e)

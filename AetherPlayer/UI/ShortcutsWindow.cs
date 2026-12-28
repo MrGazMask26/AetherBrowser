@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using AetherPlayer.Core;
@@ -8,31 +9,49 @@ namespace AetherPlayer.UI;
 
 /// <summary>
 /// Visual Keybindings &amp; Mouse Controls Studio:
-/// Live key recorder ("Tuşa Basın..."), conflict detection, seek-step &amp; mouse action selectors, and 1-click Reset.
+/// - Live key recorder ("Tuşa Basın..."), conflict detection, seek-step &amp; mouse action selectors, and 1-click Reset
+/// - Live background media shortcut test: when not recording, pressing any shortcut controls the playing media directly
+/// - Smooth wheel scrolling that never leaks to volume, and strict focus retention after every interaction
 /// </summary>
 public sealed class ShortcutsWindow : Window
 {
     private readonly PlayerSettingsService _settings;
+    private readonly Func<ModifierKeys, Key, string?>? _onTestShortcut;
     private readonly Dictionary<string, Button> _keyButtons = new(StringComparer.OrdinalIgnoreCase);
     private readonly TextBlock _conflictText;
+    private readonly ScrollViewer _scroll;
+    private readonly Border _focusAnchor;
     private string? _recordingActionId;
 
-    public ShortcutsWindow(Window owner, PlayerSettingsService settings)
+    public ShortcutsWindow(Window owner, PlayerSettingsService settings, Func<ModifierKeys, Key, string?>? onTestShortcut = null)
     {
         Owner = owner;
         _settings = settings;
+        _onTestShortcut = onTestShortcut;
 
-        Title = "⌨ Kısayollar & Fare Ayarları — Aether Player";
-        Width = 600;
-        Height = 640;
+        Title = "⌨ Kısayollar & Fare Ayarları — Aether Pulse";
+        Width = 610;
+        Height = 650;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(12, 12, 18));
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
         ResizeMode = ResizeMode.NoResize;
-        Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(this);
+        Loaded += (_, _) =>
+        {
+            Win11Dwm.ApplyDarkRounded(this);
+            KeepFocusInside();
+        };
         PreviewKeyDown += OnRecorderKeyDown;
+        PreviewMouseWheel += OnWindowPreviewMouseWheel;
 
         var outer = new DockPanel { Margin = new Thickness(18) };
+        _focusAnchor = new Border
+        {
+            Focusable = true,
+            FocusVisualStyle = null,
+            Background = Brushes.Transparent,
+            Child = outer
+        };
 
         // Top Header + Reset Button
         var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
@@ -46,10 +65,12 @@ public sealed class ShortcutsWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "Değiştirmek istediğin kısayolun tuş rozetine tıkla ve yeni tuş kombinasyonuna bas (Esc: İptal).",
+            Text = "Tuş rozetine tıkla ve yeni kısayola bas. Kayıt dışındayken tüm kısayolları arka plandaki medyada anında test edebilirsin.",
             FontSize = 11.5,
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-            Margin = new Thickness(0, 3, 0, 0)
+            Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 410
         });
         DockPanel.SetDock(titleStack, Dock.Left);
         hdr.Children.Add(titleStack);
@@ -58,7 +79,8 @@ public sealed class ShortcutsWindow : Window
         {
             Content = "↺ Varsayılanlara Sıfırla",
             Style = (Style)Application.Current.Resources["PillBtn"],
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Focusable = false
         };
         resetBtn.Click += (_, _) =>
         {
@@ -67,6 +89,7 @@ public sealed class ShortcutsWindow : Window
             RefreshAllButtons();
             _conflictText!.Text = "✓ Tüm kısayollar ve fare ayarları varsayılana sıfırlandı.";
             _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+            KeepFocusInside();
         };
         DockPanel.SetDock(resetBtn, Dock.Right);
         hdr.Children.Add(resetBtn);
@@ -91,15 +114,15 @@ public sealed class ShortcutsWindow : Window
         var dblBox = MakeLabeledCombo("Çift Tık Eylemi",
             [("fullscreen", "Tam Ekran"), ("play_pause", "Oynat / Duraklat")],
             _settings.Data.DoubleClickAction,
-            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); }, out var dblCb);
+            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); KeepFocusInside(); }, out var dblCb);
         var wheelBox = MakeLabeledCombo("Fare Tekerleği",
             [("volume", "Ses Seviyesi"), ("seek", "Zaman Çizelgesi Sar")],
             _settings.Data.WheelAction,
-            v => { _settings.Data.WheelAction = v; _settings.Save(); }, out var wheelCb);
+            v => { _settings.Data.WheelAction = v; _settings.Save(); KeepFocusInside(); }, out var wheelCb);
         var seekBox = MakeLabeledCombo("Kısa Sarma Süresi",
             [("3", "±3 saniye"), ("5", "±5 saniye"), ("10", "±10 saniye")],
             _settings.Data.ShortSeekSeconds.ToString(),
-            v => { if (int.TryParse(v, out var s)) { _settings.Data.ShortSeekSeconds = s; _settings.Save(); } }, out var seekCb);
+            v => { if (int.TryParse(v, out var s)) { _settings.Data.ShortSeekSeconds = s; _settings.Save(); KeepFocusInside(); } }, out var seekCb);
 
         Grid.SetColumn(dblBox, 0);
         Grid.SetColumn(wheelBox, 1);
@@ -115,10 +138,11 @@ public sealed class ShortcutsWindow : Window
             Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
             FontSize = 12,
             Margin = new Thickness(0, 10, 0, 0),
-            Cursor = Cursors.Hand
+            Cursor = Cursors.Hand,
+            Focusable = false
         };
-        autoSkipChk.Checked += (_, _) => { _settings.Data.AutoSkipIntro = true; _settings.Save(); };
-        autoSkipChk.Unchecked += (_, _) => { _settings.Data.AutoSkipIntro = false; _settings.Save(); };
+        autoSkipChk.Checked += (_, _) => { _settings.Data.AutoSkipIntro = true; _settings.Save(); KeepFocusInside(); };
+        autoSkipChk.Unchecked += (_, _) => { _settings.Data.AutoSkipIntro = false; _settings.Save(); KeepFocusInside(); };
 
         resetBtn.Click += (_, _) =>
         {
@@ -135,19 +159,24 @@ public sealed class ShortcutsWindow : Window
         DockPanel.SetDock(mouseCard, Dock.Top);
         outer.Children.Add(mouseCard);
 
-        // Status / Conflict Banner
+        // Status / Conflict / Live Test Banner
         _conflictText = new TextBlock
         {
             FontSize = 11.5,
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
             Margin = new Thickness(2, 0, 2, 8),
-            Text = "Değişiklikler anında kaydedilir ve uygulanır."
+            Text = "✓ Değişiklikler anında kaydedilir. Kayıt dışındayken herhangi bir kısayola basarak arka planda test edebilirsin."
         };
         DockPanel.SetDock(_conflictText, Dock.Top);
         outer.Children.Add(_conflictText);
 
         // Scrollable Keybindings List
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        _scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            PanningMode = PanningMode.VerticalOnly
+        };
         var listPanel = new StackPanel();
         foreach (var def in PlayerSettingsService.Definitions)
         {
@@ -178,7 +207,8 @@ public sealed class ShortcutsWindow : Window
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 12,
                 Content = PlayerSettingsService.PrettyCombo(_settings.GetCombo(actionId)),
-                HorizontalAlignment = HorizontalAlignment.Right
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Focusable = false
             };
             keyBtn.Click += (_, _) => BeginRecording(actionId);
             _keyButtons[actionId] = keyBtn;
@@ -189,9 +219,40 @@ public sealed class ShortcutsWindow : Window
             rowBorder.Child = row;
             listPanel.Children.Add(rowBorder);
         }
-        scroll.Content = listPanel;
-        outer.Children.Add(scroll);
-        Content = outer;
+        _scroll.Content = listPanel;
+        outer.Children.Add(_scroll);
+        Content = _focusAnchor;
+    }
+
+    private void KeepFocusInside()
+    {
+        try
+        {
+            if (!IsActive) Activate();
+            Keyboard.Focus(_focusAnchor);
+        }
+        catch { }
+    }
+
+    private void OnWindowPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        // Always scroll the shortcuts list smoothly and stop the wheel event from ever reaching MainWindow volume
+        if (e.OriginalSource is DependencyObject dep && IsInsideOpenComboBox(dep))
+            return;
+
+        _scroll.ScrollToVerticalOffset(Math.Clamp(_scroll.VerticalOffset - e.Delta * 0.65, 0, _scroll.ScrollableHeight));
+        e.Handled = true;
+    }
+
+    private static bool IsInsideOpenComboBox(DependencyObject dep)
+    {
+        var cur = dep;
+        while (cur != null)
+        {
+            if (cur is ComboBox cb && cb.IsDropDownOpen) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
     }
 
     private void BeginRecording(string actionId)
@@ -210,6 +271,7 @@ public sealed class ShortcutsWindow : Window
         }
         _conflictText.Text = "Yeni kısayol tuşuna basın (iptal için Esc)...";
         _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252));
+        KeepFocusInside();
     }
 
     private void OnRecorderKeyDown(object sender, KeyEventArgs e)
@@ -217,24 +279,44 @@ public sealed class ShortcutsWindow : Window
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (_recordingActionId == null)
         {
-            if (key == Key.Escape) { e.Handled = true; Close(); }
+            if (key == Key.Escape)
+            {
+                e.Handled = true;
+                Close();
+                return;
+            }
+
+            // Live background media shortcut testing while NOT recording!
+            if (_onTestShortcut != null && Keyboard.FocusedElement is not TextBoxBase)
+            {
+                if (Keyboard.FocusedElement is ComboBox cb && cb.IsDropDownOpen) return;
+                var executed = _onTestShortcut(Keyboard.Modifiers, key);
+                if (!string.IsNullOrEmpty(executed))
+                {
+                    e.Handled = true;
+                    var comboStr = PlayerSettingsService.PrettyCombo(PlayerSettingsService.FormatKeyCombo(Keyboard.Modifiers, key));
+                    _conflictText.Text = $"▶ Canlı Test: {executed} ({comboStr})";
+                    _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+                    KeepFocusInside();
+                }
+            }
             return;
         }
+
         e.Handled = true;
         if (key == Key.Escape)
         {
-            var id = _recordingActionId;
             _recordingActionId = null;
             RefreshAllButtons();
             _conflictText.Text = "Kayıt iptal edildi.";
             _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+            KeepFocusInside();
             return;
         }
 
         var combo = PlayerSettingsService.FormatKeyCombo(Keyboard.Modifiers, key);
         if (string.IsNullOrEmpty(combo)) return;
 
-        // Check conflict with another action
         var conflict = _settings.Data.Shortcuts
             .FirstOrDefault(kv => !kv.Key.Equals(_recordingActionId, StringComparison.OrdinalIgnoreCase)
                                   && kv.Value.Equals(combo, StringComparison.OrdinalIgnoreCase));
@@ -252,9 +334,10 @@ public sealed class ShortcutsWindow : Window
         }
         else
         {
-            _conflictText.Text = $"✓ Kaydedildi: {PlayerSettingsService.PrettyCombo(combo)}";
+            _conflictText.Text = $"✓ Kaydedildi: {PlayerSettingsService.PrettyCombo(combo)} — şimdi basarak arka planda test edebilirsin!";
             _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
         }
+        KeepFocusInside();
     }
 
     private void RefreshAllButtons()
@@ -276,10 +359,7 @@ public sealed class ShortcutsWindow : Window
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
             Margin = new Thickness(0, 0, 0, 4)
         });
-        var cb = new ComboBox
-        {
-            FontSize = 12
-        };
+        var cb = new ComboBox { FontSize = 12 };
         int selIdx = 0;
         for (int i = 0; i < options.Length; i++)
         {

@@ -23,7 +23,7 @@ public sealed class SubtitleSearchWindow : Window
 
     static SubtitleSearchWindow()
     {
-        try { Http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherPlayer/1.2.0"); } catch { }
+        try { Http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherPlayer/1.3.2"); } catch { }
     }
 
     public SubtitleSearchWindow(Window owner, string defaultQuery, Action<string> onAttachSubtitle)
@@ -31,7 +31,7 @@ public sealed class SubtitleSearchWindow : Window
         Owner = owner;
         _onAttachSubtitle = onAttachSubtitle;
 
-        Title = "🌐 Online Altyazı Ara — Aether Player";
+        Title = "🌐 Online Altyazı Ara — Aether Pulse";
         Width = 560;
         Height = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -39,6 +39,7 @@ public sealed class SubtitleSearchWindow : Window
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
         ResizeMode = ResizeMode.NoResize;
         Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(this);
+        PreviewMouseWheel += (_, me) => me.Handled = false;
 
         var root = new DockPanel { Margin = new Thickness(18) };
 

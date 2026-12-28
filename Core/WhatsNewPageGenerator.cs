@@ -24,11 +24,15 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.36.0";
+    public const string CurrentReleaseId = "2.36.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.36.0", "2026-12-27", "Aether v2.36.0 — Ekosistem Güç Yükseltmesi: Reader V3, Player v1.3, Anlık Görüntüler, Aether Sync & İndirme Zamanlayıcı", "Güncel",
+        new("2.36.1", "2026-12-28", "Aether Ekosistem Marka Kimliği — Aether Folio & Aether Pulse İkiz Logoları", "Güncel",
+        [
+            "Ekosistem Logo & İsim Ailesi: Aether Browser'ın mevcut katlanmış 'A' logosu ve adı aynen korunurken, okuyucu 'Aether Folio' (amber-terakota açılan kitap sayfalı katlanmış A logosu) ve medya oynatıcı 'Aether Pulse' (elektrik mor-turuncu katlanmış Play üçgeni logosu) kimliğine kavuştu; pencere ikonları, kenar çubuğu ve kısayollar güncellendi."
+        ]),
+        new("2.36.0", "2026-12-27", "Aether v2.36.0 — Ekosistem Güç Yükseltmesi: Reader V3, Player v1.3, Anlık Görüntüler, Aether Sync & İndirme Zamanlayıcı", "Önceki",
         [
             "Aether Reader V3 Yükseltmesi: CBZ/PDF ilerleme çubuğunda canlı sayfa önizleme şeridi (Thumbnail Scrubber), manga/çizgi romanda sağ tık basılı tutma veya çift tıkla 2.2x GPU panel büyüteç (Lens Zoom), EPUB içi gömülü illüstrasyonların paragraf akışında doğrudan gösterimi ve Kapak Vitrini'nde sade günlük/toplam okuma istatistikleri eklendi.",
             "Sekme Oturumu Anlık Görüntüleri (Workspace Snapshots) & Aether Sync (AES-256-GCM): Çalışma alanındaki açık sekmeleri özel isimle anlık görüntü olarak kaydetme, tek tıkla geri yükleme, silme ve yönetme (Çalışma Alanı menüsü + Komut Paleti + 16 dil) eklendi. Ayarlar → Yedekleme bölümüne OneDrive / Google Drive / yerel klasör üzerinden AES-256 şifreli Aether Sync (manuel + açılış/kapanış otomatik senkron) getirildi.",
@@ -577,6 +581,7 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.36.1", "2026-12-28 11:20", "Marka & Logo Ailesi", "Aether Browser'ın adı ve logosu korunarak kardeş uygulamalar için uyumlu katlanmış-şerit ikiz logolar tasarlandı ve entegre edildi: Aether Folio (Kitap/Manga Okuyucu) ve Aether Pulse (Sinema/Müzik Oynatıcı)."),
         new("2.36.0", "2026-12-27 23:45", "Ekosistem Yükseltmesi", "Faz 1 (Aether Reader V3: CBZ/PDF Thumbnail Scrubber, 2.2x Manga Lens Zoom, EPUB gömülü illüstrasyonlar, sade okuma istatistikleri), Faz 2 (Aether Player v1.3.0: A-B görsel zaman çizelgesi şeridi, çoklu monitör tam ekran seçici, canlı altyazı stil stüdyosu, ETag 304 Setup'sız GitHub güncelleyici) ve Faz 3 (Workspace Snapshots, AES-256-GCM Aether Sync klasör senkronu ve Akıllı İndirme Zamanlayıcı + PC Uyut/Kapat sayacı) eklendi."),
         new("2.35.1", "2026-12-27 21:45", "Görev Çubuğu & Kimlik", "Sabitlenmiş 'Aether Browser' kısayolu ile çalışan 'Aether' penceresinin görev çubuğunda iki ayrı simge oluşturması çözüldü: AssemblyTitle/Product/MainWindow Title 'Aether Browser' yapıldı, Windows MUI önbelleği güncellendi ve tüm .lnk kısayollarına (Görev Çubuğu, Başlat, Masaüstü) System.AppUserModel.ID ('Aether.Browser.2') işlendi."),
         new("2.35.0", "2026-12-27 21:25", "Doğrudan GitHub Güncelleyici", "Chrome/Brave mimarisinde Setup.exe çalıştırmayan doğrudan GitHub Releases arka plan güncelleyici eklendi: ETag (304 Not Modified) ile 3 dakikada bir sıfır kota kontrol, arka planda indirme + PEReader/MetadataReader ile gömülü AetherApp.zip açma & sürüm/bütünlük doğrulama, otomatik yedekli/rollback korumalı atomik yerinde değişim ve 1 tıkla sekmeleri koruyarak yeniden başlatma."),

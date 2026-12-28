@@ -107,6 +107,8 @@ public sealed class ThumbnailScrubService
             string[] candidates =
             [
                 Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe"),
+                Path.Combine(local, "AetherPlayer", "tools", "ffmpeg.exe"),
+                Path.Combine(local, "AetherBrowser", "bin", "ffmpeg.exe"),
                 Path.Combine(local, "Microsoft", "WinGet", "Links", "ffmpeg.exe"),
                 Path.Combine(local, "AetherV2", "tools", "ffmpeg.exe"),
                 Path.Combine(local, "AetherV2", "profile_data", "tools", "ffmpeg.exe"),

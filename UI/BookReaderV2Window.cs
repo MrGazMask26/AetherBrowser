@@ -192,7 +192,20 @@ public class BookReaderV2Window : Window
         _zoomScale = Math.Clamp(_store.PreferredZoom <= 0 ? 1.0 : _store.PreferredZoom, 0.4, 2.0);
         _autoScrollSpeed = Math.Clamp(_store.AutoScrollSpeed <= 0 ? 3.0 : _store.AutoScrollSpeed, 0.5, 10.0);
 
-        Title = "Aether Reader";
+        Title = "Aether Folio";
+        try
+        {
+            var icoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.ico");
+            if (File.Exists(icoPath))
+                Icon = BitmapFrame.Create(new Uri(icoPath));
+            else
+            {
+                var pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.png");
+                if (File.Exists(pngPath))
+                    Icon = BitmapFrame.Create(new Uri(pngPath));
+            }
+        }
+        catch { }
         Width = 1280;
         Height = 860;
         MinWidth = 760;
@@ -468,7 +481,7 @@ public class BookReaderV2Window : Window
 
         _statusLbl = new TextBlock
         {
-            Text = "Aether Reader hazır — Bir kitap veya seri seçin.",
+            Text = "Aether Folio hazır — Bir kitap veya seri seçin.",
             Foreground = MakeBrush("#B4ABA0"),
             FontFamily = new FontFamily("Consolas, Segoe UI"),
             FontSize = 11.5,
@@ -1149,7 +1162,7 @@ public class BookReaderV2Window : Window
             : App.Settings.Data.DownloadsDir;
         var dlg = new OpenFileDialog
         {
-            Title = "Aether Reader — Kitap / Bölüm Seç",
+            Title = "Aether Folio — Kitap / Bölüm Seç",
             Filter = "Okunabilir Dosyalar (*.epub;*.pdf;*.cbz;*.zip;*.txt)|*.epub;*.pdf;*.cbz;*.zip;*.txt|EPUB Kitaplar (*.epub)|*.epub|PDF Kitaplar (*.pdf)|*.pdf|CBZ Arşivleri (*.cbz;*.zip)|*.cbz;*.zip|Novel (*.txt)|*.txt|Tüm Dosyalar|*.*",
             InitialDirectory = Directory.Exists(initDir) ? initDir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
         };
@@ -1161,7 +1174,7 @@ public class BookReaderV2Window : Window
     {
         var dlg = new OpenFolderDialog
         {
-            Title = "Aether Reader — Seri veya Kütüphane Klasörü Seç"
+            Title = "Aether Folio — Seri veya Kütüphane Klasörü Seç"
         };
         if (dlg.ShowDialog() == true)
             _ = OpenSourceAsync(dlg.FolderName);
@@ -1273,7 +1286,7 @@ public class BookReaderV2Window : Window
         oldSession?.Dispose();
 
         _welcomeDropZone.Visibility = Visibility.Collapsed;
-        Title = $"{_session.DisplayName} — Aether Reader";
+        Title = $"{_session.DisplayName} — Aether Folio";
 
         // Sibling discovery & dropdown sync (show chapter nav only when a book is open)
         _siblings = BookReaderEngine.DiscoverSiblings(_session.SourcePath, explicitSiblings);
@@ -2439,8 +2452,8 @@ public class BookReaderV2Window : Window
         _nextPageBtn.Visibility = Visibility.Collapsed;
         _preloadLbl.Text = "";
         _progressBar.Value = 0;
-        _statusLbl.Text = "Aether Reader hazır — Bir kitap veya seri seçin.";
-        Title = "Aether Reader";
+        _statusLbl.Text = "Aether Folio hazır — Bir kitap veya seri seçin.";
+        Title = "Aether Folio";
         _welcomeDropZone.Visibility = Visibility.Visible;
         PopulateCoverShelf();
         RefreshLibrary();
@@ -2994,7 +3007,7 @@ public class BookReaderV2Window : Window
     {
         var dlg = new Window
         {
-            Title = "Aether Reader — Kontrol Tuşları & Kısayollar",
+            Title = "Aether Folio — Kontrol Tuşları & Kısayollar",
             Owner = this,
             Width = 560,
             Height = 520,
@@ -3040,7 +3053,7 @@ public class BookReaderV2Window : Window
         };
 
         var body = new StackPanel { Margin = new Thickness(18, 14, 18, 16) };
-        body.Children.Add(new TextBlock { Text = "Aether Reader — Kontrol Tuşları", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = MakeBrush("#EAE4DC"), Margin = new Thickness(0, 0, 0, 12) });
+        body.Children.Add(new TextBlock { Text = "Aether Folio — Kontrol Tuşları", FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = MakeBrush("#EAE4DC"), Margin = new Thickness(0, 0, 0, 12) });
 
         foreach (var (secTitle, rows) in sections)
         {

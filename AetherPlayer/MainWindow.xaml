@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
-        Title="Aether Player"
+        Title="Aether Pulse"
         Width="1240" Height="750"
         MinWidth="520" MinHeight="340"
         Background="#000000"
@@ -81,7 +81,7 @@
                                     </Border.Background>
                                     <TextBlock Text="▶" FontSize="26" Foreground="#E9D5FF" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0,0,0"/>
                                 </Border>
-                                <TextBlock x:Name="WelcomeTitleText" Text="Aether Media Player" FontSize="26" FontWeight="SemiBold"
+                                <TextBlock x:Name="WelcomeTitleText" Text="Aether Pulse" FontSize="26" FontWeight="SemiBold"
                                            Foreground="#F8FAFC" HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="WelcomeSubText" Text="Video veya ses dosyasını buraya sürükleyip bırakın ya da Dosya Aç'a tıklayın"
                                            FontSize="13" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,6,0,20" TextAlignment="Center"/>
@@ -106,9 +106,9 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- 2. Hi-Res Music Player Stage (shown automatically for audio-only files) -->
+                <!-- 2. Hi-Res Music Player Stage (shown automatically for audio-only files & music streams) -->
                 <Grid x:Name="MusicModeOverlay" Visibility="Collapsed" Background="#FA09090E" Panel.ZIndex="8" IsHitTestVisible="False">
-                    <Ellipse x:Name="MusicGlowOrb" Width="480" Height="480" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.28">
+                    <Ellipse x:Name="MusicGlowOrb" Width="500" Height="500" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.28">
                         <Ellipse.Fill>
                             <RadialGradientBrush>
                                 <GradientStop Color="#8B5CF6" Offset="0"/>
@@ -117,20 +117,24 @@
                             </RadialGradientBrush>
                         </Ellipse.Fill>
                     </Ellipse>
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Border Width="210" Height="210" CornerRadius="26" Background="#1A8B5CF6" BorderBrush="#66C084FC" BorderThickness="1.5" Margin="0,0,0,20">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-16,0,28">
+                        <Border x:Name="MusicQueueBadge" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,0,0,14"
+                                Padding="12,4" CornerRadius="99" Background="#1EFFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1">
+                            <TextBlock x:Name="MusicQueueBadgeText" Text="Parça 1 / 1" FontSize="11.5" Foreground="#CBD5E1"/>
+                        </Border>
+                        <Border Width="220" Height="220" CornerRadius="26" Background="#1A8B5CF6" BorderBrush="#66C084FC" BorderThickness="1.5" Margin="0,0,0,18">
                             <Grid>
-                                <TextBlock x:Name="MusicNoteFallback" Text="♫" FontSize="78" Foreground="#C084FC"
+                                <TextBlock x:Name="MusicNoteFallback" Text="♫" FontSize="80" Foreground="#C084FC"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 <Image x:Name="MusicCoverImg" Stretch="UniformToFill" Visibility="Collapsed">
                                     <Image.Clip>
-                                        <RectangleGeometry RadiusX="24" RadiusY="24" Rect="0,0,207,207"/>
+                                        <RectangleGeometry RadiusX="24" RadiusY="24" Rect="0,0,217,217"/>
                                     </Image.Clip>
                                 </Image>
                             </Grid>
                         </Border>
                         <TextBlock x:Name="MusicTitleText" Text="" FontSize="23" FontWeight="SemiBold" Foreground="#F8FAFC"
-                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="660"/>
+                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="680"/>
                         <TextBlock x:Name="MusicArtistText" Text="" FontSize="14" Foreground="#C084FC"
                                    HorizontalAlignment="Center" Margin="0,4,0,0" Visibility="Collapsed"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
@@ -140,15 +144,24 @@
                             <TextBlock x:Name="MusicSubText" Text="Yüksek Çözünürlüklü Ses Modu" FontSize="12" Foreground="#94A3B8"
                                        VerticalAlignment="Center" Margin="10,0,0,0"/>
                         </StackPanel>
-                        <!-- Animated Minimal Audio Rhythm Visualizer -->
-                        <StackPanel x:Name="VisualizerPanel" Orientation="Horizontal" HorizontalAlignment="Center" Height="34" Margin="0,18,0,0" VerticalAlignment="Bottom"/>
+                        <!-- Animated Smooth Audio Rhythm Visualizer -->
+                        <StackPanel x:Name="VisualizerPanel" Orientation="Horizontal" HorizontalAlignment="Center" Height="36" Margin="0,18,0,0" VerticalAlignment="Bottom"/>
                         <!-- Synced .lrc Karaoke Lyrics -->
                         <TextBlock x:Name="MusicLyricCurrent" Text="" FontSize="17" FontWeight="SemiBold" Foreground="#F8FAFC"
-                                   HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="720" TextWrapping="Wrap" Margin="0,16,0,0" Visibility="Collapsed"/>
+                                   HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="720" TextWrapping="Wrap" Margin="0,14,0,0" Visibility="Collapsed"/>
                         <TextBlock x:Name="MusicLyricNext" Text="" FontSize="13" Foreground="#94A3B8"
                                    HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="680" TextWrapping="Wrap" Margin="0,5,0,0" Visibility="Collapsed"/>
                     </StackPanel>
                 </Grid>
+
+                <!-- 2a. Interactive Quick Music Bar (shown only in Music Mode, above BottomBar) -->
+                <StackPanel x:Name="MusicQuickBar" Visibility="Collapsed" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                            Margin="0,0,0,108" Panel.ZIndex="19">
+                    <Button x:Name="MusicShufflePill" Content="🔀 Karıştır" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="PlaylistShuffleBtn_Click"/>
+                    <Button x:Name="MusicRepeatPill" Content="🔁 Tekrar: Kapalı" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="PlaylistRepeatBtn_Click"/>
+                    <Button Content="☰ Oynatma Listesi" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="PlaylistToggleBtn_Click"/>
+                    <Button Content="🎛 Ekolayzır" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Click="StudioBtn_Click"/>
+                </StackPanel>
 
                 <!-- 2b. Stats for Nerds HUD (Tab) -->
                 <Border x:Name="StatsHudBorder" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"
@@ -209,18 +222,19 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 6. Pro Collapsible Playlist & Scene Bookmarks Side Drawer -->
+                <!-- 6. Pro Collapsible Playlist Library & Scene Bookmarks Side Drawer -->
                 <Border x:Name="PlaylistDrawer" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Stretch"
-                        Width="346" Margin="0,46,14,116" Background="#F2101018" BorderBrush="#34FFFFFF"
+                        Width="366" Margin="0,46,14,116" Background="#F4101018" BorderBrush="#34FFFFFF"
                         BorderThickness="1" CornerRadius="16" Panel.ZIndex="20">
                     <Grid Margin="12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="138"/>
+                            <RowDefinition Height="126"/>
                         </Grid.RowDefinitions>
 
                         <!-- Header + Count -->
@@ -232,8 +246,18 @@
                             <Button Content="✕" Style="{StaticResource IconBtn}" Width="26" Height="26" HorizontalAlignment="Right" Click="PlaylistToggleBtn_Click"/>
                         </DockPanel>
 
+                        <!-- Saved Playlists Library Selector + Save/Create + Delete -->
+                        <DockPanel Grid.Row="1" Margin="0,0,0,8">
+                            <Button Content="🗑" DockPanel.Dock="Right" Style="{StaticResource IconBtn}" Width="26" Height="26" FontSize="11" Margin="4,0,0,0"
+                                    ToolTip="Seçili kayıtlı listeyi sil" Click="PlaylistDeleteSavedBtn_Click"/>
+                            <Button Content="💾 Kaydet" DockPanel.Dock="Right" Style="{StaticResource PillBtn}" Padding="8,3" FontSize="11" Margin="4,0,0,0"
+                                    ToolTip="Mevcut listeyi isimle kaydet veya yeni liste oluştur" Click="PlaylistSaveAsBtn_Click"/>
+                            <ComboBox x:Name="SavedPlaylistCombo" FontSize="11.5" SelectionChanged="SavedPlaylistCombo_SelectionChanged"
+                                      ToolTip="Kayıtlı oynatma listelerin arasında geçiş yap"/>
+                        </DockPanel>
+
                         <!-- Search / Filter Input -->
-                        <Border Grid.Row="1" Background="#16FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="9" Margin="0,0,0,8">
+                        <Border Grid.Row="2" Background="#16FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="9" Margin="0,0,0,8">
                             <Grid>
                                 <TextBox x:Name="PlaylistSearchBox" Background="Transparent" BorderThickness="0" Foreground="#F1F5F9"
                                          CaretBrush="#C084FC" Padding="9,5" FontSize="12"
@@ -244,34 +268,38 @@
                             </Grid>
                         </Border>
 
-                        <!-- Playlist Controls Toolbar -->
-                        <WrapPanel Grid.Row="2" Margin="0,0,0,8">
-                            <Button x:Name="PlAddBtn" Content="+ Ekle" Style="{StaticResource PillBtn}" Padding="8,3" FontSize="11" Margin="0,0,4,4"
-                                    ToolTip="Listeye birden fazla dosya ekle" Click="PlaylistAddBtn_Click"/>
-                            <Button x:Name="PlShuffleBtn" Content="🔀" Style="{StaticResource IconBtn}" Width="28" Height="26" FontSize="12" Margin="0,0,2,4"
+                        <!-- Playlist Controls Toolbar (Add File, Folder, Pull M3U/YouTube, Shuffle, Repeat, Reorder) -->
+                        <WrapPanel Grid.Row="3" Margin="0,0,0,8">
+                            <Button x:Name="PlAddBtn" Content="+ Dosya" Style="{StaticResource PillBtn}" Padding="7,3" FontSize="11" Margin="0,0,4,4"
+                                    ToolTip="Listeye birden fazla ses/video dosyası ekle" Click="PlaylistAddBtn_Click"/>
+                            <Button x:Name="PlFolderBtn" Content="📁 Klasör" Style="{StaticResource PillBtn}" Padding="7,3" FontSize="11" Margin="0,0,4,4"
+                                    ToolTip="Klasördeki tüm müzik/videoları listeye çek" Click="PlaylistImportFolderBtn_Click"/>
+                            <Button x:Name="PlPullBtn" Content="📥 Çek ▾" Style="{StaticResource PillBtn}" Padding="7,3" FontSize="11" Margin="0,0,4,4"
+                                    ToolTip="M3U/PLS/XSPF veya YouTube/URL oynatma listesi çek / dışa aktar" Click="PlaylistPullMenuBtn_Click"/>
+                            <Button x:Name="PlShuffleBtn" Content="🔀" Style="{StaticResource IconBtn}" Width="26" Height="26" FontSize="11.5" Margin="0,0,2,4"
                                     ToolTip="Karıştır (Shuffle)" Click="PlaylistShuffleBtn_Click"/>
-                            <Button x:Name="PlRepeatBtn" Content="🔁" Style="{StaticResource IconBtn}" Width="34" Height="26" FontSize="11.5" Margin="0,0,2,4"
+                            <Button x:Name="PlRepeatBtn" Content="🔁" Style="{StaticResource IconBtn}" Width="32" Height="26" FontSize="11" Margin="0,0,2,4"
                                     ToolTip="Tekrar Modu: Kapalı / Tek Parça / Tüm Liste" Click="PlaylistRepeatBtn_Click"/>
-                            <Button Content="▲" Style="{StaticResource IconBtn}" Width="26" Height="26" FontSize="10.5" Margin="0,0,2,4"
+                            <Button Content="▲" Style="{StaticResource IconBtn}" Width="24" Height="26" FontSize="10" Margin="0,0,2,4"
                                     ToolTip="Seçili öğeyi yukarı taşı" Click="PlaylistMoveUpBtn_Click"/>
-                            <Button Content="▼" Style="{StaticResource IconBtn}" Width="26" Height="26" FontSize="10.5" Margin="0,0,2,4"
+                            <Button Content="▼" Style="{StaticResource IconBtn}" Width="24" Height="26" FontSize="10" Margin="0,0,2,4"
                                     ToolTip="Seçili öğeyi aşağı taşı" Click="PlaylistMoveDownBtn_Click"/>
-                            <Button Content="🗑" Style="{StaticResource IconBtn}" Width="26" Height="26" FontSize="11.5" Margin="0,0,2,4"
+                            <Button Content="✕" Style="{StaticResource IconBtn}" Width="24" Height="26" FontSize="10.5" Margin="0,0,2,4"
                                     ToolTip="Seçili öğeyi listeden çıkar" Click="PlaylistRemoveBtn_Click"/>
-                            <Button Content="🧹" Style="{StaticResource IconBtn}" Width="26" Height="26" FontSize="11.5" Margin="0,0,0,4"
+                            <Button Content="🧹" Style="{StaticResource IconBtn}" Width="24" Height="26" FontSize="11" Margin="0,0,0,4"
                                     ToolTip="Listeyi temizle" Click="PlaylistClearBtn_Click"/>
                         </WrapPanel>
 
                         <!-- Playlist Items -->
-                        <ListBox x:Name="PlaylistBox" Grid.Row="3" Background="#0EFFFFFF" BorderThickness="0" Foreground="#E2E8F0"
+                        <ListBox x:Name="PlaylistBox" Grid.Row="4" Background="#0EFFFFFF" BorderThickness="0" Foreground="#E2E8F0"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="PlaylistBox_DoubleClick"/>
 
                         <!-- Scene Bookmarks Section -->
-                        <DockPanel Grid.Row="4" Margin="0,10,0,6">
+                        <DockPanel Grid.Row="5" Margin="0,10,0,6">
                             <TextBlock Text="🔖 Sahne Yer İmleri" FontSize="12.5" FontWeight="SemiBold" Foreground="#C084FC" VerticalAlignment="Center"/>
                             <Button Content="+ Ekle" Style="{StaticResource PillBtn}" Padding="8,2" FontSize="11" HorizontalAlignment="Right" Click="AddBookmarkBtn_Click"/>
                         </DockPanel>
-                        <ListBox x:Name="BookmarksBox" Grid.Row="5" Background="#0EFFFFFF" BorderThickness="0" Foreground="#FDE68A"
+                        <ListBox x:Name="BookmarksBox" Grid.Row="6" Background="#0EFFFFFF" BorderThickness="0" Foreground="#FDE68A"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="BookmarksBox_DoubleClick"/>
                     </Grid>
                 </Border>
@@ -307,8 +335,9 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,8,0">
-                            <TextBlock Text="◈" Foreground="#C084FC" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBlock x:Name="TitleText" Text="Aether Player" FontSize="12.5" FontWeight="SemiBold"
+                            <Image x:Name="BrandLogoImg" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="TitleText" Text="Aether Pulse" FontSize="12.5" FontWeight="SemiBold"
                                        Foreground="#F1F5F9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="580"/>
                             <Border x:Name="MediaInfoBadge" Visibility="Collapsed" Margin="10,0,0,0" Padding="7,2"
                                     CornerRadius="6" Background="#22FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1">
@@ -418,6 +447,39 @@
                         </Grid>
                     </StackPanel>
                 </Border>
+
+                <!-- 10. 8-Direction Edge & Corner Resize Grips (WPF Thumbs inside ForegroundWindow so all 4 edges & 4 corners resize smoothly!) -->
+                <Grid x:Name="ResizeGripsLayer" Panel.ZIndex="40">
+                    <Grid.Resources>
+                        <Style x:Key="InvisibleResizeThumb" TargetType="Thumb">
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Thumb">
+                                        <Border Background="#01000000"/>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Grid.Resources>
+                    <!-- 4 Edges (7px) -->
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="7" Margin="0,12,0,12"
+                           Cursor="SizeWE" Tag="L" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="7" Margin="0,12,0,12"
+                           Cursor="SizeWE" Tag="R" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Stretch" VerticalAlignment="Top" Height="7" Margin="12,0,12,0"
+                           Cursor="SizeNS" Tag="T" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Height="7" Margin="12,0,12,0"
+                           Cursor="SizeNS" Tag="B" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <!-- 4 Corners (14x14px) -->
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Left" VerticalAlignment="Top" Width="14" Height="14"
+                           Cursor="SizeNWSE" Tag="TL" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Right" VerticalAlignment="Top" Width="14" Height="14"
+                           Cursor="SizeNESW" Tag="TR" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="14" Height="14"
+                           Cursor="SizeNESW" Tag="BL" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                    <Thumb Style="{StaticResource InvisibleResizeThumb}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="14" Height="14"
+                           Cursor="SizeNWSE" Tag="BR" DragStarted="ResizeThumb_DragStarted" DragDelta="ResizeThumb_DragDelta" DragCompleted="ResizeThumb_DragCompleted"/>
+                </Grid>
 
             </Grid>
         </vlc:VideoView>

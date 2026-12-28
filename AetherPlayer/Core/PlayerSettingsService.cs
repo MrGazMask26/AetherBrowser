@@ -14,6 +14,13 @@ public sealed class PlayerSettingsData
     public string WheelAction { get; set; } = "volume";           // volume | seek
     public bool AutoSkipIntro { get; set; } = false;
     public int LastVolume { get; set; } = 100;
+    public bool IsMuted { get; set; } = false;
+    public bool EqEnabled { get; set; } = false;
+    public float EqPreamp { get; set; } = 0f;
+    public float[] EqBands { get; set; } = new float[10];
+    public string EqPresetName { get; set; } = "Düz (Flat)";
+    public bool ShuffleEnabled { get; set; } = false;
+    public int RepeatMode { get; set; } = 0; // 0 = Off, 1 = One, 2 = All
     public double SubFontSize { get; set; } = 19.0;
     public string SubTextColor { get; set; } = "#FDE68A";
     public double SubBgOpacity { get; set; } = 0.80;
@@ -88,6 +95,9 @@ public sealed class PlayerSettingsService
         catch { Data = new PlayerSettingsData(); }
 
         Data.Shortcuts ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (Data.EqBands == null || Data.EqBands.Length != 10)
+            Data.EqBands = new float[10];
+        Data.LastVolume = Math.Clamp(Data.LastVolume, 0, 200);
         EnsureDefaults();
     }
 

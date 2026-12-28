@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using AetherPlayer.Core;
 using LibVLCSharp.Shared;
@@ -7,38 +9,48 @@ using LibVLCSharp.Shared;
 namespace AetherPlayer.UI;
 
 /// <summary>
-/// Audio &amp; Video Studio: 10-Band Graphic Equalizer + Presets (Cinema, Music, Dialogue, Night, Flat),
-/// Live Video Adjustments (Brightness, Contrast, Saturation, Gamma), Aspect Ratio &amp; Letterbox Crop,
-/// and Subtitle Sync / Dual Subtitle loader.
+/// Audio &amp; Video Studio:
+/// - Real-time 10-Band Graphic Equalizer + Preamp + Enable toggle + Audible Presets (persisted &amp; re-applied across tracks)
+/// - Real-time Video Color Studio (Brightness, Contrast, Saturation, Gamma) bridged cleanly through software/GPU adjust filter
+/// - Aspect Ratio, Letterbox Crop, 90° Rotation, A-B Clip/GIF export, Audio/Subtitle Sync &amp; Live Subtitle Styling
+/// - Smooth wheel scrolling that never leaks to volume, strict focus retention, and live background media shortcut pass-through
 /// </summary>
 public sealed class StudioWindow : Window
 {
     private readonly LibVLCSharp.Shared.MediaPlayer _mp;
-    private readonly Equalizer _eq;
     private readonly Slider[] _eqSliders = new Slider[10];
-    private readonly List<Slider> _videoSliders = [];
-    private readonly Action<string> _onLoadDualSub;
-    private readonly Action _onClearDualSub;
-    private readonly Action<int> _onSubDelayDelta;
-    private readonly Action? _onRotateVideo;
-    private readonly Action<bool>? _onExportClip;
-    private readonly Action? _onOpenSubSearch;
+    private readonly Slider _preampSlider;
+    private readonly CheckBox _eqEnableChk;
+    private readonly TextBlock _eqStatusText;
+    private readonly Slider _brightnessSl;
+    private readonly Slider _contrastSl;
+    private readonly Slider _saturationSl;
+    private readonly Slider _gammaSl;
+    private readonly Slider? _zoomSl;
+    private readonly ScrollViewer _scroll;
+    private readonly Border _focusAnchor;
+    private bool _suppressEqEvents;
+    private bool _suppressColorEvents;
 
     private static readonly string[] BandLabels = ["60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"];
 
-    private static readonly Dictionary<string, float[]> Presets = new()
+    private static readonly Dictionary<string, (float Preamp, float[] Bands)> Presets = new()
     {
-        ["Düz (Flat)"] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        ["Sinema"] = [4.5f, 3.5f, 1.5f, 0, -1f, 1.5f, 3f, 3.5f, 2.5f, 2f],
-        ["Müzik"] = [5f, 3.5f, 1f, 0.5f, 0, 1.5f, 3f, 4f, 4.5f, 4f],
-        ["Konuşma"] = [-2f, -1f, 1.5f, 4f, 5.5f, 4.5f, 2f, 0, -1f, -2f],
-        ["Gece / Dengele"] = [-5f, -3.5f, 0.5f, 3.5f, 5f, 4.5f, 1.5f, -1.5f, -3f, -4f]
+        ["Düz (Flat)"] = (0f, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ["Bas Güçlendirme"] = (3f, [9.5f, 7.5f, 4.5f, 1.5f, 0, 0, 1f, 2f, 2.5f, 2f]),
+        ["Sinema"] = (2f, [6f, 4.5f, 2f, 0, -1.5f, 2f, 4f, 4.5f, 3.5f, 3f]),
+        ["Müzik"] = (2f, [6.5f, 4.5f, 1.5f, 0.5f, 0, 2f, 4f, 5.5f, 6f, 5.5f]),
+        ["Konuşma / Vokal"] = (2f, [-4f, -2f, 2.5f, 6.5f, 8f, 6.5f, 3f, 0, -2f, -3f]),
+        ["Gece / Dengele"] = (1f, [-7f, -5f, 1f, 5f, 6.5f, 5.5f, 2f, -2f, -4f, -5f])
     };
 
     public StudioWindow(
         Window owner,
         LibVLCSharp.Shared.MediaPlayer mp,
-        Equalizer eq,
+        Action<bool, float, float[], string> onApplyEqualizer,
+        Func<(double Brightness, double Contrast, double Saturation, double Gamma)> getColorState,
+        Action<double, double, double, double> onApplyColorStudio,
+        Action onResetColorStudio,
         Action<string> onLoadDualSub,
         Action onClearDualSub,
         Action<int> onSubDelayDelta,
@@ -48,52 +60,150 @@ public sealed class StudioWindow : Window
         Action<double>? onZoomChange = null,
         double currentZoom = 1.0,
         Action<int>? onAudioDelayDelta = null,
-        Action? onSubtitleStyleChanged = null)
+        Action? onSubtitleStyleChanged = null,
+        Func<ModifierKeys, Key, string?>? onTestShortcut = null)
     {
         Owner = owner;
         _mp = mp;
-        _eq = eq;
-        _onLoadDualSub = onLoadDualSub;
-        _onClearDualSub = onClearDualSub;
-        _onSubDelayDelta = onSubDelayDelta;
-        _onRotateVideo = onRotateVideo;
-        _onExportClip = onExportClip;
-        _onOpenSubSearch = onOpenSubSearch;
 
         Title = PlayerLocalization.T("btn.studio");
-        Width = 560;
-        Height = 650;
+        Width = 576;
+        Height = 670;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(14, 14, 20));
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
         ResizeMode = ResizeMode.NoResize;
-        Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(this);
-        PreviewKeyDown += (_, ke) => { if (ke.Key == System.Windows.Input.Key.Escape) { Close(); ke.Handled = true; } };
+        Loaded += (_, _) =>
+        {
+            Win11Dwm.ApplyDarkRounded(this);
+            KeepFocusInside();
+        };
+        PreviewMouseWheel += OnWindowPreviewMouseWheel;
+        PreviewKeyDown += (_, ke) =>
+        {
+            var key = ke.Key == Key.System ? ke.SystemKey : ke.Key;
+            if (key == Key.Escape) { Close(); ke.Handled = true; return; }
+            if (onTestShortcut != null && Keyboard.FocusedElement is not TextBoxBase)
+            {
+                var ran = onTestShortcut(Keyboard.Modifiers, key);
+                if (!string.IsNullOrEmpty(ran))
+                {
+                    ke.Handled = true;
+                    KeepFocusInside();
+                }
+            }
+        };
 
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(18) };
+        _scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(18)
+        };
         var root = new StackPanel();
+        _focusAnchor = new Border
+        {
+            Focusable = true,
+            FocusVisualStyle = null,
+            Background = Brushes.Transparent,
+            Child = _scroll
+        };
 
-        // ── Section 1: 10-Band Equalizer ──
-        root.Children.Add(MakeHeader("🎛 10-Bant Ekolayzır (Audio EQ)"));
+        var sData = App.Settings.Data;
 
-        var presetRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        // ── Section 1: 10-Band Audio Equalizer ──
+        var eqHeaderRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        _eqEnableChk = new CheckBox
+        {
+            Content = "Ekolayzır Aktif",
+            IsChecked = sData.EqEnabled,
+            Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand,
+            Focusable = false
+        };
+        DockPanel.SetDock(_eqEnableChk, Dock.Right);
+        eqHeaderRow.Children.Add(_eqEnableChk);
+        eqHeaderRow.Children.Add(new TextBlock
+        {
+            Text = "🎛 10-Bant Ekolayzır (Audio EQ)",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        root.Children.Add(eqHeaderRow);
+
+        _eqStatusText = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            Margin = new Thickness(0, 0, 0, 8),
+            Text = sData.EqEnabled ? $"✓ Aktif Profil: {sData.EqPresetName}" : "Ön ayar seçin veya kaydırıcıları hareket ettirin (otomatik etkinleşir)."
+        };
+        root.Children.Add(_eqStatusText);
+
+        void PushEqNow(string presetName)
+        {
+            if (_suppressEqEvents) return;
+            bool enabled = _eqEnableChk.IsChecked == true;
+            float preamp = (float)_preampSlider!.Value;
+            var bands = new float[10];
+            for (int i = 0; i < 10; i++) bands[i] = (float)_eqSliders[i].Value;
+            onApplyEqualizer(enabled, preamp, bands, presetName);
+            _eqStatusText.Text = enabled
+                ? $"✓ Ekolayzır Devrede: {presetName} (Preamp {preamp:+0.0;-0.0;0.0} dB)"
+                : "Ekolayzır devre dışı (Ham ses)";
+            _eqStatusText.Foreground = enabled
+                ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+        }
+
+        var presetRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         foreach (var kv in Presets)
         {
             var name = kv.Key;
-            var vals = kv.Value;
+            var (pPreamp, pBands) = kv.Value;
             var btn = new Button
             {
                 Content = name,
                 Style = (Style)Application.Current.Resources["PillBtn"],
                 Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(10, 4, 10, 4)
+                Padding = new Thickness(10, 4, 10, 4),
+                Focusable = false
             };
-            btn.Click += (_, _) => ApplyEqPreset(vals);
+            btn.Click += (_, _) =>
+            {
+                _suppressEqEvents = true;
+                bool turnOn = name != "Düz (Flat)";
+                _eqEnableChk.IsChecked = turnOn;
+                _preampSlider!.Value = pPreamp;
+                for (int i = 0; i < 10; i++) _eqSliders[i].Value = pBands[i];
+                _suppressEqEvents = false;
+                PushEqNow(name);
+                KeepFocusInside();
+            };
             presetRow.Children.Add(btn);
         }
         root.Children.Add(presetRow);
 
-        var eqGrid = new Grid { Height = 144, Margin = new Thickness(0, 0, 0, 14) };
+        // Preamp slider
+        var preampGrid = MakeSliderRow("Preamp (dB)", -12, 12, Math.Clamp(sData.EqPreamp, -12, 12), "0.0", out _preampSlider, v =>
+        {
+            if (_suppressEqEvents) return;
+            if (_eqEnableChk.IsChecked != true)
+            {
+                _suppressEqEvents = true;
+                _eqEnableChk.IsChecked = true;
+                _suppressEqEvents = false;
+            }
+            PushEqNow("Özel");
+        });
+        root.Children.Add(preampGrid);
+
+        var eqGrid = new Grid { Height = 148, Margin = new Thickness(0, 4, 0, 14) };
         for (int i = 0; i < 10; i++)
         {
             eqGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -102,20 +212,23 @@ public sealed class StudioWindow : Window
             var sl = new Slider
             {
                 Orientation = Orientation.Vertical,
-                Minimum = -12,
-                Maximum = 12,
-                Height = 112,
-                Value = _eq.Amp((uint)band),
-                TickFrequency = 1
+                Minimum = -16,
+                Maximum = 16,
+                Height = 114,
+                Value = sData.EqBands != null && band < sData.EqBands.Length ? Math.Clamp(sData.EqBands[band], -16, 16) : 0,
+                TickFrequency = 1,
+                Focusable = false
             };
             sl.ValueChanged += (_, _) =>
             {
-                try
+                if (_suppressEqEvents) return;
+                if (_eqEnableChk.IsChecked != true)
                 {
-                    _eq.SetAmp((float)sl.Value, (uint)band);
-                    _mp.SetEqualizer(_eq);
+                    _suppressEqEvents = true;
+                    _eqEnableChk.IsChecked = true;
+                    _suppressEqEvents = false;
                 }
-                catch { }
+                PushEqNow("Özel");
             };
             _eqSliders[band] = sl;
             col.Children.Add(sl);
@@ -131,6 +244,9 @@ public sealed class StudioWindow : Window
             eqGrid.Children.Add(col);
         }
         root.Children.Add(eqGrid);
+
+        _eqEnableChk.Checked += (_, _) => { PushEqNow(sData.EqPresetName); KeepFocusInside(); };
+        _eqEnableChk.Unchecked += (_, _) => { PushEqNow("Düz (Flat)"); KeepFocusInside(); };
 
         // ── Section 2: Aspect Ratio, Letterbox Crop, Rotate & Clip Export ──
         root.Children.Add(MakeHeader("📐 Çerçeve, Döndürme & Klip Dışa Aktarma"));
@@ -152,102 +268,89 @@ public sealed class StudioWindow : Window
                 Content = m.Label,
                 Style = (Style)Application.Current.Resources["PillBtn"],
                 Margin = new Thickness(0, 0, 6, 6),
-                Padding = new Thickness(10, 4, 10, 4)
+                Padding = new Thickness(10, 4, 10, 4),
+                Focusable = false
             };
             btn.Click += (_, _) =>
             {
-                try
-                {
-                    _mp.AspectRatio = m.Aspect;
-                    _mp.CropGeometry = m.Crop;
-                }
-                catch { }
+                try { _mp.AspectRatio = m.Aspect; _mp.CropGeometry = m.Crop; } catch { }
+                KeepFocusInside();
             };
             aspectRow.Children.Add(btn);
         }
-        var rotBtn = new Button { Content = "↻ 90° Döndür (R)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4) };
-        rotBtn.Click += (_, _) => _onRotateVideo?.Invoke();
+        var rotBtn = new Button { Content = "↻ 90° Döndür (R)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4), Focusable = false };
+        rotBtn.Click += (_, _) => { onRotateVideo?.Invoke(); KeepFocusInside(); };
         aspectRow.Children.Add(rotBtn);
 
-        var clipMp4Btn = new Button { Content = "✂ A-B Klip (MP4)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4) };
-        clipMp4Btn.Click += (_, _) => _onExportClip?.Invoke(false);
+        var clipMp4Btn = new Button { Content = "✂ A-B Klip (MP4)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4), Focusable = false };
+        clipMp4Btn.Click += (_, _) => { onExportClip?.Invoke(false); KeepFocusInside(); };
         aspectRow.Children.Add(clipMp4Btn);
 
-        var clipGifBtn = new Button { Content = "🎞 A-B GIF Yap", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4) };
-        clipGifBtn.Click += (_, _) => _onExportClip?.Invoke(true);
+        var clipGifBtn = new Button { Content = "🎞 A-B GIF Yap", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4), Focusable = false };
+        clipGifBtn.Click += (_, _) => { onExportClip?.Invoke(true); KeepFocusInside(); };
         aspectRow.Children.Add(clipGifBtn);
         root.Children.Add(aspectRow);
 
         // ── Section 3: Live Video Color Studio ──
         root.Children.Add(MakeHeader("🎨 Canlı Görüntü & Renk Stüdyosu"));
-
-        void EnableAdjust()
+        var curCol = getColorState();
+        void PushColorNow()
         {
-            try { _mp.SetAdjustInt(VideoAdjustOption.Enable, 1); } catch { }
+            if (_suppressColorEvents) return;
+            onApplyColorStudio(_brightnessSl!.Value, _contrastSl!.Value, _saturationSl!.Value, _gammaSl!.Value);
         }
 
-        double SafeAdj(VideoAdjustOption opt, double min, double max)
-        {
-            try
-            {
-                if (_mp.AdjustInt(VideoAdjustOption.Enable) == 0) return 1.0;
-                double v = _mp.AdjustFloat(opt);
-                return double.IsNaN(v) || v < min || v > max ? 1.0 : v;
-            }
-            catch { return 1.0; }
-        }
-
-        root.Children.Add(MakeVideoSlider("Parlaklık", 0.5, 1.8, SafeAdj(VideoAdjustOption.Brightness, 0.5, 1.8), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Brightness, (float)v); }));
-        root.Children.Add(MakeVideoSlider("Kontrast", 0.5, 1.8, SafeAdj(VideoAdjustOption.Contrast, 0.5, 1.8), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Contrast, (float)v); }));
-        root.Children.Add(MakeVideoSlider("Doygunluk", 0.0, 2.2, SafeAdj(VideoAdjustOption.Saturation, 0.0, 2.2), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Saturation, (float)v); }));
-        root.Children.Add(MakeVideoSlider("Gama", 0.5, 2.0, SafeAdj(VideoAdjustOption.Gamma, 0.5, 2.0), v => { EnableAdjust(); _mp.SetAdjustFloat(VideoAdjustOption.Gamma, (float)v); }));
+        root.Children.Add(MakeSliderRow("Parlaklık", 0.3, 1.9, Math.Clamp(curCol.Brightness, 0.3, 1.9), "0.00", out _brightnessSl, _ => PushColorNow()));
+        root.Children.Add(MakeSliderRow("Kontrast", 0.3, 1.9, Math.Clamp(curCol.Contrast, 0.3, 1.9), "0.00", out _contrastSl, _ => PushColorNow()));
+        root.Children.Add(MakeSliderRow("Doygunluk", 0.0, 2.5, Math.Clamp(curCol.Saturation, 0.0, 2.5), "0.00", out _saturationSl, _ => PushColorNow()));
+        root.Children.Add(MakeSliderRow("Gama", 0.4, 2.2, Math.Clamp(curCol.Gamma, 0.4, 2.2), "0.00", out _gammaSl, _ => PushColorNow()));
         if (onZoomChange != null)
-            root.Children.Add(MakeVideoSlider("Yakınlaştır", 1.0, 2.5, Math.Clamp(currentZoom, 1.0, 2.5), v => onZoomChange(v)));
+            root.Children.Add(MakeSliderRow("Yakınlaştır", 1.0, 2.5, Math.Clamp(currentZoom, 1.0, 2.5), "0.00", out _zoomSl, v => onZoomChange(v)));
 
         var resetVidBtn = new Button
         {
             Content = "↺ Görüntü & Çerçeve Ayarlarını Sıfırla",
             Style = (Style)Application.Current.Resources["PillBtn"],
             HorizontalAlignment = HorizontalAlignment.Left,
-            Margin = new Thickness(0, 4, 0, 16)
+            Margin = new Thickness(0, 4, 0, 16),
+            Focusable = false
         };
         resetVidBtn.Click += (_, _) =>
         {
-            try
-            {
-                foreach (var sl in _videoSliders) sl.Value = 1.0;
-                _mp.SetAdjustFloat(VideoAdjustOption.Brightness, 1.0f);
-                _mp.SetAdjustFloat(VideoAdjustOption.Contrast, 1.0f);
-                _mp.SetAdjustFloat(VideoAdjustOption.Saturation, 1.0f);
-                _mp.SetAdjustFloat(VideoAdjustOption.Gamma, 1.0f);
-                _mp.SetAdjustInt(VideoAdjustOption.Enable, 0);
-                _mp.AspectRatio = null;
-                _mp.CropGeometry = null;
-                onZoomChange?.Invoke(1.0);
-            }
-            catch { }
+            _suppressColorEvents = true;
+            _brightnessSl.Value = 1.0;
+            _contrastSl.Value = 1.0;
+            _saturationSl.Value = 1.0;
+            _gammaSl.Value = 1.0;
+            if (_zoomSl != null) _zoomSl.Value = 1.0;
+            _suppressColorEvents = false;
+            try { _mp.AspectRatio = null; _mp.CropGeometry = null; } catch { }
+            onResetColorStudio();
+            onZoomChange?.Invoke(1.0);
+            KeepFocusInside();
         };
         root.Children.Add(resetVidBtn);
 
         // ── Section 4: Subtitle & Audio Sync + Dual Subtitle ──
         root.Children.Add(MakeHeader("💬 Çift Altyazı & Ses/Altyazı Senkron Ayarı"));
         var subRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
-        var loadDual = new Button { Content = "+ İkincil Altyazı Yükle (TR+EN)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6) };
+        var loadDual = new Button { Content = "+ İkincil Altyazı Yükle (TR+EN)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6), Focusable = false };
         loadDual.Click += (_, _) =>
         {
             var ofd = new Microsoft.Win32.OpenFileDialog { Filter = "Altyazı (*.srt;*.vtt;*.ass;*.ssa)|*.srt;*.vtt;*.ass;*.ssa" };
-            if (ofd.ShowDialog(this) == true) _onLoadDualSub(ofd.FileName);
+            if (ofd.ShowDialog(this) == true) onLoadDualSub(ofd.FileName);
+            KeepFocusInside();
         };
-        var clearDual = new Button { Content = "✕ İkincil Altyazıyı Kapat", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6) };
-        clearDual.Click += (_, _) => _onClearDualSub();
+        var clearDual = new Button { Content = "✕ İkincil Altyazıyı Kapat", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6), Focusable = false };
+        clearDual.Click += (_, _) => { onClearDualSub(); KeepFocusInside(); };
 
-        var delayMinus = new Button { Content = "Altyazı -50ms (G)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
-        delayMinus.Click += (_, _) => _onSubDelayDelta(-50);
-        var delayPlus = new Button { Content = "Altyazı +50ms (H)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
-        delayPlus.Click += (_, _) => _onSubDelayDelta(+50);
+        var delayMinus = new Button { Content = "Altyazı -50ms (G)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Focusable = false };
+        delayMinus.Click += (_, _) => { onSubDelayDelta(-50); KeepFocusInside(); };
+        var delayPlus = new Button { Content = "Altyazı +50ms (H)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Focusable = false };
+        delayPlus.Click += (_, _) => { onSubDelayDelta(+50); KeepFocusInside(); };
 
-        var onlineSubBtn = new Button { Content = "🌐 Online Altyazı Ara (Ctrl+D)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6) };
-        onlineSubBtn.Click += (_, _) => _onOpenSubSearch?.Invoke();
+        var onlineSubBtn = new Button { Content = "🌐 Online Altyazı Ara (Ctrl+D)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6), Focusable = false };
+        onlineSubBtn.Click += (_, _) => onOpenSubSearch?.Invoke();
         subRow.Children.Add(onlineSubBtn);
         subRow.Children.Add(loadDual);
         subRow.Children.Add(clearDual);
@@ -255,26 +358,26 @@ public sealed class StudioWindow : Window
         subRow.Children.Add(delayPlus);
         if (onAudioDelayDelta != null)
         {
-            var audMinus = new Button { Content = "Ses -50ms", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
-            audMinus.Click += (_, _) => onAudioDelayDelta(-50);
-            var audPlus = new Button { Content = "Ses +50ms", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6) };
-            audPlus.Click += (_, _) => onAudioDelayDelta(+50);
+            var audMinus = new Button { Content = "Ses -50ms", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Focusable = false };
+            audMinus.Click += (_, _) => { onAudioDelayDelta(-50); KeepFocusInside(); };
+            var audPlus = new Button { Content = "Ses +50ms", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Focusable = false };
+            audPlus.Click += (_, _) => { onAudioDelayDelta(+50); KeepFocusInside(); };
             subRow.Children.Add(audMinus);
             subRow.Children.Add(audPlus);
         }
         root.Children.Add(subRow);
 
-        // ── Section 5: Live Subtitle Style Studio ──
+        // ── Section 5: Live Subtitle Style Studio (isolated from video Reset!) ──
         if (onSubtitleStyleChanged != null)
         {
             root.Children.Add(MakeHeader("✨ Canlı Altyazı Stili (Boyut • Renk • Arka Plan)"));
-            root.Children.Add(MakeVideoSlider("Yazı Boyutu", 14, 36, Math.Clamp(App.Settings.Data.SubFontSize, 14, 36), v =>
+            root.Children.Add(MakeSliderRow("Yazı Boyutu", 14, 36, Math.Clamp(App.Settings.Data.SubFontSize, 14, 36), "0", out _, v =>
             {
                 App.Settings.Data.SubFontSize = Math.Round(v, 0);
                 App.Settings.Save();
                 onSubtitleStyleChanged();
             }));
-            root.Children.Add(MakeVideoSlider("Kutu Opaklığı", 0.0, 1.0, Math.Clamp(App.Settings.Data.SubBgOpacity, 0.0, 1.0), v =>
+            root.Children.Add(MakeSliderRow("Kutu Opaklığı", 0.0, 1.0, Math.Clamp(App.Settings.Data.SubBgOpacity, 0.0, 1.0), "0.00", out _, v =>
             {
                 App.Settings.Data.SubBgOpacity = Math.Round(v, 2);
                 App.Settings.Save();
@@ -297,35 +400,39 @@ public sealed class StudioWindow : Window
                     Content = sc.Label,
                     Style = (Style)Application.Current.Resources["PillBtn"],
                     Margin = new Thickness(0, 0, 6, 6),
-                    Padding = new Thickness(10, 4, 10, 4)
+                    Padding = new Thickness(10, 4, 10, 4),
+                    Focusable = false
                 };
                 cb.Click += (_, _) =>
                 {
                     App.Settings.Data.SubTextColor = colHex;
                     App.Settings.Save();
                     onSubtitleStyleChanged();
+                    KeepFocusInside();
                 };
                 colorRow.Children.Add(cb);
             }
             root.Children.Add(colorRow);
         }
 
-        scroll.Content = root;
-        Content = scroll;
+        _scroll.Content = root;
+        Content = _focusAnchor;
     }
 
-    private void ApplyEqPreset(float[] vals)
+    private void KeepFocusInside()
     {
         try
         {
-            for (int i = 0; i < Math.Min(10, vals.Length); i++)
-            {
-                _eqSliders[i].Value = vals[i];
-                _eq.SetAmp(vals[i], (uint)i);
-            }
-            _mp.SetEqualizer(_eq);
+            if (!IsActive) Activate();
+            Keyboard.Focus(_focusAnchor);
         }
         catch { }
+    }
+
+    private void OnWindowPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        _scroll.ScrollToVerticalOffset(Math.Clamp(_scroll.VerticalOffset - e.Delta * 0.65, 0, _scroll.ScrollableHeight));
+        e.Handled = true;
     }
 
     private static TextBlock MakeHeader(string text) => new()
@@ -337,22 +444,22 @@ public sealed class StudioWindow : Window
         Margin = new Thickness(0, 0, 0, 8)
     };
 
-    private Grid MakeVideoSlider(string label, double min, double max, double def, Action<double> onChange)
+    private static Grid MakeSliderRow(string label, double min, double max, double def, string fmt, out Slider slider, Action<double> onChange)
     {
         var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(95) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
 
         var lbl = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)) };
-        var valTxt = new TextBlock { Text = def.ToString("0.00"), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)) };
-        var sl = new Slider { Minimum = min, Maximum = max, Value = def, VerticalAlignment = VerticalAlignment.Center };
-        _videoSliders.Add(sl);
+        var valTxt = new TextBlock { Text = def.ToString(fmt), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)) };
+        var sl = new Slider { Minimum = min, Maximum = max, Value = def, VerticalAlignment = VerticalAlignment.Center, Focusable = false };
         sl.ValueChanged += (_, _) =>
         {
-            valTxt.Text = sl.Value.ToString("0.00");
+            valTxt.Text = sl.Value.ToString(fmt);
             onChange(sl.Value);
         };
+        slider = sl;
         Grid.SetColumn(lbl, 0);
         Grid.SetColumn(sl, 1);
         Grid.SetColumn(valTxt, 2);

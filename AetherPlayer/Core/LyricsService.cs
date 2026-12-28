@@ -25,7 +25,7 @@ public sealed class LyricsService
             var lrcPath = Path.ChangeExtension(audioPath, ".lrc");
             if (string.IsNullOrEmpty(lrcPath) || !File.Exists(lrcPath)) return false;
 
-            foreach (var raw in File.ReadAllLines(lrcPath))
+            foreach (var raw in SubtitleOverlayService.ReadTextAutoEncoding(lrcPath).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 var matches = TagRx.Matches(raw);
                 if (matches.Count == 0) continue;

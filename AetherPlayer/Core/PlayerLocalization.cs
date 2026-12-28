@@ -51,7 +51,7 @@ public static class PlayerLocalization
     {
         ["tr"] = new()
         {
-            ["drop.title"] = "Aether Media Player",
+            ["drop.title"] = "Aether Pulse",
             ["drop.sub"] = "Video veya ses dosyasını buraya sürükleyip bırakın ya da Dosya Aç'a tıklayın",
             ["btn.open"] = "Dosya Aç (Ctrl+O)",
             ["btn.playlist"] = "Oynatma Listesi",
@@ -70,7 +70,7 @@ public static class PlayerLocalization
         },
         ["en"] = new()
         {
-            ["drop.title"] = "Aether Media Player",
+            ["drop.title"] = "Aether Pulse",
             ["drop.sub"] = "Drag & drop any video or audio file here, or click Open File",
             ["btn.open"] = "Open File (Ctrl+O)",
             ["btn.playlist"] = "Playlist",

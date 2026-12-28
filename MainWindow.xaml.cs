@@ -437,6 +437,22 @@ public partial class MainWindow : Window
             var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
             if (File.Exists(ico))
                 Icon = BitmapFrame.Create(new Uri(ico));
+
+            // Load cohesive sibling brand icons (Aether Folio & Aether Pulse) onto the sidebar rail buttons
+            var folioPng = Path.Combine(AppContext.BaseDirectory, "Assets", "folio_icon.png");
+            if (File.Exists(folioPng) && SidebarBookReaderBtn != null)
+            {
+                var fb = new BitmapImage();
+                fb.BeginInit(); fb.CacheOption = BitmapCacheOption.OnLoad; fb.DecodePixelWidth = 40; fb.UriSource = new Uri(folioPng); fb.EndInit(); fb.Freeze();
+                SidebarBookReaderBtn.Content = new Image { Source = fb, Width = 18, Height = 18, Stretch = Stretch.Uniform };
+            }
+            var pulsePng = Path.Combine(AppContext.BaseDirectory, "Assets", "pulse_icon.png");
+            if (File.Exists(pulsePng) && SidebarMediaPlayerBtn != null)
+            {
+                var pb = new BitmapImage();
+                pb.BeginInit(); pb.CacheOption = BitmapCacheOption.OnLoad; pb.DecodePixelWidth = 40; pb.UriSource = new Uri(pulsePng); pb.EndInit(); pb.Freeze();
+                SidebarMediaPlayerBtn.Content = new Image { Source = pb, Width = 18, Height = 18, Stretch = Stretch.Uniform };
+            }
             else if (File.Exists(png))
                 Icon = new BitmapImage(new Uri(png));
         }

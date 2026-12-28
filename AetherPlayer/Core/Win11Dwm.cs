@@ -105,6 +105,18 @@ public static class Win11Dwm
     private static extern uint SetBkColor(IntPtr hdc, int color);
 
     [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+
+    [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll")]
@@ -258,7 +270,7 @@ public static class Win11Dwm
 
     /// <summary>
     /// Positions <paramref name="window"/> to the exact physical pixel rectangle of its host or selected monitor
-    /// (zero 1px DPI rounding gaps on 100%/125%/150% displays) and triggers a clean frame refresh.
+    /// (zero 1px DPI rounding gaps on 100%/125%/150% displays) WITHOUT burying owned foreground overlay windows.
     /// </summary>
     public static void ApplyExactMonitorFullscreen(Window window, MonitorDescriptor? targetMonitor = null)
     {
@@ -268,8 +280,10 @@ public static class Win11Dwm
             if (hwnd == IntPtr.Zero) return;
             if (targetMonitor != null)
             {
-                SetWindowPos(hwnd, HWND_TOP, targetMonitor.Left, targetMonitor.Top, targetMonitor.Width, targetMonitor.Height,
-                    SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+                // CRITICAL: Use SWP_NOZORDER (never HWND_TOP + SWP_NOOWNERZORDER!) so LibVLC's owned ForegroundWindow HUD
+                // is NEVER buried underneath the VideoView HWND!
+                SetWindowPos(hwnd, IntPtr.Zero, targetMonitor.Left, targetMonitor.Top, targetMonitor.Width, targetMonitor.Height,
+                    SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
                 ForceBlackHwndTree(window);
                 return;
             }
@@ -279,12 +293,140 @@ public static class Win11Dwm
             {
                 int w = mi.rcMonitor.Right - mi.rcMonitor.Left;
                 int h = mi.rcMonitor.Bottom - mi.rcMonitor.Top;
-                SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.Left, mi.rcMonitor.Top, w, h,
-                    SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+                SetWindowPos(hwnd, IntPtr.Zero, mi.rcMonitor.Left, mi.rcMonitor.Top, w, h,
+                    SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
                 ForceBlackHwndTree(window);
             }
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Guarantees the LibVLCSharp VideoView ForegroundWindow (HUD overlay) sits strictly above the owner MainWindow
+    /// with matching physical bounds, while keeping any open child tool windows (Studio, Shortcuts, etc.) strictly on top of both.
+    /// Fixes fullscreen/unfullscreen HUD disappearance without needing Alt+Tab.
+    /// </summary>
+    public static void EnsureOverlayZOrder(Window owner, Window? overlayWin, params Window?[] toolWindows)
+    {
+        try
+        {
+            var ownerHwnd = new WindowInteropHelper(owner).Handle;
+            if (ownerHwnd == IntPtr.Zero) return;
+
+            if (overlayWin != null && !ReferenceEquals(overlayWin, owner))
+            {
+                var fgHwnd = new WindowInteropHelper(overlayWin).Handle;
+                if (fgHwnd != IntPtr.Zero && GetWindowRect(ownerHwnd, out var rc))
+                {
+                    int w = Math.Max(1, rc.Right - rc.Left);
+                    int h = Math.Max(1, rc.Bottom - rc.Top);
+                    // Sync overlay bounds to owner and place overlay strictly above owner without stealing focus
+                    SetWindowPos(fgHwnd, HWND_TOP, rc.Left, rc.Top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
+
+            // Re-assert any open tool windows above the overlay window without stealing focus
+            foreach (var tw in toolWindows)
+            {
+                if (tw == null || !tw.IsVisible) continue;
+                var twHwnd = new WindowInteropHelper(tw).Handle;
+                if (twHwnd != IntPtr.Zero)
+                    SetWindowPos(twHwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        catch { }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    private const uint WM_NCLBUTTONDOWN = 0x00A1;
+
+    /// <summary>
+    /// Initiates native Win32 border/corner resize on the host Window from LibVLCSharp's ForegroundWindow grips.
+    /// htDirection: 10=Left, 11=Right, 12=Top, 13=TopLeft, 14=TopRight, 15=Bottom, 16=BottomLeft, 17=BottomRight.
+    /// </summary>
+    public static void BeginNativeResize(Window window, int htDirection)
+    {
+        try
+        {
+            if (window.WindowState != WindowState.Normal) return;
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            ReleaseCapture();
+            SendMessage(hwnd, WM_NCLBUTTONDOWN, new IntPtr(htDirection), IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+
+    private const uint ES_CONTINUOUS = 0x80000000;
+    private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+    private const uint ES_DISPLAY_REQUIRED = 0x00000002;
+
+    /// <summary>
+    /// Prevents Windows from turning off the monitor or putting the PC to sleep during active media playback.
+    /// Video mode keeps both display and system awake; audio-only mode keeps system awake while allowing display dim;
+    /// pause/stop/close restores normal Windows power policy.
+    /// </summary>
+    public static void PreventSystemSleep(bool keepDisplayOn, bool keepSystemAwake)
+    {
+        try
+        {
+            uint flags = ES_CONTINUOUS;
+            if (keepSystemAwake) flags |= ES_SYSTEM_REQUIRED;
+            if (keepDisplayOn) flags |= ES_DISPLAY_REQUIRED;
+            SetThreadExecutionState(flags);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Clamps a saved window rectangle onto the current virtual desktop so unplugging a monitor never strands the player off-screen.
+    /// </summary>
+    public static Rect ClampBoundsToVirtualScreen(Rect bounds)
+    {
+        double vsLeft = SystemParameters.VirtualScreenLeft;
+        double vsTop = SystemParameters.VirtualScreenTop;
+        double vsRight = vsLeft + SystemParameters.VirtualScreenWidth;
+        double vsBottom = vsTop + SystemParameters.VirtualScreenHeight;
+        double w = Math.Clamp(bounds.Width, 520, Math.Max(520, SystemParameters.VirtualScreenWidth));
+        double h = Math.Clamp(bounds.Height, 340, Math.Max(340, SystemParameters.VirtualScreenHeight));
+        double l = Math.Clamp(bounds.Left, vsLeft, Math.Max(vsLeft, vsRight - w));
+        double t = Math.Clamp(bounds.Top, vsTop, Math.Max(vsTop, vsBottom - h));
+        return new Rect(l, t, w, h);
+    }
+
+    public static Point GetCursorScreenPos()
+    {
+        try
+        {
+            if (GetCursorPos(out var pt)) return new Point(pt.X, pt.Y);
+        }
+        catch { }
+        return new Point(0, 0);
+    }
+
+    /// <summary>
+    /// Returns true if the physical screen cursor is currently inside <paramref name="window"/>'s bounding rectangle.
+    /// </summary>
+    public static bool IsCursorInsideWindow(Window? window)
+    {
+        if (window == null || !window.IsVisible) return false;
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return false;
+            if (GetCursorPos(out var pt) && GetWindowRect(hwnd, out var rc))
+                return pt.X >= rc.Left && pt.X <= rc.Right && pt.Y >= rc.Top && pt.Y <= rc.Bottom;
+        }
+        catch { }
+        return false;
     }
 
     public static bool HandleBlackEraseBkgnd(IntPtr hwnd, IntPtr hdc)

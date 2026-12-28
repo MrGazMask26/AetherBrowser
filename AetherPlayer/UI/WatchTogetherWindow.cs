@@ -19,7 +19,7 @@ public sealed class WatchTogetherWindow : Window
         Owner = owner;
         _service = service;
 
-        Title = "👥 Birlikte İzle (WatchTogether) — Aether Player";
+        Title = "👥 Birlikte İzle (WatchTogether) — Aether Pulse";
         Width = 460;
         Height = 290;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -27,6 +27,8 @@ public sealed class WatchTogetherWindow : Window
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
         ResizeMode = ResizeMode.NoResize;
         Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(this);
+        PreviewKeyDown += (_, ke) => { if (ke.Key == System.Windows.Input.Key.Escape) { ke.Handled = true; Close(); } };
+        PreviewMouseWheel += (_, me) => me.Handled = true;
 
         var root = new StackPanel { Margin = new Thickness(20) };
         root.Children.Add(new TextBlock
