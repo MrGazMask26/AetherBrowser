@@ -15,6 +15,11 @@ public static class FolioChangelog
 {
     public static readonly IReadOnlyList<FolioReleaseEntry> Entries =
     [
+        new("2.36.4", "2026-12-28", "Güncelleme Kararlılık Yaması",
+        [
+            new("DÜZELTME", "Folio kapatıldığında arka planda penceresiz kalan süreç artık tamamen kapanıyor; bu süreç dosyaları kilitleyip yerinde güncellemenin geri alınmasına yol açıyordu."),
+            new("DÜZELTME", "Güncelleyici tüm Aether örnekleri kapanana kadar bekler; dosyalar kilitliyse kuruluma dokunmadan güncellemeyi bir sonraki açılışa bırakır.")
+        ]),
         new("2.36.3", "2026-12-28", "Bağımsız GitHub Otomatik Güncelleyici & Yama Günlüğü",
         [
             new("YENİ", "Aether Folio bağımsız açıldığında da (Aether Browser kapalıyken) GitHub Releases üzerinden arka planda ETag 304 ile güncellemeleri denetler ve Setup açmadan tek tıkla günceller."),

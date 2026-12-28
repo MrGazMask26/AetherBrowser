@@ -1,35 +1,82 @@
-﻿# Aether Browser `v2.32.0`
+﻿# Aether Browser `v2.36.4`
 
-Modern, lightweight, privacy-first **Windows desktop browser** built natively with **.NET 9, WPF, Microsoft Edge WebView2, and SQLite** — featuring a Visual MRU `Ctrl+Tab` HUD, 16-Language UI with RTL support, Brave-style matte Settings Studio, Online AI Hub, IDM-style multi-connection video downloader, Multi-Account Containers, Workspaces, Power Suite, and low GPU/RAM footprint.
+Modern, lightweight, privacy-first **Windows desktop browser** built natively with **.NET 9, WPF, Microsoft Edge WebView2 and SQLite** — shipped as a small ecosystem with two optional companion apps:
+
+| App | Version | What it is |
+|---|---|---|
+| **Aether Browser** | `2.36.4` | The browser itself (always installed) |
+| **Aether Folio** | `2.36.4` | Book / manga / comic reader (EPUB, PDF, CBZ, TXT) — optional |
+| **Aether Pulse** | `1.3.12` | Media player for video, music, radio and podcasts (LibVLC) — optional |
+
+---
+
+## What's New in v2.36.4
+
+- **Update reliability fix:** closing the last window no longer leaves a hidden, windowless `Aether.exe` running in the background. That ghost process locked `Aether.exe` / `Aether.dll` and caused in-place updates to roll back.
+- **Safer in-place updater:** waits until *every* Aether instance has exited (up to ~60 s). If files are still locked it leaves the install untouched and retries on the next start — no half-applied updates.
+- **Aether Pulse 1.3.12:** auto-detects extensionless Icecast/Shoutcast radio, HLS and DASH streams, plays open podcast/RSS feeds (or pulls every episode into a playlist), reads `.pls` / `.m3u` radio lists, and shows clear error messages (access restricted, not found, expired, network).
+
+Full history: open the version badge in the browser toolbar, or `aether://whatsnew`.
 
 ---
 
 ## Key Features
 
-- **Visual MRU `Ctrl+Tab` Tab Switcher HUD (v2.29.x):** Floating translucent HUD over WebView2 with live thumbnail & background `<video>` frame previews, MRU / Tab-Strip ordering, Current vs. All Workspaces toggle (`A`), inline close (`W`/`Del`), inline mute (`M`), `1–9` quick jump, mouse wheel & click support, multi-monitor DPI centering, and instant `Ctrl`-release commit.
-- **Full 16-Language UI + Auto Windows Detection & RTL:** Instant live switching across Turkish, English, German, Spanish, French, Russian, Portuguese, Italian, Chinese (Simplified), Japanese, Korean, Arabic (full RTL), Hindi, Dutch, Polish, and Ukrainian across chrome, menus, Settings, New Tab, Selection Mini-Toolbar, and 3D What's New slides.
-- **Online AI Hub (`Ctrl+Shift+O`):** API-free side panel for ChatGPT, Gemini, Claude, DeepSeek, Perplexity, Grok, and Copilot sharing your WebView2 session, with 1-click Active Page Context Bridge and optional API Chat mode.
-- **Power Suite:** Full-Page Screenshot & Annotation Studio (`Ctrl+Shift+S`), Site Custom CSS / Arc Boosts (`Ctrl+Alt+B`), Clean URL Tracker Stripper (`Ctrl+Shift+C`), Universal Video Speed & A-B Loop Bar (`Ctrl+Shift+G`), Per-Tab Volume (`25%–300%`) & Mute Others, Search Keywords (`yt`, `gh`, `w`, `tr`), Mouse Gestures, Multi-Profile Switcher, and PWA Desktop App Installer.
-- **IDM-Style Video & File Downloader:** Dynamic multi-connection segmented downloads, AES-128 HLS + lossless `ffmpeg` audio/video muxing, WebView2 session fetch bridge + `yt-dlp` fallback, audio-only extraction, live speed limiter, and `.aetherdl` crash/restart resume.
-- **Privacy, Shields & Low GPU/RAM Architecture:** Lock-free uBlock Origin / EasyList / EasyPrivacy shields, Anti-Fingerprinting (Farbling), GDPR cookie dismisser, YouTube SponsorBlock, Windows 11 EcoQoS background efficiency, and automatic Workspace/Container sleep.
-- **Workspaces, Containers, Web Panels & Auto-Updater:** Workspaces with persistent tab history, Multi-Account Containers, Web Panels with media timestamp resume, Brave-style matte Settings Studio (`Ctrl+,`), full Windows Taskbar integration, and built-in **GitHub Releases Auto-Updater** (`MrGazMask26/AetherBrowser`).
+### Aether Browser
+- **Visual MRU `Ctrl+Tab` switcher** with live thumbnails, workspace toggle, inline close/mute and `1–9` quick jump.
+- **16-language UI** with automatic Windows language detection and full RTL (Arabic).
+- **Online AI Hub (`Ctrl+Shift+O`)** — ChatGPT, Gemini, Claude, DeepSeek, Perplexity, Grok and Copilot in a side panel.
+- **Power Suite:** full-page screenshot & annotation, per-site custom CSS, clean-URL tracker stripper, video speed & A-B loop bar, per-tab volume, search keywords, mouse gestures, profiles, PWA installer.
+- **Downloader:** multi-connection segmented downloads, HLS + `ffmpeg` muxing, `yt-dlp` fallback, scheduler, resume after crash.
+- **Workspaces & snapshots, multi-account containers, web panels, encrypted profile sync folder.**
+- **Privacy & low resource use:** built-in ad/tracker shields, anti-fingerprinting, cookie-banner dismisser, SponsorBlock, EcoQoS and automatic tab sleeping.
+- **Diagnostics Center (`Ctrl+Alt+L` / `aether://logs`):** browser live log, `folio.log`, `pulse.log` and crash logs in one window.
+
+### Aether Folio (optional)
+- Cover shelf with favourites, filters (All / Favourites / Reading / Finished) and live search.
+- Webtoon, paged and manga (RTL) modes, page-preview scrubber, lens zoom, embedded EPUB illustrations.
+- Highlights in 4 colours, reading notes and Markdown export, in-page search (`Ctrl+F`), night dimmer, TTS.
+
+### Aether Pulse (optional)
+- Cinematic floating controls, fully customisable shortcuts (each one can be turned off), A-B loop, frame capture.
+- Mini player, docked sidebar mode and 4-edge WindowShade strip mode.
+- Playlist library with selectable saved playlists; folder / M3U / online playlist import.
+- Open streams: direct files, HLS, DASH, Icecast/Shoutcast radio, RTSP/RTMP, podcast/RSS feeds and public `yt-dlp`-supported links.
+- 10-band equaliser, colour controls, subtitle style studio, dual subtitles.
+
+> Aether only plays content that is publicly accessible or that you are authorised to access. DRM, paywalls and access controls are not bypassed.
 
 ---
 
 ## Installation
 
-1. Download **`AetherBrowser-v2.32.0-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
-2. Run the installer — installs cleanly into `%LocalAppData%\AetherBrowser` and creates Start Menu & Desktop shortcuts.
+1. Download **`AetherBrowser-v2.36.4-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
+2. Run it and tick the optional components you want (**Aether Folio**, **Aether Pulse**). Leaving both unticked installs only the browser.
+3. Everything installs per-user into `%LocalAppData%` with Start Menu and Desktop shortcuts. Fresh installs start completely empty — no bookmarks, history or settings are bundled.
 
-> **Requirements:** Windows 10 / 11 (64-bit) and [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0).
+> **Requirements:** Windows 10 / 11 (64-bit) and the [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0).
+
+## Updates
+
+You only need the Setup once. After that every app updates itself from GitHub Releases:
+
+- **Browser & Folio** check the latest release in the background (ETag-cached, no traffic when nothing changed), download it, and apply it in place on restart. Your profile, tabs and settings are kept.
+- **Aether Pulse** checks the `player-latest` release the same way, keeping volume, shortcuts, EQ and playlists.
+- Each app has a version badge that opens its release & patch notes.
 
 ## Build from Source
+
 ```powershell
 git clone https://github.com/MrGazMask26/AetherBrowser.git
 cd AetherBrowser
 dotnet build -c Release
 dotnet run -c Release
+
+# Aether Pulse
+cd AetherPlayer
+dotnet build -c Release -r win-x64
 ```
 
 ## License
+
 Released under the [MIT License](LICENSE).

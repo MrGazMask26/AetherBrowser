@@ -25,6 +25,7 @@ public static class PlayerUpdateService
     private const string ReleaseTag = "player-latest";
     private static readonly HttpClient Http = CreateClient();
     private static readonly object ETagLock = new();
+    private static readonly SemaphoreSlim StageLock = new(1, 1);
     private static string? _lastETag;
     private static PlayerReleaseInfo? _cachedRel;
 
@@ -138,6 +139,19 @@ public static class PlayerUpdateService
     }
 
     public static async Task<(bool Ok, PlayerStagedUpdate? Staged, string Error)> StageUpdateAsync(PlayerReleaseInfo rel, Action<int>? onProgress = null)
+    {
+        await StageLock.WaitAsync();
+        try
+        {
+            return await StageUpdateCoreAsync(rel, onProgress);
+        }
+        finally
+        {
+            StageLock.Release();
+        }
+    }
+
+    private static async Task<(bool Ok, PlayerStagedUpdate? Staged, string Error)> StageUpdateCoreAsync(PlayerReleaseInfo rel, Action<int>? onProgress)
     {
         Directory.CreateDirectory(UpdaterDir);
         var zipFile = Path.Combine(UpdaterDir, "player_update.zip");

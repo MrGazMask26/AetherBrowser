@@ -29,7 +29,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        var ver = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.3.9";
+        var ver = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.3.12";
         PlayerPaths.EnsureInitializedAndMigrated();
         PulseLogger.StartSession(ver);
         PulseLogger.Info("Startup", $"OnStartup args={e.Args.Length}");

@@ -24,10 +24,16 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.36.3";
+    public const string CurrentReleaseId = "2.36.4";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
+        new("2.36.4", "2026-12-28", "Güncelleme Kararlılık Yaması & Aether Pulse v1.3.12", "Güncel",
+        [
+            "Güncelleme Hatası Giderildi: Son pencere kapandığında gizli yardımcı pencereler yüzünden arka planda penceresiz kalan Aether süreci artık tamamen kapanıyor; bu 'hayalet' süreç dosyaları kilitleyip yerinde güncellemeyi geri aldırıyordu.",
+            "Daha Güvenli Yerinde Güncelleme: Güncelleyici artık tüm Aether örnekleri kapanana kadar gerçekten bekliyor (~60 sn) ve dosyalar hâlâ kilitliyse kuruluma hiç dokunmadan güncellemeyi bir sonraki açılışa bırakıyor.",
+            "Aether Pulse v1.3.12: Uzantısız Icecast/Shoutcast radyo, HLS/DASH akışları, açık Podcast/RSS beslemeleri (tüm bölümleri listeye çekme), .pls/.m3u radyo listeleri ve anlaşılır Türkçe hata mesajları."
+        ]),
         new("2.36.3", "2026-12-28", "Tam Ekosistem Otomatik Güncelleme, Yama Günlükleri & Sıfır Kişisel Veri Dağıtımı", "Güncel",
         [
             "Aether Folio Bağımsız Otomatik Güncelleyici & Yama Günlüğü: Aether Folio tek başına açıldığında bile GitHub Releases üzerinden arka planda ETag 304 ile güncelleme denetler, Setup açmadan yerinde günceller ve üst çubuktaki sürüm rozetinden tüm Folio yama geçmişini gösterir.",

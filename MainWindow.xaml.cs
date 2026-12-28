@@ -9432,6 +9432,8 @@ public partial class MainWindow : Window
         {
             try { Directory.Delete(_profileDir, true); } catch { }
         }
+
+        App.ShutdownIfNoVisibleWindows(this);
     }
 
     private bool TryDispatchCustomShortcut(ModifierKeys mod, Key key, object sender, RoutedEventArgs e)

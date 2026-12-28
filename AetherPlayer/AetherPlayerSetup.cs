@@ -8,19 +8,19 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Aether Player Setup")]
-[assembly: AssemblyDescription("Aether Media Player v1.2.3 Installer")]
+[assembly: AssemblyTitle("Aether Pulse Setup")]
+[assembly: AssemblyDescription("Aether Pulse v1.3.12 Installer")]
 [assembly: AssemblyCompany("Aether")]
-[assembly: AssemblyProduct("Aether Media Player")]
-[assembly: AssemblyVersion("1.2.3.0")]
-[assembly: AssemblyFileVersion("1.2.3.0")]
+[assembly: AssemblyProduct("Aether Pulse")]
+[assembly: AssemblyVersion("1.3.12.0")]
+[assembly: AssemblyFileVersion("1.3.12.0")]
 
 namespace AetherPlayerSetup
 {
     static class Program
     {
-        const string AppName = "Aether Player";
-        const string AppVersion = "1.2.3";
+        const string AppName = "Aether Pulse";
+        const string AppVersion = "1.3.12";
         const string ExeName = "AetherPlayer.exe";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherPlayer";
 
@@ -39,7 +39,7 @@ namespace AetherPlayerSetup
 
         static void RunUninstall()
         {
-            var res = MessageBox.Show("Aether Media Player kaldirilsin mi?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            var res = MessageBox.Show("Aether Pulse kaldirilsin mi?", AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (res != DialogResult.Yes) return;
             try
             {
@@ -55,7 +55,7 @@ namespace AetherPlayerSetup
                     string cmd = "/c ping 127.0.0.1 -n 3 > nul & rd /s /q \"" + dir + "\"";
                     Process.Start(new ProcessStartInfo("cmd.exe", cmd) { CreateNoWindow = true, UseShellExecute = false });
                 }
-                MessageBox.Show("Aether Player kaldirildi.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Aether Pulse kaldirildi.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex) { MessageBox.Show("Kaldirma hatasi: " + ex.Message, AppName); }
         }
@@ -69,7 +69,7 @@ namespace AetherPlayerSetup
 
             public SetupForm()
             {
-                Text = "Aether Media Player v" + AppVersion + " Kurulum";
+                Text = "Aether Pulse v" + AppVersion + " Kurulum";
                 ClientSize = new Size(460, 250);
                 StartPosition = FormStartPosition.CenterScreen;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -78,9 +78,9 @@ namespace AetherPlayerSetup
                 ForeColor = Color.FromArgb(241, 245, 249);
                 Font = new Font("Segoe UI", 9.5f);
 
-                var title = new Label { Text = "◈ Aether Media Player v" + AppVersion, Font = new Font("Segoe UI", 14f, FontStyle.Bold), ForeColor = Color.FromArgb(192, 132, 252), Location = new Point(22, 18), AutoSize = true };
+                var title = new Label { Text = "◈ Aether Pulse v" + AppVersion, Font = new Font("Segoe UI", 14f, FontStyle.Bold), ForeColor = Color.FromArgb(192, 132, 252), Location = new Point(22, 18), AutoSize = true };
                 var desc = new Label { Text = "Aether Browser uyumlu yerel medya oynatıcı (LibVLC, 10-Bant EQ, Çift Altyazı, 4K HDR).", Location = new Point(22, 52), Size = new Size(416, 38), ForeColor = Color.FromArgb(160, 174, 192) };
-                _assocChk = new CheckBox { Text = "Video & ses dosyalarına 'Aether Player ile Aç' menüsü ekle", Checked = true, Location = new Point(24, 98), AutoSize = true, ForeColor = Color.FromArgb(226, 232, 240) };
+                _assocChk = new CheckBox { Text = "Video & ses dosyalarına 'Aether Pulse ile Aç' menüsü ekle", Checked = true, Location = new Point(24, 98), AutoSize = true, ForeColor = Color.FromArgb(226, 232, 240) };
                 _status = new Label { Text = "Kuruluma hazır (%LocalAppData%\\AetherPlayer)", Location = new Point(22, 132), Size = new Size(416, 22), ForeColor = Color.FromArgb(148, 163, 184) };
                 _bar = new ProgressBar { Location = new Point(22, 160), Size = new Size(416, 14), Style = ProgressBarStyle.Continuous };
                 _installBtn = new Button { Text = "Kur ve Başlat", Location = new Point(296, 194), Size = new Size(142, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(139, 92, 246), ForeColor = Color.White, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Cursor = Cursors.Hand };
@@ -98,7 +98,7 @@ namespace AetherPlayerSetup
                 {
                     try
                     {
-                        SetProgress(10, "Açık Aether Player kapatılıyor...");
+                        SetProgress(10, "Açık Aether Pulse kapatılıyor...");
                         foreach (var p in Process.GetProcessesByName("AetherPlayer")) { try { p.Kill(); p.WaitForExit(2000); } catch { } }
 
                         string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");

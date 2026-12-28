@@ -45,6 +45,7 @@ public static class GitHubUpdateService
 {
     private static readonly HttpClient Http = CreateClient();
     private static readonly object ETagLock = new();
+    private static readonly SemaphoreSlim StageLock = new(1, 1);
     private static string? _lastCheckedSlug;
     private static string? _lastETag;
     private static GitHubReleaseInfo? _lastCachedRelease;
@@ -284,6 +285,22 @@ public static class GitHubUpdateService
         GitHubReleaseInfo rel,
         Action<int>? onProgress = null,
         CancellationToken ct = default)
+    {
+        await StageLock.WaitAsync(ct);
+        try
+        {
+            return await StageInPlaceUpdateCoreAsync(rel, onProgress, ct);
+        }
+        finally
+        {
+            StageLock.Release();
+        }
+    }
+
+    private static async Task<(bool Ok, StagedUpdateInfo? Staged, string Error)> StageInPlaceUpdateCoreAsync(
+        GitHubReleaseInfo rel,
+        Action<int>? onProgress,
+        CancellationToken ct)
     {
         // Fast path: already downloaded, extracted, and verified for this exact release!
         var already = TryGetValidStagedUpdate(rel.TagVersion);
@@ -527,21 +544,23 @@ public static class GitHubUpdateService
             sb.AppendLine($"set \"LOG={logPath}\"");
             sb.AppendLine($"echo [%DATE% %TIME%] Starting atomic in-place update to v{cleanVer} > \"%LOG%\"");
 
-            // 1. Wait cleanly for current Aether.exe PID to exit (up to ~12 seconds)
-            if (pid > 0)
-            {
-                sb.AppendLine("set /a TRIES=0");
-                sb.AppendLine(":wait_pid");
-                sb.AppendLine($"tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL");
-                sb.AppendLine("if not errorlevel 1 (");
-                sb.AppendLine("  set /a TRIES+=1");
-                sb.AppendLine("  if !TRIES! GEQ 60 goto force_wait_done");
-                sb.AppendLine("  ping -n 1 -w 200 127.0.0.1 >NUL");
-                sb.AppendLine("  goto wait_pid");
-                sb.AppendLine(")");
-                sb.AppendLine(":force_wait_done");
-                sb.AppendLine("ping -n 1 -w 350 127.0.0.1 >NUL");
-            }
+            // Wait for all Aether instances and leave the installation untouched if another process holds files.
+            sb.AppendLine("set /a TRIES=0");
+            sb.AppendLine(":wait_all");
+            sb.AppendLine("tasklist /FI \"IMAGENAME eq Aether.exe\" /NH 2>NUL | find /I \"Aether.exe\" >NUL");
+            sb.AppendLine("if not errorlevel 1 (");
+            sb.AppendLine("  set /a TRIES+=1");
+            sb.AppendLine("  if !TRIES! GEQ 60 goto still_running");
+            sb.AppendLine("  ping -n 2 127.0.0.1 >NUL");
+            sb.AppendLine("  goto wait_all");
+            sb.AppendLine(")");
+            sb.AppendLine("ping -n 2 127.0.0.1 >NUL");
+            sb.AppendLine("goto do_swap");
+            sb.AppendLine(":still_running");
+            sb.AppendLine("echo [%DATE% %TIME%] ABORT: Another Aether.exe is still running; install left untouched, update will apply on next start. >> \"%LOG%\"");
+            sb.AppendLine("del \"%~f0\" >NUL 2>&1");
+            sb.AppendLine("exit /b 2");
+            sb.AppendLine(":do_swap");
 
             // 2. Snapshot critical binaries into backup\ for automatic rollback if copy fails
             sb.AppendLine("if exist \"%BACKUP%\" rmdir /S /Q \"%BACKUP%\" >NUL 2>&1");
@@ -552,7 +571,7 @@ public static class GitHubUpdateService
             sb.AppendLine("if exist \"%DEST%\\Aether.runtimeconfig.json\" copy /Y \"%DEST%\\Aether.runtimeconfig.json\" \"%BACKUP%\\\" >NUL 2>&1");
 
             // 3. Atomic in-place copy via robocopy (preserves components.json & unrelated files, retries locked files)
-            sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /IS /IT /R:8 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
+            sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /IS /IT /R:15 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
             sb.AppendLine("if errorlevel 8 goto rollback");
 
             // 4. Success: update Windows Uninstall DisplayVersion & clean up staging/backup

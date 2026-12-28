@@ -993,6 +993,7 @@ public class BookReaderV2Window : Window
         PreviewKeyDown += OnReaderKeyDown;
         PreviewMouseDown += OnReaderMouseDown;
         Closing += (_, _) => CleanupOnClose();
+        Closed += (_, _) => App.ShutdownIfNoVisibleWindows(this);
 
         Loaded += (_, _) =>
         {

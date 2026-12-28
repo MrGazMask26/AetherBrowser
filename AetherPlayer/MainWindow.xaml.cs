@@ -4552,7 +4552,7 @@ public partial class MainWindow : Window
                 _stagedPlayerUpdate = staged;
                 PlayerUpdateBtn.Content = $"⬆ Güncelle ({staged.VersionTag})";
                 PlayerUpdateBtn.Visibility = Visibility.Visible;
-                ShowOsd($"✓ Aether Player {staged.VersionTag} hazır — üst çubuktan tek tıkla güncelleyin");
+                ShowOsd($"✓ Aether Pulse {staged.VersionTag} hazır — üst çubuktan tek tıkla güncelleyin");
             }
             else if (manual)
             {

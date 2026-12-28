@@ -19,6 +19,26 @@ public partial class App : Application
     public static ClipboardHistoryService ClipboardHistory { get; private set; } = null!;
     public static List<MainWindow> OpenWindows { get; } = [];
 
+    /// <summary>
+    /// Hidden helper windows would otherwise keep the process alive after the last browser window closes.
+    /// </summary>
+    public static void ShutdownIfNoVisibleWindows(System.Windows.Window? closing = null)
+    {
+        try
+        {
+            var app = Current;
+            if (app == null) return;
+            app.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (OpenWindows.Count > 0) return;
+                bool anyVisible = app.Windows.OfType<System.Windows.Window>()
+                    .Any(w => !ReferenceEquals(w, closing) && w.IsVisible);
+                if (!anyVisible) app.Shutdown();
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+        catch { }
+    }
+
     private static string GetPipeName() => $"AetherV2_SingleInstance_Pipe_{PowerSuiteService.ActiveProfileName}";
     private CancellationTokenSource? _pipeCts;
     private static readonly object CrashLogLock = new();

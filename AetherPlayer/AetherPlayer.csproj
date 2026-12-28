@@ -20,7 +20,7 @@
     <Version>1.3.12</Version>
     <Product>Aether Pulse</Product>
     <Company>Aether</Company>
-    <Description>Aether Pulse â€” Native .NET 9 + LibVLC Obsidian Cinema &amp; Hi-Res Music Player</Description>
+    <Description>Aether Pulse - Native .NET 9 + LibVLC Obsidian Cinema &amp; Hi-Res Music Player</Description>
   </PropertyGroup>
 
   <ItemGroup>
