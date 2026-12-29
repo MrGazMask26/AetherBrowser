@@ -101,6 +101,7 @@ public sealed class ResumeDbService
     public void SavePosition(string filePath, string title, long positionMs, long durationMs)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return;
+        EnsureSchema();
         try
         {
             var norm = NormalizeKey(filePath);
@@ -134,6 +135,7 @@ public sealed class ResumeDbService
     public List<PlaybackRecord> GetRecent(int limit = 12)
     {
         var list = new List<PlaybackRecord>();
+        EnsureSchema();
         try
         {
             lock (_lock)
@@ -161,6 +163,7 @@ public sealed class ResumeDbService
 
     public void SaveFolderTrackPref(string filePath, string? audioName, string? subName)
     {
+        EnsureSchema();
         try
         {
             var dir = Path.GetDirectoryName(filePath);
@@ -190,6 +193,7 @@ public sealed class ResumeDbService
 
     public FolderTrackPref? GetFolderTrackPref(string filePath)
     {
+        EnsureSchema();
         try
         {
             var dir = Path.GetDirectoryName(filePath);
@@ -214,6 +218,7 @@ public sealed class ResumeDbService
     public void AddBookmark(string filePath, long timeMs, string label)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return;
+        EnsureSchema();
         try
         {
             var key = NormalizeKey(filePath);
@@ -237,6 +242,7 @@ public sealed class ResumeDbService
     {
         var list = new List<SceneBookmark>();
         if (string.IsNullOrWhiteSpace(filePath)) return list;
+        EnsureSchema();
         try
         {
             var key = NormalizeKey(filePath);
@@ -258,6 +264,7 @@ public sealed class ResumeDbService
 
     public void DeleteBookmark(long id)
     {
+        EnsureSchema();
         try
         {
             lock (_lock)

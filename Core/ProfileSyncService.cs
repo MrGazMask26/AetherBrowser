@@ -274,8 +274,24 @@ public static class ProfileSyncService
                 }
             }
 
+            // Merge KeywordSearchEngines (deduplicated by Keyword, case-insensitive)
+            if (bundle.KeywordSearchEngines != null)
+            {
+                d.KeywordSearchEngines ??= [];
+                var existingKw = new HashSet<string>(d.KeywordSearchEngines.Select(k => k.Keyword ?? ""), StringComparer.OrdinalIgnoreCase);
+                foreach (var kw in bundle.KeywordSearchEngines)
+                {
+                    if (!string.IsNullOrWhiteSpace(kw.Keyword) && existingKw.Add(kw.Keyword))
+                    {
+                        d.KeywordSearchEngines.Add(kw);
+                        changed = true;
+                    }
+                }
+            }
+
             if (applyPrefs)
             {
+                if (!string.IsNullOrWhiteSpace(bundle.UiLanguage) && d.UiLanguage != bundle.UiLanguage) { d.UiLanguage = bundle.UiLanguage; changed = true; }
                 if (!string.IsNullOrWhiteSpace(bundle.Theme) && d.Theme != bundle.Theme) { d.Theme = bundle.Theme; changed = true; }
                 if (d.CustomAccent != bundle.CustomAccent) { d.CustomAccent = bundle.CustomAccent; changed = true; }
                 if (!string.IsNullOrWhiteSpace(bundle.SearchEngine) && d.SearchEngine != bundle.SearchEngine) { d.SearchEngine = bundle.SearchEngine; changed = true; }

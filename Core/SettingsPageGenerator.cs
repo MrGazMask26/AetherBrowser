@@ -1537,7 +1537,7 @@ public static class SettingsPageGenerator
             <input type="password" id="syncPassInput" placeholder="İsteğe bağlı parola..." style="width:170px;"/>
             <button class="action-btn" onclick="saveSyncPassphrase()">Parolayı Kaydet</button>
             <label class="switch" title="Açılış ve kapanışta otomatik şifreli senkronizasyon">
-              <input type="checkbox" id="chkAutoFolderSync" onchange="send('set_setting',{key:'autoSyncOnStartStop',value:this.checked})"/>
+              <input type="checkbox" id="chkAutoFolderSync" onchange="send('set_field',{key:'autoSyncOnStartStop',value:this.checked})"/>
               <span class="slider"></span>
             </label>
           </div>

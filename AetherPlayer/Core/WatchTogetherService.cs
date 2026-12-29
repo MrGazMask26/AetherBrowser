@@ -89,18 +89,21 @@ public sealed class WatchTogetherService : IDisposable
     {
         if (!IsActive) return;
         var json = JsonSerializer.Serialize(pkt);
-        lock (_lock)
+        _ = Task.Run(() =>
         {
-            if (_serverWriter != null)
+            lock (_lock)
             {
-                try { _serverWriter.WriteLine(json); } catch { }
+                if (_serverWriter != null)
+                {
+                    try { _serverWriter.WriteLine(json); } catch { }
+                }
+                for (int i = _clientWriters.Count - 1; i >= 0; i--)
+                {
+                    try { _clientWriters[i].WriteLine(json); }
+                    catch { _clientWriters.RemoveAt(i); }
+                }
             }
-            for (int i = _clientWriters.Count - 1; i >= 0; i--)
-            {
-                try { _clientWriters[i].WriteLine(json); }
-                catch { _clientWriters.RemoveAt(i); }
-            }
-        }
+        });
     }
 
     private async Task HandlePeerAsync(TcpClient tcp, CancellationToken ct, bool isHostPeer)
@@ -145,10 +148,19 @@ public sealed class WatchTogetherService : IDisposable
         {
             if (writer != null)
             {
-                lock (_lock) _clientWriters.Remove(writer);
+                int remaining;
+                lock (_lock)
+                {
+                    _clientWriters.Remove(writer);
+                    remaining = _clientWriters.Count;
+                }
                 try { writer.Dispose(); } catch { }
+                if (isHostPeer && _listener != null)
+                    OnStatusChanged?.Invoke($"{StatusText} ({remaining} izleyici)");
             }
             try { tcp.Close(); } catch { }
+            if (!isHostPeer && ReferenceEquals(_client, tcp))
+                Stop();
         }
     }
 

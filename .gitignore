@@ -1,12 +1,4 @@
 bin/
 obj/
-.vs/
-*.zip
-*.exe
-*.dll
-*.pdb
 *.user
 *.suo
-*.db
-*.db-wal
-*.db-shm

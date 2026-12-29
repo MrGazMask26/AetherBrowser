@@ -383,14 +383,14 @@
                     </Grid>
                 </Border>
 
-                <!-- 7. Hover Timeline Thumbnail Scrubbing Popup -->
+                <!-- 7. Hover Timeline Thumbnail Scrubbing Popup (Auto-sized compact pill when time-only, crisp card with thumbnail) -->
                 <Border x:Name="HoverPreviewBorder" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                        Margin="0,0,0,114" Padding="6" CornerRadius="12" Background="#F20E0E16"
-                        BorderBrush="#66C084FC" BorderThickness="1" Panel.ZIndex="24" IsHitTestVisible="False">
+                        Margin="0,0,0,96" Padding="9,4" CornerRadius="8" Background="#EC0E0E16"
+                        BorderBrush="#44C084FC" BorderThickness="1" Panel.ZIndex="24" IsHitTestVisible="False">
                     <StackPanel>
                         <Image x:Name="HoverPreviewImg" Width="204" Height="114" Stretch="UniformToFill" Visibility="Collapsed"/>
-                        <TextBlock x:Name="HoverPreviewTime" Text="00:00" FontSize="11.5" FontWeight="SemiBold"
-                                   Foreground="#F8FAFC" HorizontalAlignment="Center" Margin="0,4,0,1"/>
+                        <TextBlock x:Name="HoverPreviewTime" Text="00:00" FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="#F8FAFC" HorizontalAlignment="Center" Margin="0"/>
                     </StackPanel>
                 </Border>
 
@@ -435,7 +435,7 @@
                                         CornerRadius="6" Background="#2810B981" BorderBrush="#6610B981" BorderThickness="1">
                                     <TextBlock x:Name="SyncBadgeText" FontSize="10.5" Foreground="#6EE7B7"/>
                                 </Border>
-                                <Button x:Name="PulseVersionBtn" Content="v1.3.12" Style="{StaticResource PillBtn}"
+                                <Button x:Name="PulseVersionBtn" Content="v1.3.14" Style="{StaticResource PillBtn}"
                                         Margin="6,0,0,0" Padding="7,1.5" FontSize="10"
                                         Background="#1CFFFFFF" BorderBrush="#2EFFFFFF" Foreground="#CBD5E1"
                                         shell:WindowChrome.IsHitTestVisibleInChrome="True"

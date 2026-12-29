@@ -217,7 +217,8 @@ public sealed class StudioWindow : Window
                 Height = 114,
                 Value = sData.EqBands != null && band < sData.EqBands.Length ? Math.Clamp(sData.EqBands[band], -16, 16) : 0,
                 TickFrequency = 1,
-                Focusable = false
+                Focusable = false,
+                Style = (Style)Application.Current.Resources["StudioVerticalSlider"]
             };
             sl.ValueChanged += (_, _) =>
             {

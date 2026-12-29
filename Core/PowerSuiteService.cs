@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -292,48 +292,58 @@ public static class PowerSuiteService
         var lblLoop = JsonSerializer.Serialize(LocalizationService.T("vid.loop"));
         var lblPip = JsonSerializer.Serialize(LocalizationService.T("vid.pip"));
         var lblClose = JsonSerializer.Serialize(LocalizationService.T("btn.close"));
-        return $$"""
+        return """
             (() => {
                 const existing = document.getElementById('aether-vid-bar');
                 if (existing) { existing.remove(); return; }
-                const vid = Array.from(document.querySelectorAll('video')).sort((a,b) => (b.clientWidth*b.clientHeight)-(a.clientWidth*a.clientHeight))[0];
-                if (!vid) { alert('Bu sayfada aktif video bulunamadı.'); return; }
-                let loopA = null, loopB = null;
-                if (!vid.__aetherLoopWired) {
-                    vid.__aetherLoopWired = true;
-                    vid.addEventListener('timeupdate', () => {
-                        if (vid.__aetherLoopA != null && vid.__aetherLoopB != null && vid.currentTime >= vid.__aetherLoopB) {
-                            vid.currentTime = vid.__aetherLoopA;
-                        }
-                    });
+                const videos = [], seen = new WeakSet();
+                function collect(root) {
+                    if (!root || seen.has(root)) return;
+                    seen.add(root);
+                    try {
+                        root.querySelectorAll('video').forEach(v => videos.push(v));
+                        root.querySelectorAll('*').forEach(el => {
+                            if (el.shadowRoot) collect(el.shadowRoot);
+                            if (el.tagName === 'IFRAME') { try { collect(el.contentDocument); } catch (_) {} }
+                        });
+                    } catch (_) {}
                 }
+                collect(document);
+                const visible = v => { const r=v.getBoundingClientRect(); return r.width > 80 && r.height > 45 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+                videos.sort((a,b) => ((Number(!a.paused && !a.ended)*1e12)+(Number(visible(a))*1e9)+a.videoWidth*a.videoHeight) - ((Number(!b.paused && !b.ended)*1e12)+(Number(visible(b))*1e9)+b.videoWidth*b.videoHeight));
+                const vid = videos.at(-1);
+                if (!vid) { alert('Bu sayfada video bulunamadı.'); return; }
+                let loopA = null, loopB = null;
                 const bar = document.createElement('div');
                 bar.id = 'aether-vid-bar';
-                bar.style.cssText = 'position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:12px;background:rgba(14,17,26,0.92);color:#e2e8f0;border:1px solid rgba(56,189,248,0.45);box-shadow:0 12px 32px rgba(0,0,0,0.55);backdrop-filter:blur(12px);font:500 12px/1 "Segoe UI",sans-serif;';
-                const mkBtn = (txt, fn) => {
-                    const b = document.createElement('button');
-                    b.textContent = txt;
-                    b.style.cssText = 'background:rgba(255,255,255,0.08);color:#e2e8f0;border:1px solid rgba(255,255,255,0.12);border-radius:7px;padding:5px 8px;cursor:pointer;font:600 11px/1 "Segoe UI",sans-serif;';
-                    b.onclick = fn;
-                    return b;
+                bar.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;max-width:min(96vw,920px);padding:8px 10px;border-radius:12px;background:rgba(14,17,26,.96);color:#e2e8f0;border:1px solid rgba(56,189,248,.5);box-shadow:0 12px 32px rgba(0,0,0,.58);backdrop-filter:blur(12px);font:500 12px/1 "Segoe UI",sans-serif;';
+                const mkBtn = (txt, fn, title=txt) => {
+                    const b=document.createElement('button'); b.type='button'; b.textContent=txt; b.title=title; b.setAttribute('aria-label',title);
+                    b.style.cssText='background:rgba(255,255,255,.08);color:#e2e8f0;border:1px solid rgba(255,255,255,.14);border-radius:7px;padding:6px 9px;cursor:pointer;font:600 11px/1 "Segoe UI",sans-serif;';
+                    b.onclick=fn; return b;
                 };
-                const spdLbl = document.createElement('span');
-                spdLbl.textContent = {{lblSpeed}} + ': ' + vid.playbackRate.toFixed(2) + 'x';
-                bar.appendChild(spdLbl);
-                for (const r of [0.5, 1.0, 1.25, 1.5, 2.0, 3.0]) {
-                    bar.appendChild(mkBtn(r + 'x', () => { vid.playbackRate = r; spdLbl.textContent = {{lblSpeed}} + ': ' + r.toFixed(2) + 'x'; }));
-                }
-                const abBtn = mkBtn({{lblLoop}} + ' A', () => {
-                    if (loopA === null) { loopA = vid.currentTime; vid.__aetherLoopA = loopA; abBtn.textContent = {{lblLoop}} + ' B'; }
-                    else if (loopB === null) { loopB = Math.max(loopA + 0.5, vid.currentTime); vid.__aetherLoopB = loopB; abBtn.textContent = {{lblLoop}} + ' ✓'; }
-                    else { loopA = loopB = vid.__aetherLoopA = vid.__aetherLoopB = null; abBtn.textContent = {{lblLoop}} + ' A'; }
-                });
-                bar.appendChild(abBtn);
-                bar.appendChild(mkBtn({{lblPip}}, () => { try { if (document.pictureInPictureElement) document.exitPictureInPicture(); else vid.requestPictureInPicture(); } catch {} }));
-                bar.appendChild(mkBtn('×', () => bar.remove()));
-                document.documentElement.appendChild(bar);
+                const status=document.createElement('span'); status.style.cssText='min-width:74px;text-align:center;';
+                const updatePlay=()=>{status.textContent=vid.paused?'Durduruldu':'Oynatılıyor'; play.textContent=vid.paused?'▶':'⏸';};
+                const play=mkBtn('⏸',()=>{if(vid.paused)vid.play().catch(()=>status.textContent='Oynatma engellendi');else vid.pause();});
+                bar.append(play,mkBtn('−10 sn',()=>vid.currentTime=Math.max(0,(vid.currentTime||0)-10)),mkBtn('+10 sn',()=>{if(Number.isFinite(vid.duration))vid.currentTime=Math.min(vid.duration,vid.currentTime+10);}),status);
+                const seek=document.createElement('input'); seek.type='range'; seek.min='0'; seek.max='1000'; seek.value='0'; seek.title='Videoda ilerle'; seek.style.cssText='width:clamp(90px,16vw,190px);accent-color:#38bdf8;';
+                seek.oninput=()=>{if(Number.isFinite(vid.duration)&&vid.duration>0)vid.currentTime=Number(seek.value)/1000*vid.duration;};
+                bar.appendChild(seek);
+                const vol=document.createElement('input'); vol.type='range'; vol.min='0'; vol.max='1'; vol.step='.05'; vol.value=String(vid.muted?0:vid.volume); vol.title='Ses düzeyi'; vol.style.cssText='width:74px;accent-color:#38bdf8;';
+                vol.oninput=()=>{vid.volume=Number(vol.value);vid.muted=vid.volume===0;}; bar.appendChild(vol);
+                const spdLbl=document.createElement('span'); spdLbl.textContent={{{{{lblSpeed}}}}}+': '+vid.playbackRate.toFixed(2)+'x'; bar.appendChild(spdLbl);
+                for(const r of [.5,.75,1,1.25,1.5,2,3])bar.appendChild(mkBtn(r+'x',()=>{vid.playbackRate=r;spdLbl.textContent={{{{{lblSpeed}}}}}+': '+r.toFixed(2)+'x';}));
+                const abBtn=mkBtn({{{{{lblLoop}}}}}+' A',()=>{if(loopA===null){loopA=vid.currentTime;loopB=null;abBtn.textContent={{{{{lblLoop}}}}}+' B';}else if(loopB===null){if(vid.currentTime<=loopA){status.textContent='B noktası A’dan sonra olmalı';return;}loopB=vid.currentTime;abBtn.textContent={{{{{lblLoop}}}}}+' ✓';}else{loopA=loopB=null;abBtn.textContent={{{{{lblLoop}}}}}+' A';}});
+                bar.append(abBtn);
+                bar.appendChild(mkBtn({{{{{lblPip}}}}},async()=>{try{if(!document.pictureInPictureEnabled||!vid.requestPictureInPicture)throw new Error('PiP bu video/tarayıcıda desteklenmiyor');if(document.pictureInPictureElement)await document.exitPictureInPicture();else await vid.requestPictureInPicture();status.textContent='PiP hazır';}catch(e){status.textContent=e?.message||'PiP açılamadı';}}));
+                bar.appendChild(mkBtn('Tam ekran',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await vid.requestFullscreen();}catch(_){status.textContent='Tam ekran açılamadı';}}));
+                bar.appendChild(mkBtn('×',()=>bar.remove(),'Kontrol çubuğunu kapat'));
+                vid.addEventListener('play',updatePlay);vid.addEventListener('pause',updatePlay);
+                vid.addEventListener('timeupdate',()=>{if(loopA!==null&&loopB!==null&&vid.currentTime>=loopB)vid.currentTime=loopA;if(!seek.matches(':active')&&Number.isFinite(vid.duration)&&vid.duration>0)seek.value=String(Math.round(vid.currentTime/vid.duration*1000));});
+                vid.addEventListener('volumechange',()=>vol.value=String(vid.muted?0:vid.volume));
+                updatePlay();document.documentElement.appendChild(bar);
             })();
-            """;
+            """.Replace("__LBL_SPEED__", lblSpeed).Replace("__LBL_LOOP__", lblLoop).Replace("__LBL_PIP__", lblPip).Replace("__LBL_CLOSE__", lblClose);
     }
 
     public static (bool Ok, string Message) InstallSiteAsDesktopApp(string url, string title)

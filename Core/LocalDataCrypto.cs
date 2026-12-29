@@ -24,6 +24,14 @@ public static class LocalDataCrypto
         {
             Directory.CreateDirectory(profileDir);
             _keyPath = Path.Combine(profileDir, "aether_master.key");
+            if (!File.Exists(_keyPath))
+            {
+                foreach (var jsonPath in Directory.EnumerateFiles(profileDir, "*.json", SearchOption.TopDirectoryOnly))
+                {
+                    if (IsEncryptedText(File.ReadAllText(jsonPath, Encoding.UTF8)))
+                        throw new CryptographicException($"'{Path.GetFileName(jsonPath)}' şifreli, ancak profil anahtarı bulunamadı. Yeni anahtar oluşturulmadı; mevcut dosyaları koruyun ve yedekten aether_master.key dosyasını geri yükleyin.");
+                }
+            }
             EnsureMasterKeyLocked();
         }
     }
@@ -45,25 +53,29 @@ public static class LocalDataCrypto
             if (File.Exists(_keyPath))
             {
                 var protectedBytes = File.ReadAllBytes(_keyPath);
-                var raw = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
-                if (raw.Length == 32)
+                byte[] raw;
+                try { raw = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser); }
+                catch (Exception ex)
                 {
-                    _masterKey = raw;
-                    return _masterKey;
+                    throw new CryptographicException("Aether profil şifreleme anahtarı açılamadı. Veri korunması için yeni anahtar oluşturulmadı; profil dosyalarınızı yedekleyip aynı Windows kullanıcısıyla tekrar deneyin.", ex);
                 }
+                if (raw.Length != 32)
+                    throw new CryptographicException("Aether profil şifreleme anahtarının biçimi geçersiz. Mevcut profil verileri değiştirilmedi.");
+                _masterKey = raw;
+                return _masterKey;
             }
         }
-        catch { }
+        catch (CryptographicException) { throw; }
+        catch (Exception ex)
+        {
+            throw new CryptographicException("Aether profil şifreleme anahtarı okunamadı. Mevcut profil verileri değiştirilmedi.", ex);
+        }
 
         var fresh = RandomNumberGenerator.GetBytes(32);
-        try
-        {
-            var enc = ProtectedData.Protect(fresh, null, DataProtectionScope.CurrentUser);
-            var tmp = _keyPath + ".tmp";
-            File.WriteAllBytes(tmp, enc);
-            File.Move(tmp, _keyPath, overwrite: true);
-        }
-        catch { }
+        var protectedFresh = ProtectedData.Protect(fresh, null, DataProtectionScope.CurrentUser);
+        var tmp = _keyPath + ".tmp";
+        File.WriteAllBytes(tmp, protectedFresh);
+        File.Move(tmp, _keyPath, overwrite: true);
         _masterKey = fresh;
         return _masterKey;
     }
@@ -105,7 +117,8 @@ public static class LocalDataCrypto
         try
         {
             var combined = Convert.FromBase64String(stored[prefix.Length..].Trim());
-            if (combined.Length < 28) return "";
+            if (combined.Length < 28)
+                throw new CryptographicException("Şifreli profil verisi eksik veya bozuk.");
             var nonce = combined.AsSpan(0, 12);
             var tag = combined.AsSpan(12, 16);
             var cipher = combined.AsSpan(28);
@@ -114,7 +127,10 @@ public static class LocalDataCrypto
                 aes.Decrypt(nonce, cipher, tag, plain);
             return Encoding.UTF8.GetString(plain);
         }
-        catch { return ""; }
+        catch (Exception ex)
+        {
+            throw new CryptographicException("Şifreli profil verisi açılamadı. Dosyanın üzerine yazılmasını önlemek için işlem durduruldu.", ex);
+        }
     }
 
     public static string EncryptField(string? plain) =>

@@ -2787,11 +2787,11 @@ public class BrowserTab : Grid
         catch { return (false, 0, 0); }
     }
 
-    public void ControlMedia(string action)
+    public async Task ControlMediaAsync(string action)
     {
         if (action == "pip")
         {
-            _ = TogglePictureInPictureAsync(enterOnly: false);
+            await TogglePictureInPictureAsync(enterOnly: false);
             return;
         }
         var core = SafeCore;
@@ -2842,7 +2842,8 @@ public class BrowserTab : Grid
             userGesture = true,
             awaitPromise = false
         });
-        _ = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", cdpParams);
+        try { await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", cdpParams); }
+        catch (Exception ex) { App.ActivityLog.Log("MEDIA", "WARN", $"Medya kontrolü başarısız: {ex.Message}"); }
     }
 
     /// <summary>
@@ -2960,14 +2961,15 @@ public class BrowserTab : Grid
               }
               const vids = [];
               collectVideos(document, vids);
-              const playing = vids.filter(v => !v.paused && !v.ended && v.readyState >= 2 && v.videoWidth > 0)
-                                  .sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight));
-              const fallback = vids.filter(v => v.readyState >= 1 && v.videoWidth > 0)
-                                   .sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight));
-              const target = playing[0] || ({{(enterOnly ? "null" : "fallback[0]")}});
+              if (!document.pictureInPictureEnabled) return 'pip_unsupported';
+              const visible = v => { const r=v.getBoundingClientRect(); return r.width>80 && r.height>45 && r.bottom>0 && r.right>0 && r.top<innerHeight && r.left<innerWidth; };
+              const score = v => (Number(!v.paused && !v.ended && v.readyState >= 2) * 1e12) + (Number(visible(v)) * 1e9) + (v.videoWidth * v.videoHeight);
+              const ready = vids.filter(v => v.readyState >= 1 && v.videoWidth > 0).sort((a,b) => score(b)-score(a));
+              const target = ready.find(v => !v.paused && !v.ended) || ({{(enterOnly ? "null" : "ready[0]")}});
               if (!target) return 'no_video';
               target.removeAttribute('disablePictureInPicture');
               target.disablePictureInPicture = false;
+              if (typeof target.requestPictureInPicture !== 'function') return 'pip_unsupported';
               await target.requestPictureInPicture();
               return 'entered';
             })();
@@ -3328,6 +3330,9 @@ public class BrowserTab : Grid
     {
         if (IsSleeping) return;
         _autoReloadTimer?.Stop();
+        _loadingWatchdog?.Stop();
+        try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
+        _translateCts = null;
         IsSleeping = true;
         _initStarted = false;
         _engineInvalidated = true;
@@ -3443,6 +3448,9 @@ public class BrowserTab : Grid
     public void CloseEngine()
     {
         _autoReloadTimer?.Stop();
+        _loadingWatchdog?.Stop();
+        try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
+        _translateCts = null;
         _engineInvalidated = true;
         var wv = WebView;
         if (wv != null)

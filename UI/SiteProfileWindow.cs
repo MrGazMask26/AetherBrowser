@@ -141,10 +141,21 @@ public class SiteProfileWindow : Window
         clearSiteBtn.Click += async (_, _) =>
         {
             clearSiteBtn.IsEnabled = false;
-            int removed = await _tab.ClearSiteDataForUrlAsync(_tab.CurrentUrl);
-            cookieInfoLbl.Text = $"✓ {removed} çerez ve site deposu temizlendi";
-            cookieInfoLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
-            clearSiteBtn.IsEnabled = true;
+            try
+            {
+                int removed = await _tab.ClearSiteDataForUrlAsync(_tab.CurrentUrl);
+                cookieInfoLbl.Text = $"✓ {removed} çerez ve site deposu temizlendi";
+                cookieInfoLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+            }
+            catch (Exception ex)
+            {
+                cookieInfoLbl.Text = $"⚠ Temizlenemedi: {ex.Message}";
+                cookieInfoLbl.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+            }
+            finally
+            {
+                clearSiteBtn.IsEnabled = true;
+            }
         };
         var cookieCard = new Border
         {

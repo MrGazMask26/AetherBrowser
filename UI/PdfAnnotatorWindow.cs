@@ -355,28 +355,35 @@ public class PdfAnnotatorWindow : Window
 
         _pageIndex = Math.Clamp(target, 0, (int)_pdfDoc.PageCount - 1);
         _pageStatusLbl.Text = $"{_pageIndex + 1} / {_pdfDoc.PageCount}";
+        long reqId = ++_pageRenderSeq;
 
-        using var page = _pdfDoc.GetPage((uint)_pageIndex);
-        using var stream = new InMemoryRandomAccessStream();
-        var opts = new PdfPageRenderOptions
+        try
         {
-            DestinationWidth = (uint)Math.Max(900, Math.Round(page.Size.Width * 1.8))
-        };
-        await page.RenderToStreamAsync(stream, opts);
+            using var page = _pdfDoc.GetPage((uint)_pageIndex);
+            using var stream = new InMemoryRandomAccessStream();
+            var opts = new PdfPageRenderOptions
+            {
+                DestinationWidth = (uint)Math.Max(900, Math.Round(page.Size.Width * 1.8))
+            };
+            await page.RenderToStreamAsync(stream, opts);
+            if (reqId != _pageRenderSeq) return;
 
-        var bmp = new BitmapImage();
-        bmp.BeginInit();
-        bmp.CacheOption = BitmapCacheOption.OnLoad;
-        bmp.StreamSource = stream.AsStreamForRead();
-        bmp.EndInit();
-        bmp.Freeze();
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.StreamSource = stream.AsStreamForRead();
+            bmp.EndInit();
+            bmp.Freeze();
 
-        _pageImage.Source = bmp;
-        ApplyPageScale();
+            _pageImage.Source = bmp;
+            ApplyPageScale();
 
-        _ink.Strokes = _pageStrokes.TryGetValue(_pageIndex, out var sc) ? sc : new StrokeCollection();
-        _pageScroll.ScrollToVerticalOffset(0);
+            _ink.Strokes = _pageStrokes.TryGetValue(_pageIndex, out var sc) ? sc : new StrokeCollection();
+            _pageScroll.ScrollToVerticalOffset(0);
+        }
+        catch { }
     }
+    private long _pageRenderSeq;
 
     private void ApplyPageScale()
     {
@@ -533,12 +540,26 @@ public class PdfAnnotatorWindow : Window
         var dlg = new SaveFileDialog { Filter = "PNG Görsel (*.png)|*.png", FileName = $"{Path.GetFileNameWithoutExtension(_pdfPath)}_sayfa{_pageIndex + 1}.png" };
         if (dlg.ShowDialog() != true) return;
 
-        var rtb = new RenderTargetBitmap((int)Math.Max(1, _pageStage.ActualWidth), (int)Math.Max(1, _pageStage.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-        rtb.Render(_pageStage);
-        var enc = new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(rtb));
-        using var fs = File.Create(dlg.FileName);
-        enc.Save(fs);
+        // Render at unscaled 1.0x geometry so zoomed-in/out LayoutTransform never clips the exported PNG
+        var prevTransform = _pageStage.LayoutTransform;
+        _pageStage.LayoutTransform = Transform.Identity;
+        _pageStage.UpdateLayout();
+        try
+        {
+            int pxW = (int)Math.Max(1, Math.Round(_pageStage.ActualWidth > 0 ? _pageStage.ActualWidth : _pageStage.Width));
+            int pxH = (int)Math.Max(1, Math.Round(_pageStage.ActualHeight > 0 ? _pageStage.ActualHeight : _pageStage.Height));
+            var rtb = new RenderTargetBitmap(pxW, pxH, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(_pageStage);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using var fs = File.Create(dlg.FileName);
+            enc.Save(fs);
+        }
+        finally
+        {
+            _pageStage.LayoutTransform = prevTransform;
+            _pageStage.UpdateLayout();
+        }
         MessageBox.Show("Sayfa vurgularıyla birlikte PNG olarak kaydedildi!", "PDF Stüdyosu");
     }
 

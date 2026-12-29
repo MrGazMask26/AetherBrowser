@@ -9,18 +9,18 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Aether Pulse Setup")]
-[assembly: AssemblyDescription("Aether Pulse v1.3.12 Installer")]
+[assembly: AssemblyDescription("Aether Pulse v1.3.13 Installer")]
 [assembly: AssemblyCompany("Aether")]
 [assembly: AssemblyProduct("Aether Pulse")]
-[assembly: AssemblyVersion("1.3.12.0")]
-[assembly: AssemblyFileVersion("1.3.12.0")]
+[assembly: AssemblyVersion("1.3.13.0")]
+[assembly: AssemblyFileVersion("1.3.13.0")]
 
 namespace AetherPlayerSetup
 {
     static class Program
     {
         const string AppName = "Aether Pulse";
-        const string AppVersion = "1.3.12";
+        const string AppVersion = "1.3.13";
         const string ExeName = "AetherPlayer.exe";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherPlayer";
 

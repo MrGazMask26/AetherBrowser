@@ -515,13 +515,14 @@ public static class GitHubUpdateService
     /// Launches an atomic, invisible cmd.exe + robocopy in-place swapper with automatic rollback backup.
     /// Preserves components.json and all profile_data, updates Uninstall DisplayVersion, and relaunches Aether.exe.
     /// </summary>
-    public static bool LaunchAtomicInPlaceSwap(StagedUpdateInfo staged, string? targetInstallDir = null, int? waitPid = null, bool relaunch = true)
+    public static bool LaunchAtomicInPlaceSwap(StagedUpdateInfo staged, string? targetInstallDir = null, int? waitPid = null, bool relaunch = true, string? relaunchArgs = null)
     {
         try
         {
             var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Aether.exe");
             var installDir = (targetInstallDir ?? Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory).TrimEnd('\\', '/');
             var relaunchExe = Path.Combine(installDir, "Aether.exe");
+            var relaunchSuffix = string.IsNullOrWhiteSpace(relaunchArgs) ? "" : " " + relaunchArgs.Trim();
             var stageDir = staged.StageDir.TrimEnd('\\', '/');
             var backupDir = Path.Combine(UpdaterRootDir, "backup");
             var cleanVer = staged.TagVersion.TrimStart('v', 'V');
@@ -583,7 +584,7 @@ public static class GitHubUpdateService
             sb.AppendLine("rmdir /S /Q \"%BACKUP%\" >NUL 2>&1");
             sb.AppendLine($"echo [%DATE% %TIME%] Update to v{cleanVer} succeeded. >> \"%LOG%\"");
             if (relaunch)
-                sb.AppendLine($"start \"\" /D \"%DEST%\" \"{relaunchExe}\"");
+                sb.AppendLine($"start \"\" /D \"%DEST%\" \"{relaunchExe}\"{relaunchSuffix}");
             sb.AppendLine("del \"%~f0\" >NUL 2>&1");
             sb.AppendLine("exit /b 0");
 
@@ -592,7 +593,7 @@ public static class GitHubUpdateService
             sb.AppendLine($"echo [%DATE% %TIME%] ERROR: Robocopy failed, rolling back from backup. >> \"%LOG%\"");
             sb.AppendLine("if exist \"%BACKUP%\\Aether.exe\" copy /Y \"%BACKUP%\\*\" \"%DEST%\\\" >NUL 2>&1");
             if (relaunch)
-                sb.AppendLine($"start \"\" /D \"%DEST%\" \"{relaunchExe}\"");
+                sb.AppendLine($"start \"\" /D \"%DEST%\" \"{relaunchExe}\"{relaunchSuffix}");
             sb.AppendLine("del \"%~f0\" >NUL 2>&1");
             sb.AppendLine("exit /b 1");
 

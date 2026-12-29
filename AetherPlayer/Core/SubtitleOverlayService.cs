@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -84,7 +85,9 @@ public sealed class SubtitleOverlayService
                 var decoded = ReadTextAutoEncoding(path);
                 var cacheDir = Path.Combine(PlayerPaths.UserDataDir, "subtitles", "utf8");
                 Directory.CreateDirectory(cacheDir);
-                var outPath = Path.Combine(cacheDir, Path.GetFileName(path));
+                var normKey = Path.GetFullPath(path).ToLowerInvariant();
+                var hashPrefix = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normKey)))[..8].ToLowerInvariant();
+                var outPath = Path.Combine(cacheDir, $"{hashPrefix}_{Path.GetFileName(path)}");
                 File.WriteAllText(outPath, decoded, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
                 return outPath;
             }

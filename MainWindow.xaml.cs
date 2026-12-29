@@ -1015,6 +1015,50 @@ public partial class MainWindow : Window
         App.Settings.SaveSession(states, savedActiveIdx, closedList);
     }
 
+    internal void PersistCombinedSessionAcrossAllWindows()
+    {
+        var allStates = new List<SavedTabState>();
+        int combinedActiveIdx = 0;
+        var allClosed = new List<SavedClosedTab>();
+        foreach (var w in App.OpenWindows.ToList())
+        {
+            if (w.IsPrivate) continue;
+            var actTab = w.ActiveTab;
+            foreach (var t in w._tabs)
+            {
+                if (!t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                if (ReferenceEquals(w, this) && ReferenceEquals(t, actTab))
+                    combinedActiveIdx = allStates.Count;
+                var (navEntries, navIdx) = t.ExportNavHistory();
+                allStates.Add(new SavedTabState
+                {
+                    Url = t.CurrentUrl,
+                    Title = t.CurrentTitle,
+                    IsPinned = t.IsPinned,
+                    GroupName = t.GroupName,
+                    GroupColor = t.GroupColor,
+                    WorkspaceId = t.WorkspaceId,
+                    ContainerName = t.ContainerName,
+                    NavHistory = navEntries,
+                    NavHistoryIndex = navIdx
+                });
+            }
+            allClosed.AddRange(w._closedTabs.Take(25).Select(c => new SavedClosedTab
+            {
+                Url = c.Url,
+                Title = c.Title,
+                ContainerName = c.ContainerName,
+                GroupName = c.GroupName,
+                GroupColor = c.GroupColor,
+                WorkspaceId = c.WorkspaceId,
+                OriginalIndex = c.OriginalIndex,
+                ClosedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            }));
+        }
+        if (allStates.Count > 0)
+            App.Settings.SaveSession(allStates, combinedActiveIdx, allClosed.Take(25).ToList());
+    }
+
     private void ExitWebFullscreenIfActive(BrowserTab? tabToExit = null)
     {
         (tabToExit ?? ActiveTab)?.ExitHtmlFullscreen();
@@ -1288,14 +1332,17 @@ public partial class MainWindow : Window
                 var tabToPip = prevTab;
                 _ = Task.Run(async () =>
                 {
+                    bool enteredPip = false;
                     try
                     {
                         var pipTask = Dispatcher.InvokeAsync(() => tabToPip.TogglePictureInPictureAsync(enterOnly: true)).Task.Unwrap();
-                        await Task.WhenAny(pipTask, Task.Delay(250));
+                        enteredPip = await pipTask.WaitAsync(TimeSpan.FromSeconds(2));
                     }
-                    catch { }
+                    catch (Exception ex) { App.LogError("AutoPiP", ex); }
                     _ = Dispatcher.BeginInvoke(() =>
                     {
+                        if (!enteredPip)
+                            App.ActivityLog.Log("MEDIA", "WARN", $"Sekme değişiminde otomatik PiP açılamadı: {tabToPip.CurrentTitle}");
                         if (ActiveTab != tabToPip)
                             tabToPip.Visibility = Visibility.Collapsed;
                     });
@@ -4173,7 +4220,7 @@ public partial class MainWindow : Window
                             _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.BeginInvoke(() => b.Content = "📺 PiP"));
                         }
                     }
-                    else t.ControlMedia(a);
+                    else await t.ControlMediaAsync(a);
                 };
                 btns.Children.Add(b);
             }
@@ -4931,7 +4978,7 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "media_toggle":
-                    (FindBestMediaTab() ?? ActiveTab)?.ControlMedia("toggle");
+                    if ((FindBestMediaTab() ?? ActiveTab) is { } mediaTab) _ = mediaTab.ControlMediaAsync("toggle");
                     break;
                 case "media_seek":
                     if (int.TryParse(cmd.Target, out int deltaSec))
@@ -5000,7 +5047,7 @@ public partial class MainWindow : Window
                         case "clipboard_history": OpenClipboardHistory(); break;
                         case "settings": OpenSettingsTab(); break;
                         case "history": OpenHistoryWindow(); break;
-                        case "book_reader": new BookReaderV2Window { Owner = this }.Show(); break;
+                        case "book_reader": OpenOrFocusWindow(() => new BookReaderV2Window()); break;
                         case "pdf_studio": OpenPdfAnnotator(null); break;
                         case "extensions": OpenExtensionsManagerWindow(); break;
                         case "sleep_bg": SleepAllBackgroundTabs(); break;
@@ -7446,9 +7493,9 @@ public partial class MainWindow : Window
                         }
                     }
                     else if (cmd == "mute") { mt.SetVolume(mt.VolumePercent, !mt.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); }
-                    else if (cmd == "prev") mt.ControlMedia("back");
-                    else if (cmd == "next") mt.ControlMedia("fwd");
-                    else mt.ControlMedia("toggle");
+                    else if (cmd == "prev") _ = mt.ControlMediaAsync("back");
+                    else if (cmd == "next") _ = mt.ControlMediaAsync("fwd");
+                    else _ = mt.ControlMediaAsync("toggle");
                     _ = Task.Delay(350).ContinueWith(_ => Dispatcher.BeginInvoke(PushMediaStateToNewTabs));
                 }
             }
@@ -8077,7 +8124,7 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("🕘", "Tarama Geçmişi", "Ctrl+H", "action", OpenHistoryWindow));
         items.Add(new PaletteItem("📥", "İndirmeler & Medya Merkezi", "Ctrl+J", "action", () => MediaCenterPane.Visibility = Visibility.Visible));
         items.Add(new PaletteItem("📋", "Sistem & Tanı Günlüğü Merkezi", "Browser, Folio, Pulse & Çökme Logları (Ctrl+Alt+L)", "action", OpenDiagnosticsLogWindow));
-        items.Add(new PaletteItem("📚", "Book Reader V2 (CBZ / PDF / EPUB / Novel)", "Ctrl+Shift+R", "action", () => new BookReaderV2Window { Owner = this }.Show()));
+        items.Add(new PaletteItem("📚", "Book Reader V2 (CBZ / PDF / EPUB / Novel)", "Ctrl+Shift+R", "action", () => OpenOrFocusWindow(() => new BookReaderV2Window())));
         items.Add(new PaletteItem("📑", "PDF Not Alma & Vurgulama Stüdyosu", "Fosforlu vurgulama, kalem, sayfa notları & PNG/MD", "action", () => OpenPdfAnnotator(ActiveTab?.CurrentUrl.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true ? ActiveTab.CurrentUrl : null)));
         items.Add(new PaletteItem("📡", "Yerel Ağ (QR / LAN) Sekme Paylaşımı (Bulutsuz)", "Aynı Wi-Fi'daki telefonla çift yönlü sekme paylaş", "action", OpenLanShareWindow));
         items.Add(new PaletteItem("🔒", "Tarayıcıyı Kilitle (PIN Ekranı)", "Ctrl+Shift+L", "action", LockBrowser));
@@ -8897,7 +8944,17 @@ public partial class MainWindow : Window
         var (url, bookPath) = ResolveDropPayload(data);
         if (!string.IsNullOrEmpty(bookPath))
         {
-            new BookReaderV2Window(bookPath) { Owner = this }.Show();
+            var existingFolio = Application.Current.Windows.OfType<BookReaderV2Window>().FirstOrDefault(w => w.IsLoaded);
+            if (existingFolio != null)
+            {
+                if (existingFolio.WindowState == WindowState.Minimized) existingFolio.WindowState = WindowState.Normal;
+                existingFolio.Activate();
+                _ = existingFolio.OpenSourceAsync(bookPath);
+            }
+            else
+            {
+                new BookReaderV2Window(bookPath).Show();
+            }
             return true;
         }
         if (string.IsNullOrWhiteSpace(url)) return false;
@@ -9402,6 +9459,8 @@ public partial class MainWindow : Window
         _ghPeriodicTimer?.Stop();
         _clipboardPollTimer.Stop();
         _dlSchedulerTimer?.Stop();
+        _taskbarDlTimer?.Stop();
+        _findDebounceTimer?.Stop();
         _fsUpdateToastTimer?.Stop();
         _quickToastTimer?.Stop();
         _lockCooldownTimer?.Stop();
@@ -9466,7 +9525,7 @@ public partial class MainWindow : Window
                 case "new_private": new MainWindow(initialUrl: null, isPrivate: true).Show(); return true;
                 case "tab_search": OpenCommandPalette(); return true;
                 case "translate": Translate_Click(sender, e); return true;
-                case "book_reader": new BookReaderV2Window { Owner = this }.Show(); return true;
+                case "book_reader": OpenOrFocusWindow(() => new BookReaderV2Window()); return true;
                 case "command_palette": OpenCommandPalette(); return true;
                 case "settings": OpenSettingsTab(); return true;
                 case "toggle_sidebar": SidebarToggleBtn_Click(sender, e); return true;

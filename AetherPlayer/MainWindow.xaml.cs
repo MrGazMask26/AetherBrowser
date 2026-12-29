@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     private string _currentFilePath = "";
     private string _currentMediaSource = "";
     private string _currentDisplayTitle = "";
+    private long _streamResolveRequestId;
     private bool _isCurrentStream;
     private bool _hasLoadedMedia;
     private bool _isAudioMode;
@@ -438,13 +439,8 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrWhiteSpace(_initialRequest.FilePath))
         {
-            PulseLogger.Info("MediaOpen", $"Opening initial arg: {System.IO.Path.GetFileName(_initialRequest.FilePath)}");
-            if (PlaylistManagerService.IsPlaylistFile(_initialRequest.FilePath))
-                ImportAndPlayPlaylistFile(_initialRequest.FilePath);
-            else if (Directory.Exists(_initialRequest.FilePath))
-                ImportAndPlayFolder(_initialRequest.FilePath);
-            else if (File.Exists(_initialRequest.FilePath))
-                OpenMediaFile(_initialRequest.FilePath, _initialRequest.StartSeconds, _initialRequest.SubtitlePath, _initialRequest.Title);
+            PulseLogger.Info("MediaOpen", $"Opening initial arg: {_initialRequest.FilePath}");
+            HandleExternalRequest(_initialRequest);
         }
 
         if (_pendingExternalRequest != null)
@@ -611,6 +607,24 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (Uri.TryCreate(req.FilePath.Trim(), UriKind.Absolute, out var streamUri) &&
+            streamUri.Scheme is "http" or "https" or "rtsp" or "rtmp" or "mms")
+        {
+            string streamUrl = req.FilePath.Trim();
+            if (req.Enqueue && _hasLoadedMedia)
+            {
+                if (!_playlist.Any(p => string.Equals(p.Source, streamUrl, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _playlist.Add(new PlaylistEntry { Source = streamUrl, Title = req.Title ?? streamUri.Host, IsStream = true });
+                    RefreshPlaylistUi();
+                    ShowOsd($"☰ Listeye eklendi: {req.Title ?? streamUri.Host}");
+                }
+                return;
+            }
+            _ = OpenStreamUrlAsync(streamUrl, req.Title);
+            return;
+        }
+
         if (PlaylistManagerService.IsPlaylistFile(req.FilePath) && File.Exists(req.FilePath))
         {
             ImportAndPlayPlaylistFile(req.FilePath);
@@ -645,6 +659,7 @@ public partial class MainWindow : Window
     {
         if (_libVlc == null || _mp == null || !File.Exists(filePath)) return;
 
+        Interlocked.Increment(ref _streamResolveRequestId);
         SaveCurrentPosition();
         CancelNextEpCountdown();
         _abStartMs = -1;
@@ -768,8 +783,13 @@ public partial class MainWindow : Window
     private async Task OpenStreamUrlAsync(string rawUrl, string? overrideTitle = null, bool addToPlaylistIfMissing = true)
     {
         if (_libVlc == null || _mp == null || string.IsNullOrWhiteSpace(rawUrl)) return;
+        var requestId = Interlocked.Increment(ref _streamResolveRequestId);
         ShowOsd("🌐 Yayın çözümleniyor...");
-        var res = await StreamResolverService.ResolveAsync(rawUrl, status => Dispatcher.BeginInvoke(() => ShowOsd(status)));
+        var res = await StreamResolverService.ResolveAsync(rawUrl, status => Dispatcher.BeginInvoke(() =>
+        {
+            if (requestId == Volatile.Read(ref _streamResolveRequestId)) ShowOsd(status);
+        }));
+        if (requestId != Volatile.Read(ref _streamResolveRequestId)) return;
         if (!res.Ok)
         {
             ShowOsd("⚠ " + res.Error);
@@ -1431,6 +1451,19 @@ public partial class MainWindow : Window
 
     private static double ComputeTrackRatio(Slider sl, Point pos)
     {
+        // Use the rendered Track geometry so hover time stays aligned with the
+        // actual thumb endpoints at every DPI/layout size.
+        if (sl.Orientation == Orientation.Horizontal &&
+            sl.Template?.FindName("PART_Track", sl) is Track track && track.ActualWidth > 0)
+        {
+            Point trackPos = sl.TranslatePoint(pos, track);
+            double halfThumb = track.Thumb?.ActualWidth > 0
+                ? track.Thumb.ActualWidth / 2.0
+                : SeekThumbHalfDip;
+            double usable = Math.Max(1.0, track.ActualWidth - (halfThumb * 2.0));
+            return Math.Clamp((trackPos.X - halfThumb) / usable, 0.0, 1.0);
+        }
+
         if (sl.Orientation == Orientation.Vertical)
         {
             double usableV = Math.Max(1.0, sl.ActualHeight - (SeekThumbHalfDip * 2.0));
@@ -1904,11 +1937,11 @@ public partial class MainWindow : Window
     {
         var name = PromptTextDialog("✨ Yeni Oynatma Listesi Oluştur", "Yeni oynatma listesi adını girin:", $"Listem {DateTime.Now:dd.MM}");
         if (string.IsNullOrWhiteSpace(name)) return;
-        var trimmed = name.Trim();
-        if (PlaylistManagerService.SavePlaylist(trimmed, []))
+        var safeName = PlaylistManagerService.SafeFileName(name);
+        if (PlaylistManagerService.SavePlaylist(safeName, []))
         {
-            SelectAndViewPlaylist(trimmed);
-            ShowOsd($"✨ '{trimmed}' oluşturuldu — artık şarkı veya klasör ekleyebilirsin!");
+            SelectAndViewPlaylist(safeName);
+            ShowOsd($"✨ '{safeName}' oluşturuldu — artık şarkı veya klasör ekleyebilirsin!");
         }
     }
 
@@ -1920,13 +1953,13 @@ public partial class MainWindow : Window
             : _viewedPlaylistName;
         var name = PromptTextDialog("💾 Oynatma Listesini Kaydet", "Liste adını girin:", defaultName);
         if (string.IsNullOrWhiteSpace(name)) return;
-        var trimmed = name.Trim();
-        if (PlaylistManagerService.SavePlaylist(trimmed, tracks))
+        var safeName = PlaylistManagerService.SafeFileName(name);
+        if (PlaylistManagerService.SavePlaylist(safeName, tracks))
         {
-            _activePlaylistName = trimmed;
-            SelectAndViewPlaylist(trimmed);
+            _activePlaylistName = safeName;
+            SelectAndViewPlaylist(safeName);
             UpdateMusicQueueBadge();
-            ShowOsd($"💾 '{trimmed}' kaydedildi ({tracks.Count} parça)");
+            ShowOsd($"💾 '{safeName}' kaydedildi ({tracks.Count} parça)");
         }
         else ShowOsd("⚠ Liste kaydedilemedi.");
     }
@@ -1945,7 +1978,7 @@ public partial class MainWindow : Window
     {
         var newName = PromptTextDialog("✏ Oynatma Listesini Yeniden Adlandır", $"'{oldName}' için yeni ad girin:", oldName);
         if (string.IsNullOrWhiteSpace(newName) || string.Equals(newName.Trim(), oldName, StringComparison.OrdinalIgnoreCase)) return;
-        var clean = newName.Trim();
+        var clean = PlaylistManagerService.SafeFileName(newName);
         if (PlaylistManagerService.RenameSavedPlaylist(oldName, clean))
         {
             if (string.Equals(_activePlaylistName, oldName, StringComparison.OrdinalIgnoreCase))
@@ -1955,6 +1988,10 @@ public partial class MainWindow : Window
             RefreshSavedPlaylistsShelf();
             UpdateMusicQueueBadge();
             ShowOsd($"✏ Liste adı güncellendi: '{clean}'");
+        }
+        else
+        {
+            ShowOsd($"⚠ '{clean}' adlı başka bir liste zaten mevcut.");
         }
     }
 
@@ -2018,7 +2055,7 @@ public partial class MainWindow : Window
         if (items.Count == 0) { ShowOsd("⚠ Klasörde medya dosyası bulunamadı."); return; }
 
         // Auto-register folder as a selectable saved playlist so it appears right in Oynatma Listelerim!
-        var folderName = new DirectoryInfo(folderPath).Name;
+        var folderName = PlaylistManagerService.SafeFileName(new DirectoryInfo(folderPath).Name);
         if (string.IsNullOrWhiteSpace(folderName)) folderName = $"Klasör {DateTime.Now:dd.MM}";
         PlaylistManagerService.SavePlaylist(folderName, items);
         SelectAndViewPlaylist(folderName);
@@ -2032,7 +2069,7 @@ public partial class MainWindow : Window
     {
         var items = PlaylistManagerService.ImportPlaylistFile(playlistPath);
         if (items.Count == 0) { ShowOsd("⚠ Oynatma listesi dosyasında geçerli öğe bulunamadı."); return; }
-        var plName = System.IO.Path.GetFileNameWithoutExtension(playlistPath);
+        var plName = PlaylistManagerService.SafeFileName(System.IO.Path.GetFileNameWithoutExtension(playlistPath));
         if (string.IsNullOrWhiteSpace(plName)) plName = $"Liste {DateTime.Now:dd.MM}";
         PlaylistManagerService.SavePlaylist(plName, items);
         SelectAndViewPlaylist(plName);
@@ -2088,12 +2125,12 @@ public partial class MainWindow : Window
             Topmost = IsTopmostMode,
             Width = 440,
             Height = 172,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStartupLocation = (_isWindowShade || _isSidebarMode || _isMiniPiP) ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(14, 14, 20)),
             Foreground = Brushes.White
         };
-        dlg.Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(dlg);
+        dlg.Loaded += (_, _) => { Win11Dwm.ApplyDarkRounded(dlg); ClampDialogToMonitor(dlg); };
         var sp = new StackPanel { Margin = new Thickness(18) };
         sp.Children.Add(new TextBlock { Text = prompt, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 8) });
         var tb = new TextBox
@@ -2386,6 +2423,7 @@ public partial class MainWindow : Window
 
     private void AnimateBars(bool show)
     {
+        if (_isWindowShade) return;
         if (_barsVisible == show)
         {
             if (show)
@@ -2464,6 +2502,7 @@ public partial class MainWindow : Window
 
     private void ShowControlsTemporarily()
     {
+        if (_isWindowShade) return;
         if (!_barsVisible) AnimateBars(true);
         else if (_isFullscreen) EnsureOverlayAboveVideo();
         if (Cursor != Cursors.Arrow) Cursor = Cursors.Arrow;
@@ -2682,10 +2721,13 @@ public partial class MainWindow : Window
             {
                 if (WindowState == WindowState.Maximized)
                 {
-                    var screenPos = PointToScreen(e.GetPosition(this));
+                    var screenPosPx = PointToScreen(e.GetPosition(this));
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    double sx = screenPosPx.X / (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0);
+                    double sy = screenPosPx.Y / (dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
                     WindowState = WindowState.Normal;
-                    Left = screenPos.X - Width / 2;
-                    Top = Math.Max(0, screenPos.Y - 18);
+                    Left = sx - Width / 2;
+                    Top = Math.Max(SystemParameters.VirtualScreenTop, sy - 18);
                 }
                 DragMove();
             }
@@ -2920,7 +2962,12 @@ public partial class MainWindow : Window
         {
             if (PlaylistBox.Items[0] is ListBoxItem li && li.Tag is PlaylistEntry entry)
             {
-                PlayPlaylistEntry(entry);
+                var list = GetViewedTrackList();
+                int idx = list.IndexOf(entry);
+                if (!string.IsNullOrWhiteSpace(_viewedPlaylistName) && idx >= 0)
+                    PlayViewedPlaylistFrom(idx);
+                else
+                    PlayPlaylistEntry(entry);
                 OverlayRoot.Focus();
             }
             e.Handled = true;
@@ -3248,6 +3295,7 @@ public partial class MainWindow : Window
             _videoZoom = Math.Round(Math.Clamp(_videoZoom + (e.Delta > 0 ? 0.1 : -0.1), 1.0, 2.5), 2);
             ApplyVideoTransform();
             ShowOsd($"🔍 Yakınlaştırma: {_videoZoom:0.0}x");
+            e.Handled = true;
             return;
         }
         if (!App.Settings.Data.WheelEnabled) return;
@@ -3265,7 +3313,7 @@ public partial class MainWindow : Window
 
     private void VideoSurface_MouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (WelcomeOverlay.IsVisible || !_hasLoadedMedia) return;
+        if (WelcomeOverlay.IsVisible || !_hasLoadedMedia || _isWindowShade || WindowShadeOverlay.IsMouseOver) return;
         if (TopBar.IsMouseOver || BottomBar.IsMouseOver || PlaylistDrawer.IsMouseOver || NextEpCard.IsMouseOver || MusicQuickBar.IsMouseOver || MusicMiniCard.IsMouseOver) return;
         if (IsCursorOverAnyToolWindow()) return;
 
@@ -3498,12 +3546,25 @@ public partial class MainWindow : Window
         }
 
         HoverPreviewTime.Text = FormatTime((long)(sec * 1000));
-        double overlayX = e.GetPosition(OverlayRoot).X;
-        double leftX = Math.Clamp(overlayX - 102, 16, Math.Max(16, OverlayRoot.ActualWidth - 232));
-        HoverPreviewBorder.Margin = new Thickness(leftX, 0, 0, 114);
-        HoverPreviewBorder.Visibility = Visibility.Visible;
+        bool showThumb = _thumbService.IsAvailable && !string.IsNullOrEmpty(_currentFilePath) && !_isAudioMode;
+        if (!showThumb)
+            HoverPreviewImg.Visibility = Visibility.Collapsed;
 
-        if (_thumbService.IsAvailable && !string.IsNullOrEmpty(_currentFilePath) && !_isAudioMode)
+        bool hasThumbVisible = HoverPreviewImg.Visibility == Visibility.Visible;
+        HoverPreviewBorder.Padding = hasThumbVisible ? new Thickness(5) : new Thickness(9, 4, 9, 4);
+        HoverPreviewBorder.CornerRadius = new CornerRadius(hasThumbVisible ? 10 : 8);
+        HoverPreviewTime.Margin = hasThumbVisible ? new Thickness(0, 4, 0, 1) : new Thickness(0);
+
+        double overlayX = e.GetPosition(OverlayRoot).X;
+        HoverPreviewBorder.Visibility = Visibility.Visible;
+        HoverPreviewBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double previewWidth = HoverPreviewBorder.DesiredSize.Width > 0 ? HoverPreviewBorder.DesiredSize.Width : (hasThumbVisible ? 216 : 56);
+        double bottomOffset = (BottomBar.ActualHeight > 0 ? BottomBar.ActualHeight : 76) + BottomBar.Margin.Bottom + 8;
+        double leftX = Math.Clamp(overlayX - (previewWidth / 2.0), 10,
+            Math.Max(10, OverlayRoot.ActualWidth - previewWidth - 10));
+        HoverPreviewBorder.Margin = new Thickness(leftX, 0, 0, bottomOffset);
+
+        if (showThumb)
         {
             long reqId = ++_hoverReqSeq;
             var bmp = await _thumbService.GetFrameAsync(_currentFilePath, sec);
@@ -3511,11 +3572,15 @@ public partial class MainWindow : Window
             {
                 HoverPreviewImg.Source = bmp;
                 HoverPreviewImg.Visibility = Visibility.Visible;
+                HoverPreviewBorder.Padding = new Thickness(5);
+                HoverPreviewBorder.CornerRadius = new CornerRadius(10);
+                HoverPreviewTime.Margin = new Thickness(0, 4, 0, 1);
+                HoverPreviewBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double thumbW = HoverPreviewBorder.DesiredSize.Width > 0 ? HoverPreviewBorder.DesiredSize.Width : 216;
+                double thumbLeft = Math.Clamp(overlayX - (thumbW / 2.0), 10,
+                    Math.Max(10, OverlayRoot.ActualWidth - thumbW - 10));
+                HoverPreviewBorder.Margin = new Thickness(thumbLeft, 0, 0, bottomOffset);
             }
-        }
-        else
-        {
-            HoverPreviewImg.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -3577,9 +3642,12 @@ public partial class MainWindow : Window
 
     private void StopAndReturnHome()
     {
+        Interlocked.Increment(ref _streamResolveRequestId);
         SaveCurrentPosition();
         CancelNextEpCountdown();
-        try { _mp?.Stop(); } catch { }
+        var mpStop = _mp;
+        if (mpStop != null)
+            _ = Task.Run(() => { try { mpStop.Stop(); } catch { } });
         _currentFilePath = "";
         _currentMediaSource = "";
         _currentDisplayTitle = "";
@@ -3825,11 +3893,14 @@ public partial class MainWindow : Window
             else return;
 
             _currentMedia.AddOption(":avcodec-hw=none");
-            _currentMedia.AddOption(":video-filter=adjust");
             if (_videoRotationDeg != 0)
             {
                 _currentMedia.AddOption(":video-filter=transform:adjust");
                 _currentMedia.AddOption($":transform-type={_videoRotationDeg}");
+            }
+            else
+            {
+                _currentMedia.AddOption(":video-filter=adjust");
             }
             _mp.Play(_currentMedia);
             _mp.SetRate((float)_playbackSpeed);
@@ -3856,7 +3927,6 @@ public partial class MainWindow : Window
         _colorContrast = 1.0;
         _colorSaturation = 1.0;
         _colorGamma = 1.0;
-        _colorFilterPipelineActive = false;
         if (_mp == null) return;
         try
         {
@@ -3870,11 +3940,30 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private void ClampDialogToMonitor(Window w)
+    {
+        try
+        {
+            var work = Win11Dwm.GetMonitorWorkAreaDip(this);
+            double ww = w.ActualWidth > 0 ? w.ActualWidth : w.Width;
+            double wh = w.ActualHeight > 0 ? w.ActualHeight : w.Height;
+            if (double.IsNaN(ww) || ww <= 0) ww = 480;
+            if (double.IsNaN(wh) || wh <= 0) wh = 300;
+            double left = Math.Clamp(w.Left, work.Left + 8, Math.Max(work.Left + 8, work.Right - ww - 8));
+            double top = Math.Clamp(w.Top, work.Top + 8, Math.Max(work.Top + 8, work.Bottom - wh - 8));
+            w.Left = left;
+            w.Top = top;
+        }
+        catch { }
+    }
+
     private void AttachToolWindowLifecycle(Window toolWin, Action onClearField)
     {
         var savedState = WindowState;
         toolWin.Topmost = IsTopmostMode;
-        toolWin.Loaded += (_, _) => EnsureOverlayAboveVideo();
+        if (_isWindowShade || _isSidebarMode || _isMiniPiP)
+            toolWin.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        toolWin.Loaded += (_, _) => { ClampDialogToMonitor(toolWin); EnsureOverlayAboveVideo(); };
         toolWin.Closed += (_, _) =>
         {
             onClearField();
@@ -4048,8 +4137,8 @@ public partial class MainWindow : Window
     {
         if (_isFullscreen) ToggleFullscreen();
 
-        // If already in Sidebar Mode and user clicked toggle without requesting a side switch -> exit cleanly
-        if (_isSidebarMode && (string.IsNullOrEmpty(forceSide) || string.Equals(forceSide, App.Settings.Data.SidebarDockSide, StringComparison.OrdinalIgnoreCase)))
+        // If already in Sidebar Mode and user clicked toggle without specifying a target side -> exit cleanly
+        if (_isSidebarMode && string.IsNullOrEmpty(forceSide))
         {
             ExitSidebarMode(restoreWindow: true, silent: false);
             return;
@@ -4142,7 +4231,9 @@ public partial class MainWindow : Window
 
     private void ShadeStopBtn_Click(object sender, RoutedEventArgs e)
     {
-        try { _mp?.Stop(); } catch { }
+        var mpStop = _mp;
+        if (mpStop != null)
+            _ = Task.Run(() => { try { mpStop.Stop(); } catch { } });
         SetPlayIcons("▶");
         SeekSlider.Value = 0;
         _syncingShadeControls = true;
@@ -4155,8 +4246,8 @@ public partial class MainWindow : Window
     {
         if (_isFullscreen) ToggleFullscreen();
 
-        // If already in WindowShade and toggled without switching to a different edge -> exit cleanly
-        if (_isWindowShade && (string.IsNullOrEmpty(forceEdge) || string.Equals(forceEdge, App.Settings.Data.WindowShadeEdge, StringComparison.OrdinalIgnoreCase)))
+        // If already in WindowShade and toggled without specifying a target edge -> exit cleanly
+        if (_isWindowShade && string.IsNullOrEmpty(forceEdge))
         {
             ExitWindowShade(restoreWindow: true, silent: false);
             return;
@@ -4195,9 +4286,10 @@ public partial class MainWindow : Window
         _isWindowShade = true;
         var work = Win11Dwm.GetMonitorWorkAreaDip(this);
 
-        // Relax MinSize & disable WindowChrome caption drag so all 46px/58px controls respond immediately
+        // Relax MinSize & disable WindowChrome caption/resize border so all 46px/58px controls respond immediately
         WindowState = WindowState.Normal;
         Chrome.CaptionHeight = 0;
+        Chrome.ResizeBorderThickness = new Thickness(0);
         MinWidth = 52;
         MinHeight = 42;
         Topmost = true;
@@ -4291,6 +4383,7 @@ public partial class MainWindow : Window
         MinWidth = 330;
         MinHeight = 212;
         Chrome.CaptionHeight = 38;
+        Chrome.ResizeBorderThickness = new Thickness(6);
         Topmost = false;
 
         if (restoreWindow)
@@ -4329,6 +4422,7 @@ public partial class MainWindow : Window
         }
         if (e.ClickCount == 2)
         {
+            e.Handled = true;
             ExitWindowShade(restoreWindow: true, silent: false);
             return;
         }
@@ -4478,7 +4572,8 @@ public partial class MainWindow : Window
             {
                 var entry = _playlist[i];
                 bool isCur = i == curIdx;
-                string lbl = entry.Title.Length > 46 ? entry.Title[..45] + "…" : entry.Title;
+                string disp = entry.DisplayTitle;
+                string lbl = disp.Length > 46 ? disp[..45] + "…" : disp;
                 AddOpt((isCur ? "▶  " : $"{i + 1}. ") + lbl, () => PlayPlaylistEntry(entry), bold: isCur);
             }
             if (_playlist.Count > end)
@@ -4837,6 +4932,7 @@ public partial class MainWindow : Window
         }
         else if (_videoRotationDeg != 0)
         {
+            _currentMedia.AddOption(":avcodec-hw=none");
             _currentMedia.AddOption(":video-filter=transform");
             _currentMedia.AddOption($":transform-type={_videoRotationDeg}");
         }
@@ -5024,17 +5120,17 @@ public partial class MainWindow : Window
             Owner = this,
             Topmost = IsTopmostMode,
             Width = 510,
-            Height = 180,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Height = 212,
+            WindowStartupLocation = (_isWindowShade || _isSidebarMode || _isMiniPiP) ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(14, 14, 20)),
             Foreground = Brushes.White
         };
-        dlg.Loaded += (_, _) => Win11Dwm.ApplyDarkRounded(dlg);
+        dlg.Loaded += (_, _) => { Win11Dwm.ApplyDarkRounded(dlg); ClampDialogToMonitor(dlg); };
         var sp = new StackPanel { Margin = new Thickness(18) };
         sp.Children.Add(new TextBlock
         {
-            Text = "YouTube, SoundCloud, Twitch, M3U8, radyo veya doğrudan video/müzik URL'si yapıştır:",
+            Text = "Açık veya erişim yetkin olan YouTube, Twitch/Kick, HLS (.m3u8), radyo ya da medya bağlantısını gir:",
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
             Margin = new Thickness(0, 0, 0, 8)
@@ -5048,11 +5144,38 @@ public partial class MainWindow : Window
             Padding = new Thickness(10, 7, 10, 7),
             FontSize = 12.5
         };
-        if (Clipboard.ContainsText() && Clipboard.GetText().StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            tb.Text = Clipboard.GetText().Trim();
+        try
+        {
+            var copied = Clipboard.GetText()?.Trim() ?? "";
+            if (Uri.TryCreate(copied, UriKind.Absolute, out var copiedUri) && copiedUri.Scheme is "http" or "https")
+                tb.Text = copied;
+        }
+        catch { }
         sp.Children.Add(tb);
 
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        var pasteBtn = new Button
+        {
+            Content = "📋 Panodan Yapıştır",
+            Style = (Style)Application.Current.Resources["PillBtn"],
+            Margin = new Thickness(0, 0, 8, 0),
+            Padding = new Thickness(11, 6, 11, 6)
+        };
+        pasteBtn.Click += (_, _) =>
+        {
+            try
+            {
+                var copied = Clipboard.GetText()?.Trim() ?? "";
+                if (Uri.TryCreate(copied, UriKind.Absolute, out var copiedUri) && copiedUri.Scheme is "http" or "https")
+                {
+                    tb.Text = copied;
+                    tb.Focus();
+                    tb.CaretIndex = tb.Text.Length;
+                }
+                else ShowOsd("Panoda HTTP/HTTPS bağlantısı bulunamadı.");
+            }
+            catch (Exception ex) { ShowOsd("Pano okunamadı: " + ex.Message); }
+        };
         var pullListBtn = new Button
         {
             Content = "☰ Liste Olarak Çek",
@@ -5078,6 +5201,7 @@ public partial class MainWindow : Window
             else if (ke.Key == Key.Escape) { ke.Handled = true; dlg.Close(); }
         };
         dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
+        btnRow.Children.Add(pasteBtn);
         btnRow.Children.Add(pullListBtn);
         btnRow.Children.Add(playBtn);
         sp.Children.Add(btnRow);

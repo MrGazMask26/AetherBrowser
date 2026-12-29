@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -21,6 +22,7 @@ public sealed class LanShareService : IDisposable
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Func<List<LanSharedTab>>? _tabsProvider;
+    private string _accessToken = "";
 
     public event Action<string, string>? LinkReceivedFromDevice;
     public string ShareUrl { get; private set; } = "";
@@ -31,13 +33,14 @@ public sealed class LanShareService : IDisposable
         Stop();
         _tabsProvider = tabsProvider;
         _cts = new CancellationTokenSource();
+        _accessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 
         var ip = GetLocalLanIpv4() ?? "127.0.0.1";
         _listener = new TcpListener(IPAddress.Any, 0);
         _listener.Start();
         int port = ((IPEndPoint)_listener.LocalEndpoint).Port;
 
-        ShareUrl = $"http://{ip}:{port}/";
+        ShareUrl = $"http://{ip}:{port}/?key={_accessToken}";
         IsRunning = true;
         _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
         return ShareUrl;
@@ -49,6 +52,8 @@ public sealed class LanShareService : IDisposable
         try { _cts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         _listener = null;
+        _accessToken = "";
+        ShareUrl = "";
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
@@ -70,37 +75,81 @@ public sealed class LanShareService : IDisposable
         {
             try
             {
-                client.ReceiveTimeout = 4000;
-                client.SendTimeout = 4000;
                 using var stream = client.GetStream();
-                var buf = new byte[16384];
-                int read = await stream.ReadAsync(buf);
-                if (read <= 0) return;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var request = new MemoryStream();
+                var buf = new byte[4096];
+                int headerEnd = -1;
+                int expectedLength = -1;
+                while (request.Length < 1_048_576)
+                {
+                    int read = await stream.ReadAsync(buf, timeout.Token);
+                    if (read <= 0) return;
+                    request.Write(buf, 0, read);
+                    var bytes = request.ToArray();
+                    if (headerEnd < 0)
+                    {
+                        headerEnd = FindHeaderEnd(bytes);
+                        if (headerEnd >= 0)
+                        {
+                            var headerText = Encoding.UTF8.GetString(bytes, 0, headerEnd);
+                            expectedLength = 0;
+                            foreach (var line in headerText.Split("\r\n").Skip(1))
+                            {
+                                var colon = line.IndexOf(':');
+                                if (colon > 0 && line[..colon].Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase) &&
+                                    int.TryParse(line[(colon + 1)..].Trim(), out var bodyLength))
+                                    expectedLength = Math.Clamp(bodyLength, 0, 65536);
+                            }
+                        }
+                    }
+                    if (headerEnd >= 0 && bytes.Length >= headerEnd + 4 + expectedLength) break;
+                }
 
-                var reqText = Encoding.UTF8.GetString(buf, 0, read);
+                var reqBytes = request.ToArray();
+                if (headerEnd < 0) { await WriteResponseAsync(stream, "400 Bad Request", "text/plain", "Invalid request"); return; }
+                var reqText = Encoding.UTF8.GetString(reqBytes, 0, headerEnd);
                 var firstLine = reqText.Split("\r\n", 2)[0];
                 var parts = firstLine.Split(' ');
                 if (parts.Length < 2) return;
                 string method = parts[0];
                 string path = parts[1];
+                var query = path.Contains('?') ? path[(path.IndexOf('?') + 1)..] : "";
+                string presentedKey = query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(p => p.Split('=', 2))
+                    .Where(p => p.Length == 2 && Uri.UnescapeDataString(p[0]) == "key")
+                    .Select(p => Uri.UnescapeDataString(p[1])).FirstOrDefault() ?? "";
+                var expectedKeyBytes = Encoding.UTF8.GetBytes(_accessToken);
+                var presentedKeyBytes = Encoding.UTF8.GetBytes(presentedKey);
+                if (expectedKeyBytes.Length == 0 || !CryptographicOperations.FixedTimeEquals(expectedKeyBytes, presentedKeyBytes))
+                {
+                    await WriteResponseAsync(stream, "403 Forbidden", "text/plain; charset=utf-8", "Paylaşım anahtarı geçersiz.");
+                    return;
+                }
 
                 if (method == "POST" && path.StartsWith("/push"))
                 {
-                    var bodyIdx = reqText.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-                    var body = bodyIdx >= 0 ? reqText[(bodyIdx + 4)..].Trim() : "";
+                    var bodyStart = headerEnd + 4;
+                    var body = Encoding.UTF8.GetString(reqBytes, bodyStart, Math.Max(0, Math.Min(expectedLength, reqBytes.Length - bodyStart))).Trim();
                     string url = "";
                     try
                     {
                         using var doc = JsonDocument.Parse(body);
                         if (doc.RootElement.TryGetProperty("url", out var u)) url = (u.GetString() ?? "").Trim();
                     }
-                    catch { }
-
-                    if (!string.IsNullOrWhiteSpace(url))
+                    catch
                     {
-                        var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "Cihaz";
-                        LinkReceivedFromDevice?.Invoke(url, remoteIp);
+                        await WriteResponseAsync(stream, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false}");
+                        return;
                     }
+
+                    if (string.IsNullOrWhiteSpace(url))
+                    {
+                        await WriteResponseAsync(stream, "400 Bad Request", "application/json; charset=utf-8", "{\"ok\":false}");
+                        return;
+                    }
+                    var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "Cihaz";
+                    LinkReceivedFromDevice?.Invoke(url, remoteIp);
                     await WriteResponseAsync(stream, "200 OK", "application/json; charset=utf-8", "{\"ok\":true}");
                     return;
                 }
@@ -111,6 +160,13 @@ public sealed class LanShareService : IDisposable
             }
             catch { }
         }
+    }
+
+    private static int FindHeaderEnd(byte[] bytes)
+    {
+        for (int i = 0; i <= bytes.Length - 4; i++)
+            if (bytes[i] == 13 && bytes[i + 1] == 10 && bytes[i + 2] == 13 && bytes[i + 3] == 10) return i;
+        return -1;
     }
 
     private static async Task WriteResponseAsync(NetworkStream stream, string status, string contentType, string body)
@@ -161,7 +217,9 @@ async function sendUrl(){
   const v = document.getElementById('u').value.trim(); if(!v) return;
   const st = document.getElementById('st'); st.textContent = 'Gönderiliyor...';
   try {
-    await fetch('/push',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:v})});
+    const key = new URLSearchParams(location.search).get('key') || '';
+    const response = await fetch('/push?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:v})});
+    if(!response.ok) throw new Error('HTTP '+response.status);
     st.textContent = '✅ PC tarayıcısında açıldı!'; document.getElementById('u').value='';
   } catch(e){ st.textContent = '❌ Gönderilemedi'; }
 }

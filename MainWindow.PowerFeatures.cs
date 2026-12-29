@@ -940,11 +940,8 @@ public partial class MainWindow
             UpdatePillBtn.Content = "Uygulanıyor...";
             UpdatePillBtn.IsEnabled = false;
 
-            // Persist all open windows' tabs & session cleanly before shutting down
-            foreach (var w in App.OpenWindows.ToList())
-            {
-                try { w.PersistCurrentSession(); } catch { }
-            }
+            // Persist ALL open non-private windows' tabs combined into a single session.json before shutting down!
+            PersistCombinedSessionAcrossAllWindows();
             App.Settings.Save();
 
             bool launched = GitHubUpdateService.LaunchAtomicInPlaceSwap(staged);

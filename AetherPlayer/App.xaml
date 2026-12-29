@@ -17,20 +17,20 @@
 
             <LinearGradientBrush x:Key="CinemaTrackGradient" StartPoint="0,0" EndPoint="1,0">
                 <GradientStop Color="#7C3AED" Offset="0"/>
-                <GradientStop Color="#A855F7" Offset="0.55"/>
-                <GradientStop Color="#F97316" Offset="1"/>
+                <GradientStop Color="#A855F7" Offset="0.58"/>
+                <GradientStop Color="#D8B4FE" Offset="1"/>
             </LinearGradientBrush>
 
             <LinearGradientBrush x:Key="CinemaTrackGradientVert" StartPoint="0,1" EndPoint="0,0">
                 <GradientStop Color="#7C3AED" Offset="0"/>
-                <GradientStop Color="#A855F7" Offset="0.55"/>
-                <GradientStop Color="#F97316" Offset="1"/>
+                <GradientStop Color="#A855F7" Offset="0.58"/>
+                <GradientStop Color="#D8B4FE" Offset="1"/>
             </LinearGradientBrush>
 
             <LinearGradientBrush x:Key="CinemaTrackGradientVertTopDown" StartPoint="0,0" EndPoint="0,1">
                 <GradientStop Color="#7C3AED" Offset="0"/>
-                <GradientStop Color="#A855F7" Offset="0.55"/>
-                <GradientStop Color="#F97316" Offset="1"/>
+                <GradientStop Color="#A855F7" Offset="0.58"/>
+                <GradientStop Color="#D8B4FE" Offset="1"/>
             </LinearGradientBrush>
 
             <!-- Vertical Volume Slider for Left / Right WindowShade Bar Mode (0 at bottom -> 200 at top, orange on >100% boost) -->
@@ -51,7 +51,7 @@
                                 <!-- 100% normal volume midpoint reference tick -->
                                 <Border Width="10" Height="1.5" CornerRadius="0.75" Background="#55FFFFFF"
                                         HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                                <Track x:Name="PART_Track" HorizontalAlignment="Center">
+                                <Track x:Name="PART_Track" Orientation="Vertical" HorizontalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="22" HorizontalAlignment="Center">
                                             <RepeatButton.Template>
@@ -63,10 +63,14 @@
                                                                 HorizontalAlignment="Center"/>
                                                     </Grid>
                                                     <ControlTemplate.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                                <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                            </MultiDataTrigger.Conditions>
                                                             <Setter TargetName="VFill" Property="Width" Value="6"/>
                                                             <Setter TargetName="VFill" Property="CornerRadius" Value="0,0,3,3"/>
-                                                        </DataTrigger>
+                                                        </MultiDataTrigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
@@ -98,9 +102,17 @@
                                 </Track>
                             </Grid>
                             <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
+                                    </MultiTrigger.Conditions>
                                     <Setter TargetName="VTrackBg" Property="Width" Value="6"/>
                                     <Setter TargetName="VTrackBg" Property="CornerRadius" Value="3"/>
+                                </MultiTrigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.5"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -122,7 +134,7 @@
                             <Grid Width="22" Background="Transparent" HorizontalAlignment="Center">
                                 <Border x:Name="VTrackBg" Width="4" CornerRadius="2" HorizontalAlignment="Center"
                                         Background="#33FFFFFF" IsHitTestVisible="False"/>
-                                <Track x:Name="PART_Track" HorizontalAlignment="Center" IsDirectionReversed="True">
+                                <Track x:Name="PART_Track" Orientation="Vertical" HorizontalAlignment="Center" IsDirectionReversed="True">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="22" HorizontalAlignment="Center">
                                             <RepeatButton.Template>
@@ -138,9 +150,13 @@
                                                         </Grid>
                                                     </Grid>
                                                     <ControlTemplate.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                                <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                            </MultiDataTrigger.Conditions>
                                                             <Setter TargetName="VFill" Property="Width" Value="6"/>
-                                                        </DataTrigger>
+                                                        </MultiDataTrigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
@@ -171,9 +187,17 @@
                                 </Track>
                             </Grid>
                             <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
+                                    </MultiTrigger.Conditions>
                                     <Setter TargetName="VTrackBg" Property="Width" Value="6"/>
                                     <Setter TargetName="VTrackBg" Property="CornerRadius" Value="3"/>
+                                </MultiTrigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.5"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -201,7 +225,7 @@
                                                     <Grid Height="22" Background="Transparent">
                                                         <Grid x:Name="FillBar" Height="4" Margin="0,0,-5,0"
                                                               ClipToBounds="True" VerticalAlignment="Center">
-                                                            <Rectangle RadiusX="2.5" RadiusY="2.5"
+                                                            <Rectangle RadiusX="2" RadiusY="2"
                                                                        HorizontalAlignment="Left"
                                                                        VerticalAlignment="Stretch"
                                                                        Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Slider}}"
@@ -209,9 +233,13 @@
                                                         </Grid>
                                                     </Grid>
                                                     <ControlTemplate.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                                <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                            </MultiDataTrigger.Conditions>
                                                             <Setter TargetName="FillBar" Property="Height" Value="6"/>
-                                                        </DataTrigger>
+                                                        </MultiDataTrigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
@@ -227,22 +255,26 @@
                                         </RepeatButton>
                                     </Track.IncreaseRepeatButton>
                                     <Track.Thumb>
-                                        <!-- Fixed 10px layout width so thumb center is always strictly [5 .. ActualWidth - 5]; halo overflows cleanly via negative margin! -->
+                                        <!-- Fixed 10px layout width matching SeekThumbHalfDip=5.0; neutral white halo harmonizes across entire gradient -->
                                         <Thumb x:Name="Thumb" Width="10" Height="10" Focusable="False">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
                                                     <Grid Margin="-4">
-                                                        <Ellipse x:Name="ThumbGlow" Width="16" Height="16" Fill="#4AC084FC" Opacity="0.9"/>
+                                                        <Ellipse x:Name="ThumbGlow" Width="16" Height="16" Fill="#38FFFFFF"/>
                                                         <Ellipse x:Name="ThumbCore" Width="10" Height="10" Fill="#FFFFFF"
-                                                                 Stroke="#C084FC" StrokeThickness="1.6"/>
+                                                                 Stroke="#E9D5FF" StrokeThickness="1.2"/>
                                                     </Grid>
                                                     <ControlTemplate.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                                <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True"/>
+                                                            </MultiDataTrigger.Conditions>
                                                             <Setter TargetName="ThumbGlow" Property="Width" Value="18"/>
                                                             <Setter TargetName="ThumbGlow" Property="Height" Value="18"/>
                                                             <Setter TargetName="ThumbCore" Property="Width" Value="12"/>
                                                             <Setter TargetName="ThumbCore" Property="Height" Value="12"/>
-                                                        </DataTrigger>
+                                                        </MultiDataTrigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Thumb.Template>
@@ -251,9 +283,17 @@
                                 </Track>
                             </Grid>
                             <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
+                                    </MultiTrigger.Conditions>
                                     <Setter TargetName="TrackBg" Property="Height" Value="6"/>
                                     <Setter TargetName="TrackBg" Property="CornerRadius" Value="3"/>
+                                </MultiTrigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.5"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -341,6 +381,12 @@
                                 <Trigger Property="IsPressed" Value="True">
                                     <Setter TargetName="bd" Property="Background" Value="#36FFFFFF"/>
                                 </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="bd" Property="Background" Value="#0CFFFFFF"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -372,6 +418,13 @@
                                     <Setter TargetName="bd" Property="BorderBrush" Value="#99C084FC"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
                                 </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="bd" Property="Background" Value="#0CFFFFFF"/>
+                                    <Setter TargetName="bd" Property="BorderBrush" Value="#20FFFFFF"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -398,6 +451,12 @@
                                     <Setter TargetName="bd" Property="Background" Value="#1CFFFFFF"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
                                 </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="bd" Property="Background" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -416,6 +475,12 @@
                                     <Setter TargetName="bd" Property="Background" Value="#E81123"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
                                 </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="bd" Property="Background" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
+                                </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
@@ -427,20 +492,26 @@
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="Width" Value="8"/>
                 <Setter Property="MinWidth" Value="8"/>
+                <Setter Property="Height" Value="Auto"/>
+                <Setter Property="MinHeight" Value="0"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ScrollBar">
-                            <Grid Background="Transparent" Margin="1,2">
-                                <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Grid x:Name="Root" Background="Transparent" Margin="1,2">
+                                <Track x:Name="PART_Track" Orientation="{TemplateBinding Orientation}" IsDirectionReversed="True">
                                     <Track.Thumb>
                                         <Thumb>
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
                                                     <Border x:Name="thumbBd" Background="#3AFFFFFF" CornerRadius="4"/>
                                                     <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                        <MultiTrigger>
+                                                            <MultiTrigger.Conditions>
+                                                                <Condition Property="IsMouseOver" Value="True"/>
+                                                                <Condition Property="IsEnabled" Value="True"/>
+                                                            </MultiTrigger.Conditions>
                                                             <Setter TargetName="thumbBd" Property="Background" Value="#88C084FC"/>
-                                                        </Trigger>
+                                                        </MultiTrigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Thumb.Template>
@@ -448,44 +519,26 @@
                                     </Track.Thumb>
                                 </Track>
                             </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="Orientation" Value="Horizontal">
+                                    <Setter TargetName="Root" Property="Margin" Value="2,1"/>
+                                    <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
+                                    <Setter Property="Width" Value="Auto"/>
+                                    <Setter Property="MinWidth" Value="0"/>
+                                    <Setter Property="Height" Value="8"/>
+                                    <Setter Property="MinHeight" Value="8"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.5"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
-                <Style.Triggers>
-                    <Trigger Property="Orientation" Value="Horizontal">
-                        <Setter Property="Width" Value="Auto"/>
-                        <Setter Property="MinWidth" Value="0"/>
-                        <Setter Property="Height" Value="8"/>
-                        <Setter Property="MinHeight" Value="8"/>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ScrollBar">
-                                    <Grid Background="Transparent" Margin="2,1">
-                                        <Track x:Name="PART_Track" IsDirectionReversed="False">
-                                            <Track.Thumb>
-                                                <Thumb>
-                                                    <Thumb.Template>
-                                                        <ControlTemplate TargetType="Thumb">
-                                                            <Border x:Name="thumbBd" Background="#3AFFFFFF" CornerRadius="4"/>
-                                                            <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="thumbBd" Property="Background" Value="#88C084FC"/>
-                                                                </Trigger>
-                                                            </ControlTemplate.Triggers>
-                                                        </ControlTemplate>
-                                                    </Thumb.Template>
-                                                </Thumb>
-                                            </Track.Thumb>
-                                        </Track>
-                                    </Grid>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Trigger>
-                </Style.Triggers>
             </Style>
 
-            <!-- Global Dark Obsidian Slider (1-click jump, seamless fill, 0 dB center notch for Studio EQ & Color controls) -->
+            <!-- Global Dark Obsidian Slider for horizontal controls -->
             <Style TargetType="Slider">
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
                 <Setter Property="UseLayoutRounding" Value="True"/>
@@ -533,52 +586,70 @@
                     </Setter.Value>
                 </Setter>
                 <Style.Triggers>
-                    <Trigger Property="Orientation" Value="Vertical">
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="Slider">
-                                    <Grid Background="Transparent" Width="20">
-                                        <Border Width="4" CornerRadius="2" HorizontalAlignment="Center" Background="#2BFFFFFF" IsHitTestVisible="False"/>
-                                        <!-- 0 dB center reference tick for 10-band Graphic EQ -->
-                                        <Border Width="11" Height="1.5" CornerRadius="0.75" Background="#55FFFFFF"
-                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                                        <Track x:Name="PART_Track" HorizontalAlignment="Center">
-                                            <Track.DecreaseRepeatButton>
-                                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="20" HorizontalAlignment="Center">
-                                                    <RepeatButton.Template>
-                                                        <ControlTemplate TargetType="RepeatButton">
-                                                            <Grid Width="20" Background="Transparent">
-                                                                <Border Width="4" Margin="0,-5,0,0" CornerRadius="0,0,2,2" Background="{StaticResource AccentBrightBrush}" HorizontalAlignment="Center"/>
-                                                            </Grid>
-                                                        </ControlTemplate>
-                                                    </RepeatButton.Template>
-                                                </RepeatButton>
-                                            </Track.DecreaseRepeatButton>
-                                            <Track.IncreaseRepeatButton>
-                                                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Width="20" HorizontalAlignment="Center">
-                                                    <RepeatButton.Template>
-                                                        <ControlTemplate TargetType="RepeatButton">
-                                                            <Border Width="20" Background="Transparent"/>
-                                                        </ControlTemplate>
-                                                    </RepeatButton.Template>
-                                                </RepeatButton>
-                                            </Track.IncreaseRepeatButton>
-                                            <Track.Thumb>
-                                                <Thumb Width="13" Height="13" Focusable="False">
-                                                    <Thumb.Template>
-                                                        <ControlTemplate TargetType="Thumb">
-                                                            <Ellipse Fill="#F8FAFC" Stroke="#8B5CF6" StrokeThickness="2"/>
-                                                        </ControlTemplate>
-                                                    </Thumb.Template>
-                                                </Thumb>
-                                            </Track.Thumb>
-                                        </Track>
-                                    </Grid>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter Property="Cursor" Value="Arrow"/>
+                        <Setter Property="Opacity" Value="0.5"/>
                     </Trigger>
                 </Style.Triggers>
+            </Style>
+
+            <Style x:Key="StudioVerticalSlider" TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Slider">
+                            <Grid Background="Transparent" Width="20">
+                                <Border x:Name="TrackBg" Width="4" CornerRadius="2" HorizontalAlignment="Center"
+                                        Background="#2BFFFFFF" IsHitTestVisible="False"/>
+                                <Border Width="11" Height="1.5" CornerRadius="0.75" Background="#55FFFFFF"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                <Track x:Name="PART_Track" Orientation="Vertical" HorizontalAlignment="Center">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Width="20" HorizontalAlignment="Center">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Grid Width="20" Background="Transparent">
+                                                        <Border Width="4" Margin="0,-5,0,0" CornerRadius="0,0,2,2"
+                                                                Background="{StaticResource AccentBrightBrush}" HorizontalAlignment="Center"/>
+                                                    </Grid>
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Width="20" HorizontalAlignment="Center">
+                                            <RepeatButton.Template>
+                                                <ControlTemplate TargetType="RepeatButton">
+                                                    <Border Width="20" Background="Transparent"/>
+                                                </ControlTemplate>
+                                            </RepeatButton.Template>
+                                        </RepeatButton>
+                                    </Track.IncreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb Width="13" Height="13" Focusable="False">
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Ellipse Fill="#F8FAFC" Stroke="#8B5CF6" StrokeThickness="2"/>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="TrackBg" Property="Width" Value="6"/>
+                                </MultiTrigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <!-- Global Dark Obsidian ComboBox (fixes white-text-on-white-background in Shortcuts & Subtitle Search) -->
@@ -601,6 +672,12 @@
                                 <Trigger Property="IsSelected" Value="True">
                                     <Setter TargetName="bd" Property="Background" Value="#26C084FC"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="bd" Property="Background" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -633,6 +710,7 @@
                                                         <ColumnDefinition Width="26"/>
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Grid.Column="1" Text="▾" Foreground="#C084FC" FontSize="12"
+                                                               x:Name="DropArrow"
                                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Grid>
                                             </Border>
@@ -640,6 +718,13 @@
                                                 <Trigger Property="IsMouseOver" Value="True">
                                                     <Setter TargetName="bd" Property="BorderBrush" Value="#88C084FC"/>
                                                     <Setter TargetName="bd" Property="Background" Value="#202032"/>
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter TargetName="bd" Property="BorderBrush" Value="#283C3C55"/>
+                                                    <Setter TargetName="bd" Property="Background" Value="#181826"/>
+                                                    <Setter TargetName="DropArrow" Property="Foreground" Value="#64748B"/>
+                                                    <Setter Property="Cursor" Value="Arrow"/>
+                                                    <Setter Property="Opacity" Value="0.48"/>
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -659,6 +744,12 @@
                                     </Border>
                                 </Popup>
                             </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -684,6 +775,12 @@
                                 <Trigger Property="IsSelected" Value="True">
                                     <Setter TargetName="bd" Property="Background" Value="#308B5CF6"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="bd" Property="Background" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter Property="Opacity" Value="0.48"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -738,10 +835,14 @@
                                 <Trigger Property="Content" Value="{x:Null}">
                                     <Setter TargetName="ContentHost" Property="Margin" Value="0"/>
                                 </Trigger>
-                                <Trigger Property="IsMouseOver" Value="True">
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
+                                    </MultiTrigger.Conditions>
                                     <Setter TargetName="Box" Property="BorderBrush" Value="#99C084FC"/>
                                     <Setter TargetName="Box" Property="Background" Value="#25253A"/>
-                                </Trigger>
+                                </MultiTrigger>
                                 <Trigger Property="IsChecked" Value="True">
                                     <Setter TargetName="Box" Property="BorderBrush" Value="#C084FC"/>
                                     <Setter TargetName="Box" Property="Background">
@@ -758,6 +859,7 @@
                                     <MultiTrigger.Conditions>
                                         <Condition Property="IsChecked" Value="True"/>
                                         <Condition Property="IsMouseOver" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
                                     </MultiTrigger.Conditions>
                                     <Setter TargetName="Box" Property="BorderBrush" Value="#E9D5FF"/>
                                     <Setter TargetName="Box" Property="Background">
@@ -771,6 +873,7 @@
                                 </MultiTrigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.45"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -807,13 +910,21 @@
                                 <Trigger Property="Role" Value="SubmenuHeader">
                                     <Setter TargetName="SubArrow" Property="Visibility" Value="Visible"/>
                                 </Trigger>
-                                <Trigger Property="IsHighlighted" Value="True">
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsHighlighted" Value="True"/>
+                                        <Condition Property="IsEnabled" Value="True"/>
+                                    </MultiTrigger.Conditions>
                                     <Setter TargetName="bd" Property="Background" Value="#308B5CF6"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
                                     <Setter TargetName="SubArrow" Property="Foreground" Value="#C084FC"/>
-                                </Trigger>
+                                </MultiTrigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.4"/>
+                                    <Setter Property="Cursor" Value="Arrow"/>
+                                    <Setter TargetName="bd" Property="Background" Value="Transparent"/>
+                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter TargetName="SubArrow" Property="Foreground" Value="#64748B"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

@@ -252,6 +252,7 @@ public sealed class BookChapterSession : IDisposable
             }
             else if (IsArchive)
             {
+                if (_disposed) return null;
                 _zip ??= ZipFile.OpenRead(SourcePath);
                 var ze = _zip.GetEntry(entry);
                 if (ze != null)
@@ -274,6 +275,11 @@ public sealed class BookChapterSession : IDisposable
         {
             if (lockTaken)
             {
+                if (_disposed)
+                {
+                    try { _zip?.Dispose(); } catch { }
+                    _zip = null;
+                }
                 try { _ioLock.Release(); } catch (ObjectDisposedException) { }
             }
         }
@@ -394,8 +400,11 @@ public sealed class BookChapterSession : IDisposable
         try
         {
             taken = _ioLock.Wait(250);
-            try { _zip?.Dispose(); } catch { }
-            _zip = null;
+            if (taken)
+            {
+                try { _zip?.Dispose(); } catch { }
+                _zip = null;
+            }
             _pdfDoc = null;
         }
         catch { }
@@ -952,7 +961,16 @@ public static class BookReaderEngine
                 return migrated;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            try
+            {
+                if (File.Exists(StoreFilePath) && AetherV2.Core.LocalDataCrypto.IsEncryptedText(File.ReadAllText(StoreFilePath, Encoding.UTF8)))
+                    throw new InvalidOperationException("Şifreli kitap ilerleme verisi açılamadı; dosyanın korunması için okuma verileri yüklenmedi.", ex);
+            }
+            catch (InvalidOperationException) { throw; }
+            catch { }
+        }
         return new BookReaderStoreData();
     }
 
@@ -1154,14 +1172,19 @@ public static class BookReaderEngine
                         : $"Bölüm {chapNum}";
                     toc.Add(new EpubTocEntry(tocTitle, paraCount));
 
-                    sb.Append(cleaned);
-                    var nonEmptyParas = cleaned.Replace("\r\n", "\n")
+                    var cleanParas = cleaned.Replace("\r\n", "\n")
                         .Split(["\n\n"], StringSplitOptions.RemoveEmptyEntries)
-                        .Count(p => !string.IsNullOrWhiteSpace(p));
-                    paraCount += nonEmptyParas;
+                        .Select(p => p.Trim())
+                        .Where(p => !string.IsNullOrWhiteSpace(p))
+                        .Select(p => (p.StartsWith("[[AETHER_IMG:", StringComparison.Ordinal) && p.EndsWith("]]", StringComparison.Ordinal))
+                            ? p
+                            : RepairMojibake(p))
+                        .ToList();
+                    sb.Append(string.Join("\n\n", cleanParas));
+                    paraCount += cleanParas.Count;
                 }
             }
-            return (sb.Length > 0 ? RepairMojibake(sb.ToString()) : "EPUB içinde okunabilir metin bulunamadı.", toc, images);
+            return (sb.Length > 0 ? sb.ToString() : "EPUB içinde okunabilir metin bulunamadı.", toc, images);
         }
         catch (Exception ex)
         {

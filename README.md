@@ -6,7 +6,7 @@ Modern, lightweight, privacy-first **Windows desktop browser** built natively wi
 |---|---|---|
 | **Aether Browser** | `2.36.4` | The browser itself (always installed) |
 | **Aether Folio** | `2.36.4` | Book / manga / comic reader (EPUB, PDF, CBZ, TXT) — optional |
-| **Aether Pulse** | `1.3.12` | Media player for video, music, radio and podcasts (LibVLC) — optional |
+| **Aether Pulse** | `1.3.13` | Media player for video, music, radio and podcasts (LibVLC) — optional |
 
 ---
 

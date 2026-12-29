@@ -125,6 +125,7 @@ public partial class App : Application
         string? cliAppTitle = null;
         bool launchStandaloneReader = false;
         bool startPrivate = false;
+        var positionalArgs = new List<string>();
         foreach (var arg in e.Args)
         {
             if (arg.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase))
@@ -177,6 +178,11 @@ public partial class App : Application
                 cliUrl = "aether://settings";
                 continue;
             }
+            positionalArgs.Add(arg);
+        }
+
+        foreach (var arg in positionalArgs)
+        {
             if (arg.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                 arg.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                 arg.StartsWith("aether://", StringComparison.OrdinalIgnoreCase))

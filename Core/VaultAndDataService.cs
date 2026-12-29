@@ -313,6 +313,8 @@ public class VaultAndDataService
     }
 
     // #27 E2EE AES-256-GCM Encrypted Profile Backup (.aetherbackup)
+    // Portable across PCs & OS reinstalls: decrypts machine-bound JSON files inside the passphrase-encrypted archive,
+    // and validates Zip-Slip paths + re-encrypts with the target machine's LocalDataCrypto on restore.
     public static void CreateEncryptedBackup(string profileDir, string outputPath, string passphrase)
     {
         var tmpZip = Path.Combine(Path.GetTempPath(), $"aether_bk_{Guid.NewGuid():N}.zip");
@@ -320,7 +322,16 @@ public class VaultAndDataService
         {
             using (var zip = ZipFile.Open(tmpZip, ZipArchiveMode.Create))
             {
-                foreach (var name in new[] { "settings.json", "session.json", "vault.db", "notes.db" })
+                foreach (var name in new[] { "settings.json", "session.json" })
+                {
+                    var fp = Path.Combine(profileDir, name);
+                    if (!File.Exists(fp)) continue;
+                    var plainJson = LocalDataCrypto.ReadDecryptedText(fp, out _);
+                    var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+                    using var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+                    sw.Write(plainJson);
+                }
+                foreach (var name in new[] { "vault.db", "notes.db" })
                 {
                     var fp = Path.Combine(profileDir, name);
                     if (File.Exists(fp)) zip.CreateEntryFromFile(fp, name);
@@ -361,7 +372,48 @@ public class VaultAndDataService
             using var aes = new AesGcm(key, 16);
             aes.Decrypt(nonce, ct, tag, plain);
             File.WriteAllBytes(tmpZip, plain);
-            ZipFile.ExtractToDirectory(tmpZip, profileDir, overwriteFiles: true);
+
+            Directory.CreateDirectory(profileDir);
+            var rootFull = Path.GetFullPath(profileDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using var zip = ZipFile.OpenRead(tmpZip);
+            foreach (var entry in zip.Entries)
+            {
+                if (string.IsNullOrEmpty(entry.Name)) continue;
+                var destPath = Path.GetFullPath(Path.Combine(profileDir, entry.FullName));
+                if (!destPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                    return false; // Zip-Slip protection
+
+                var destDir = Path.GetDirectoryName(destPath);
+                if (!string.IsNullOrEmpty(destDir)) Directory.CreateDirectory(destDir);
+
+                if (entry.Name.Equals("settings.json", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.Equals("session.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var sr = new StreamReader(entry.Open(), Encoding.UTF8);
+                    var content = sr.ReadToEnd();
+                    if (LocalDataCrypto.IsEncryptedText(content))
+                    {
+                        // Legacy backup: verify readable by this machine's key before writing so we never brick profile
+                        var tmpCheck = Path.Combine(Path.GetTempPath(), $"aether_chk_{Guid.NewGuid():N}.tmp");
+                        try
+                        {
+                            File.WriteAllText(tmpCheck, content, new UTF8Encoding(false));
+                            _ = LocalDataCrypto.ReadDecryptedText(tmpCheck, out _);
+                        }
+                        catch { return false; }
+                        finally { try { File.Delete(tmpCheck); } catch { } }
+                        File.WriteAllText(destPath, content, new UTF8Encoding(false));
+                    }
+                    else
+                    {
+                        LocalDataCrypto.WriteEncryptedTextAtomic(destPath, content);
+                    }
+                }
+                else
+                {
+                    entry.ExtractToFile(destPath, overwrite: true);
+                }
+            }
             return true;
         }
         catch { return false; }

@@ -706,12 +706,7 @@ public class WebAppWindow : Window
             Win11Dwm.ApplyTaskbarPinProperties(this, $"Aether.WebApp.{Math.Abs(url.GetHashCode())}", Environment.ProcessPath, Title);
         };
 
-        try
-        {
-            var ico = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
-            if (File.Exists(ico)) Icon = BitmapFrame.Create(new Uri(ico));
-        }
-        catch { }
+        // Window icon is applied automatically by App.xaml.cs via Win11Dwm.ApplyWindowIconFromIco (BitmapCacheOption.OnLoad — zero file lock)
 
         _wv = new WebView2
         {
@@ -732,7 +727,7 @@ public class WebAppWindow : Window
         {
             try
             {
-                var env = await BrowserTab.GetEnvironmentAsync(App.Settings.ProfileDir);
+                var env = await BrowserTab.GetEnvironmentAsync(App.Settings.WebView2ProfileDir);
                 await _wv.EnsureCoreWebView2Async(env);
                 if (_wv.CoreWebView2 != null)
                 {

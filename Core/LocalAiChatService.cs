@@ -181,7 +181,18 @@ public static class LocalAiChatService
             if (wasPlain && list.Count > 0) SaveSessions(list);
             return list;
         }
-        catch { return []; }
+        catch (Exception ex)
+        {
+            try
+            {
+                var path = GetSessionsPath();
+                if (File.Exists(path) && LocalDataCrypto.IsEncryptedText(File.ReadAllText(path, Encoding.UTF8)))
+                    throw new InvalidOperationException("Şifreli Aether AI sohbetleri açılamadı; dosyanın korunması için sohbet yükleme durduruldu.", ex);
+            }
+            catch (InvalidOperationException) { throw; }
+            catch { }
+            return [];
+        }
     }
 
     public static void SaveSessions(List<AiChatSession> sessions)

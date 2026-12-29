@@ -560,7 +560,7 @@ public class AiAssistantWindow : Window
         _webInitStarted = true;
         try
         {
-            var env = await BrowserTab.GetEnvironmentAsync(App.Settings.ProfileDir);
+            var env = await BrowserTab.GetEnvironmentAsync(App.Settings.WebView2ProfileDir);
             await _webView.EnsureCoreWebView2Async(env);
             var core = _webView.CoreWebView2;
             if (core != null)

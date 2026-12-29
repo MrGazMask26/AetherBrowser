@@ -125,20 +125,31 @@ public class CloudSyncWindow : Window
             pushBtn.IsEnabled = pullBtn.IsEnabled = false;
             statusLbl.Text = "⏳ Şifrelenip buluta gönderiliyor...";
             statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
-            var res = await CloudSyncService.PushAsync(tokenBox.Password, gistBox.Text, passBox.Password);
-            if (res.Ok)
+            try
             {
-                if (!string.IsNullOrWhiteSpace(res.GistId)) gistBox.Text = res.GistId;
-                d.CloudSyncLastUtc = DateTime.UtcNow.ToString("O");
-                SaveCredentials(res.GistId);
-                statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                var res = await CloudSyncService.PushAsync(tokenBox.Password, gistBox.Text, passBox.Password);
+                if (res.Ok)
+                {
+                    if (!string.IsNullOrWhiteSpace(res.GistId)) gistBox.Text = res.GistId;
+                    d.CloudSyncLastUtc = DateTime.UtcNow.ToString("O");
+                    SaveCredentials(res.GistId);
+                    statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                }
+                else
+                {
+                    statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                }
+                statusLbl.Text = res.Message;
             }
-            else
+            catch (Exception ex)
             {
                 statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                statusLbl.Text = $"Hata: {ex.Message}";
             }
-            statusLbl.Text = res.Message;
-            pushBtn.IsEnabled = pullBtn.IsEnabled = true;
+            finally
+            {
+                pushBtn.IsEnabled = pullBtn.IsEnabled = true;
+            }
         };
 
         pullBtn.Click += async (_, _) =>
@@ -146,19 +157,30 @@ public class CloudSyncWindow : Window
             pushBtn.IsEnabled = pullBtn.IsEnabled = false;
             statusLbl.Text = "⏳ Buluttan indiriliyor ve çözülüyor...";
             statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
-            var res = await CloudSyncService.PullAsync(tokenBox.Password, gistBox.Text, passBox.Password);
-            if (res.Ok)
+            try
             {
-                SaveCredentials(res.GistId);
-                statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
-                onPulled();
+                var res = await CloudSyncService.PullAsync(tokenBox.Password, gistBox.Text, passBox.Password);
+                if (res.Ok)
+                {
+                    SaveCredentials(res.GistId);
+                    statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                    onPulled();
+                }
+                else
+                {
+                    statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                }
+                statusLbl.Text = res.Message;
             }
-            else
+            catch (Exception ex)
             {
                 statusLbl.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                statusLbl.Text = $"Hata: {ex.Message}";
             }
-            statusLbl.Text = res.Message;
-            pushBtn.IsEnabled = pullBtn.IsEnabled = true;
+            finally
+            {
+                pushBtn.IsEnabled = pullBtn.IsEnabled = true;
+            }
         };
 
         DockPanel.SetDock(pullBtn, Dock.Left);

@@ -16,6 +16,18 @@ public static class PulseChangelog
 {
     public static readonly IReadOnlyList<PulseReleaseEntry> Entries =
     [
+        new("1.3.14", "2026-12-29", "Kapsamlı Kararlılık Denetimi (16 Düzeltme)",
+        [
+            new("DÜZELTME", "Durdurma işlemi arka plana alınarak UI donmaları giderildi; soğuk açılışta URL/akış bağlantıları doğrudan oynatılır ve eski akış çözümlemeleri iptal edilir."),
+            new("DÜZELTME", "WindowShade ve Kenar Çubuğu kenar sabitleme, çift tık sızıntısı, 6px kenarlık kilidi, yüksek DPI sürükleme ve ekran dışına taşan araç pencereleri düzeltildi."),
+            new("DÜZELTME", "90° döndürmede D3D11VA uyumu, SQLite erken erişim koruması, güncelleyici sürüm eşleştirme & %/! dosya yolu güvenliği, WatchTogether kopma algılama ve ANSI altyazı önbellek çakışması giderildi.")
+        ]),
+        new("1.3.13", "2026-12-28", "Stüdyo ve Kaydırıcı Kararlılık Yaması",
+        [
+            new("DÜZELTME", "Ses ve Görüntü Stüdyosu açılırken dikey EQ kaydırıcısının neden olduğu WPF şablon hatası giderildi."),
+            new("DÜZELTME", "WindowShade ve Stüdyo dikey kaydırıcılarında Track yönü açıkça belirtildi; yatay ve dikey kaydırma çubukları tek yön-duyarlı şablon kullanıyor."),
+            new("TASARIM", "Devre dışı kontrollerin yanıltıcı hover vurgusu ve el imleci kaldırıldı.")
+        ]),
         new("1.3.12", "2026-12-28", "Açık Akış Çözücü: Radyo, Podcast, HLS/DASH",
         [
             new("YENİ", "Uzantısız Icecast/Shoutcast radyo, HLS ve DASH bağlantıları içerik türüne göre otomatik algılanır; istasyon adı gösterilir."),

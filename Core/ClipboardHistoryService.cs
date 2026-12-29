@@ -126,7 +126,16 @@ public class ClipboardHistoryService
             if (loaded != null) _items.AddRange(loaded);
             if (wasPlain) Save(); // Auto-upgrade legacy plaintext file to AES-256-GCM
         }
-        catch { }
+        catch (Exception ex)
+        {
+            try
+            {
+                if (File.Exists(_filePath) && LocalDataCrypto.IsEncryptedText(File.ReadAllText(_filePath, System.Text.Encoding.UTF8)))
+                    throw new InvalidOperationException("Şifreli pano geçmişi açılamadı; dosyanın korunması için yükleme durduruldu.", ex);
+            }
+            catch (InvalidOperationException) { throw; }
+            catch { }
+        }
     }
 
     private void Save()

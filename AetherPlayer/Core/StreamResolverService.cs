@@ -22,6 +22,7 @@ public static class StreamResolverService
 {
     private const string YtDlpDownloadUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private static readonly SemaphoreSlim YtDlpDownloadLock = new(1, 1);
 
     private static readonly string[] DirectMediaExts =
     [
@@ -50,6 +51,8 @@ public static class StreamResolverService
         var url = rawUrl.Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             return new(false, "", null, "", false, "Geçersiz URL biçimi.");
+        if (uri.Scheme is not ("http" or "https" or "rtsp" or "rtmp" or "mms"))
+            return new(false, "", null, "", false, "Yalnızca HTTP/HTTPS medya bağlantıları ve desteklenen RTSP/RTMP radyo akışları açılabilir.");
 
         // 1. Direct media / HLS / RTSP / RTMP streams play natively in LibVLC without yt-dlp
         var pathLower = uri.AbsolutePath.ToLowerInvariant();
@@ -104,7 +107,6 @@ public static class StreamResolverService
             var psi = new ProcessStartInfo
             {
                 FileName = ytdlp,
-                Arguments = $"--no-warnings --no-playlist -f \"best[ext=mp4][height<=1080]/bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best\" --print \"%(title)s\" --get-url \"{url}\"",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
@@ -112,6 +114,14 @@ public static class StreamResolverService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            psi.ArgumentList.Add("--no-warnings");
+            psi.ArgumentList.Add("--no-playlist");
+            psi.ArgumentList.Add("-f");
+            psi.ArgumentList.Add("best[ext=mp4][height<=1080]/bestvideo[ext=mp4][height<=1080]+bestaudio[ext=m4a]/best");
+            psi.ArgumentList.Add("--print");
+            psi.ArgumentList.Add("%(title)s");
+            psi.ArgumentList.Add("--get-url");
+            psi.ArgumentList.Add(url);
             using var proc = Process.Start(psi);
             if (proc == null)
                 return new(false, "", null, "", false, "yt-dlp başlatılamadı.");
@@ -197,7 +207,6 @@ public static class StreamResolverService
             var psi = new ProcessStartInfo
             {
                 FileName = ytdlp,
-                Arguments = $"--flat-playlist --no-warnings --print \"%(title)s\t%(webpage_url)s\t%(duration_string)s\" \"{rawUrl.Trim()}\"",
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
@@ -205,6 +214,11 @@ public static class StreamResolverService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            psi.ArgumentList.Add("--flat-playlist");
+            psi.ArgumentList.Add("--no-warnings");
+            psi.ArgumentList.Add("--print");
+            psi.ArgumentList.Add("%(title)s\t%(webpage_url)s\t%(duration_string)s");
+            psi.ArgumentList.Add(rawUrl.Trim());
             using var proc = Process.Start(psi);
             if (proc == null) return (false, [], "yt-dlp başlatılamadı.");
 
@@ -384,17 +398,22 @@ public static class StreamResolverService
         var existing = FindYtDlp();
         if (!string.IsNullOrEmpty(existing)) return existing;
 
+        await YtDlpDownloadLock.WaitAsync();
         try
         {
+            existing = FindYtDlp();
+            if (!string.IsNullOrEmpty(existing)) return existing;
+
             var toolsDir = Path.Combine(PlayerPaths.UserDataDir, "tools");
             Directory.CreateDirectory(toolsDir);
             var target = Path.Combine(toolsDir, "yt-dlp.exe");
             var tmp = target + ".downloading";
 
             onStatus?.Invoke("⬇ Akış çözücü (yt-dlp) ilk kez indiriliyor...");
+            using var dlClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             using var req = new HttpRequestMessage(HttpMethod.Get, YtDlpDownloadUrl);
             req.Headers.UserAgent.ParseAdd("AetherPlayer/1.3");
-            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            using var resp = await dlClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             if (!resp.IsSuccessStatusCode) return null;
 
             await using (var s = await resp.Content.ReadAsStreamAsync())
@@ -409,6 +428,10 @@ public static class StreamResolverService
             try { File.Delete(tmp); } catch { }
         }
         catch { }
+        finally
+        {
+            YtDlpDownloadLock.Release();
+        }
         return null;
     }
 

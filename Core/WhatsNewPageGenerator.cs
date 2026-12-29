@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.36.4";
+    public const string CurrentReleaseId = "2.36.5";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.36.4", "2026-12-28", "Güncelleme Kararlılık Yaması & Aether Pulse v1.3.12", "Güncel",
+        new("2.36.5", "2026-12-29", "Kapsamlı Ekosistem Hata Denetimi & 43 Kararlılık Düzeltmesi", "Güncel",
+        [
+            "Aether Browser (10 Düzeltme): Taşınabilir .aetherbackup yedekleri artık başka bilgisayarda da şifre çözebiliyor; MP3 toplu indirme pipe kilitlenmesi giderildi; çoklu pencere güncelleme yeniden başlatmasında tüm sekmeler korunuyor; profil senkronizasyonunda dil/anahtar kelime ayarları eklendi ve zamanlayıcı sızıntıları kapatıldı.",
+            "Aether Folio (17 Düzeltme): 4 renkli Vurgula alt menüsü açılma hatası, hızlı sayfa çevirmede CBZ/ZIP yarış durumu, bağımsız güncelleme sonrası --reader ile geri açılma, TTS süreç koruması, Pamuk/Sepya tema kontrastı ve tekil pencere odaklaması giderildi.",
+            "Aether Pulse v1.3.14 (16 Düzeltme): Asenkron durdurma (UI donmaz), WindowShade/Kenar Çubuğu kenar sabitleme ve HUD sızıntısı koruması, 90° döndürmede D3D11VA uyumu, yüksek DPI sürükleme, SQLite yarış koruması, WatchTogether bağlantı kopma tespiti ve oynatma listesi kararlılığı sağlandı."
+        ]),
+        new("2.36.4", "2026-12-28", "Güncelleme Kararlılık Yaması & Aether Pulse v1.3.12", "Önceki",
         [
             "Güncelleme Hatası Giderildi: Son pencere kapandığında gizli yardımcı pencereler yüzünden arka planda penceresiz kalan Aether süreci artık tamamen kapanıyor; bu 'hayalet' süreç dosyaları kilitleyip yerinde güncellemeyi geri aldırıyordu.",
             "Daha Güvenli Yerinde Güncelleme: Güncelleyici artık tüm Aether örnekleri kapanana kadar gerçekten bekliyor (~60 sn) ve dosyalar hâlâ kilitliyse kuruluma hiç dokunmadan güncellemeyi bir sonraki açılışa bırakıyor.",

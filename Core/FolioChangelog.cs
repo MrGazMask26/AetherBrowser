@@ -15,6 +15,12 @@ public static class FolioChangelog
 {
     public static readonly IReadOnlyList<FolioReleaseEntry> Entries =
     [
+        new("2.36.5", "2026-12-29", "Kapsamlı Okuyucu Hata Denetimi (17 Düzeltme)",
+        [
+            new("DÜZELTME", "Metin sağ tık menüsündeki 'Vurgula (4 Renk)' alt menüsü artık düzgün açılıyor; çok paragraflı vurgular kalıcı olarak kaydediliyor."),
+            new("DÜZELTME", "Hızlı sayfa çevirmede CBZ/ZIP kaynak yarış durumu, tekil pencere odaklaması, TTS süreç çakışması ve Pamuk/Sepya tema ikon kontrastı giderildi."),
+            new("DÜZELTME", "Bağımsız Folio güncellemeleri artık yeniden başlatmada doğrudan Aether Folio (--reader) olarak açılıyor; komut satırı dosya+bayrak sırası serbest bırakıldı.")
+        ]),
         new("2.36.4", "2026-12-28", "Güncelleme Kararlılık Yaması",
         [
             new("DÜZELTME", "Folio kapatıldığında arka planda penceresiz kalan süreç artık tamamen kapanıyor; bu süreç dosyaları kilitleyip yerinde güncellemenin geri alınmasına yol açıyordu."),

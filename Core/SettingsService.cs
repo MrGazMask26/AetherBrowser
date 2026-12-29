@@ -695,11 +695,38 @@ public class SettingsService
             {
                 var json = LocalDataCrypto.ReadDecryptedText(SettingsPath, out bool wasPlain);
                 var parsed = JsonSerializer.Deserialize<SettingsData>(json);
-                if (parsed != null) Data = parsed;
+                if (parsed != null)
+                {
+                    // Re-wrap dictionaries with OrdinalIgnoreCase (System.Text.Json deserializes case-sensitive by default)
+                    parsed.SiteProfiles = parsed.SiteProfiles != null
+                        ? new Dictionary<string, SiteProfileRule>(parsed.SiteProfiles, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, SiteProfileRule>(StringComparer.OrdinalIgnoreCase);
+                    parsed.SearchKeywords = parsed.SearchKeywords != null
+                        ? new Dictionary<string, string>(parsed.SearchKeywords, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    parsed.SiteCustomCss = parsed.SiteCustomCss != null
+                        ? new Dictionary<string, string>(parsed.SiteCustomCss, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    parsed.CustomKeybindings = parsed.CustomKeybindings != null
+                        ? new Dictionary<string, string>(parsed.CustomKeybindings, StringComparer.OrdinalIgnoreCase)
+                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    Data = parsed;
+                }
                 if (wasPlain) dirty = true; // Auto-upgrade legacy plaintext settings.json to AES-256-GCM
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // Never continue with defaults after a protected settings file failed to decrypt:
+            // the migration/default save below would otherwise overwrite the user's ciphertext.
+            try
+            {
+                if (File.Exists(SettingsPath) && LocalDataCrypto.IsEncryptedText(File.ReadAllText(SettingsPath, System.Text.Encoding.UTF8)))
+                    throw new InvalidOperationException("Şifreli Aether ayarları açılamadı. Profil verilerini korumak için başlatma durduruldu; settings.json ve aether_master.key dosyalarını silmeyin.", ex);
+            }
+            catch (InvalidOperationException) { throw; }
+            catch { }
+        }
         if (Data.Containers == null || Data.Containers.Count == 0)
         {
             Data.Containers =

@@ -301,8 +301,15 @@ public class DownloadService
                 };
                 using var proc = Process.Start(psi);
                 if (proc == null) return new VideoProbeResult(false, "Başlatılamadı", "");
-                var stdout = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit(20000);
+                var outTask = proc.StandardOutput.ReadToEndAsync();
+                var errTask = proc.StandardError.ReadToEndAsync();
+                if (!proc.WaitForExit(20000))
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    return new VideoProbeResult(false, "Zaman aşımı", "Video bilgisi alma zaman aşımına uğradı.");
+                }
+                var stdout = outTask.GetAwaiter().GetResult();
+                _ = errTask.GetAwaiter().GetResult();
                 if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
                     return new VideoProbeResult(false, "Video bilgisi alınamadı", "Bu sayfada desteklenen bir video akışı bulunamadı.");
 
@@ -647,8 +654,15 @@ public class DownloadService
                 };
                 using var proc = Process.Start(psi);
                 if (proc == null) return new PlaylistProbeResult("Playlist", []);
-                var stdout = proc.StandardOutput.ReadToEnd();
-                proc.WaitForExit(25000);
+                var outTask = proc.StandardOutput.ReadToEndAsync();
+                var errTask = proc.StandardError.ReadToEndAsync();
+                if (!proc.WaitForExit(25000))
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    return new PlaylistProbeResult("Playlist", []);
+                }
+                var stdout = outTask.GetAwaiter().GetResult();
+                _ = errTask.GetAwaiter().GetResult();
                 if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return new PlaylistProbeResult("Playlist", []);
 
                 var lastLine = stdout.Trim().Split('\n').LastOrDefault(l => l.TrimStart().StartsWith('{')) ?? stdout;
@@ -692,12 +706,14 @@ public class DownloadService
 
             int total = tracks.Count;
             int done = 0, ok = 0;
-            var sem = new SemaphoreSlim(3);
+            using var sem = new SemaphoreSlim(3);
             var tasks = tracks.Select(async tr =>
             {
-                await sem.WaitAsync(item.Cts.Token);
+                bool acquired = false;
                 try
                 {
+                    await sem.WaitAsync(item.Cts.Token);
+                    acquired = true;
                     if (item.Cts.IsCancellationRequested) return;
                     var safeName = SanitizeName(tr.Title, "Sarki");
                     var outTpl = Path.Combine(destDir, $"{safeName}.%(ext)s");
@@ -707,7 +723,7 @@ public class DownloadService
                                $"-f \"bestaudio[ext=m4a]/bestaudio/best\" -x --audio-format mp3 --audio-quality 2 --add-metadata -o \"{outTpl}\" \"{target}\"";
                     var psi = new ProcessStartInfo(ytdlp.Value.Exe, args.Trim())
                     {
-                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = false, RedirectStandardError = false
                     };
                     using var p = Process.Start(psi);
                     if (p != null)
@@ -720,14 +736,17 @@ public class DownloadService
                 catch { }
                 finally
                 {
-                    int c = Interlocked.Increment(ref done);
-                    item.Percent = Math.Min(99, (int)((double)c / Math.Max(1, total) * 100));
-                    item.Status = $"Parça {c}/{total} (Başarılı: {ok})";
-                    sem.Release();
+                    if (acquired)
+                    {
+                        int c = Interlocked.Increment(ref done);
+                        item.Percent = Math.Min(99, (int)((double)c / Math.Max(1, total) * 100));
+                        item.Status = $"Parça {c}/{total} (Başarılı: {ok})";
+                        sem.Release();
+                    }
                 }
             }).ToArray();
 
-            await Task.WhenAll(tasks);
+            try { await Task.WhenAll(tasks); } catch (OperationCanceledException) { }
             if (item.Cts.IsCancellationRequested) { item.IsError = true; item.Status = "İptal edildi."; return; }
             item.Percent = 100;
             item.IsDone = true;

@@ -137,7 +137,7 @@ public class TaskManagerWindow : Window
         DockPanel.SetDock(footer, Dock.Bottom);
         root.Children.Add(footer);
 
-        // ListView with GridView
+        // ListView with dark GridViewColumnHeader & ListViewItem styles (no bright white Aero2 headers or washed-out selection!)
         _listView = new ListView
         {
             ItemsSource = _rows,
@@ -146,7 +146,30 @@ public class TaskManagerWindow : Window
             BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
             BorderThickness = new Thickness(1)
         };
-        var gv = new GridView();
+        var colHdrStyle = new Style(typeof(GridViewColumnHeader));
+        colHdrStyle.Setters.Add(new Setter(BackgroundProperty, new SolidColorBrush(Color.FromRgb(22, 30, 48))));
+        colHdrStyle.Setters.Add(new Setter(ForegroundProperty, new SolidColorBrush(Color.FromRgb(148, 163, 184))));
+        colHdrStyle.Setters.Add(new Setter(BorderBrushProperty, new SolidColorBrush(Color.FromRgb(36, 48, 70))));
+        colHdrStyle.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
+        colHdrStyle.Setters.Add(new Setter(PaddingProperty, new Thickness(8, 6, 8, 6)));
+        colHdrStyle.Setters.Add(new Setter(FontWeightProperty, FontWeights.SemiBold));
+        colHdrStyle.Setters.Add(new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Left));
+
+        var itemStyle = new Style(typeof(ListViewItem));
+        itemStyle.Setters.Add(new Setter(BackgroundProperty, Brushes.Transparent));
+        itemStyle.Setters.Add(new Setter(ForegroundProperty, new SolidColorBrush(Color.FromRgb(226, 232, 240))));
+        itemStyle.Setters.Add(new Setter(PaddingProperty, new Thickness(4, 5, 4, 5)));
+        itemStyle.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0)));
+        var hoverTrg = new Trigger { Property = IsMouseOverProperty, Value = true };
+        hoverTrg.Setters.Add(new Setter(BackgroundProperty, new SolidColorBrush(Color.FromArgb(40, 139, 92, 246))));
+        var selTrg = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+        selTrg.Setters.Add(new Setter(BackgroundProperty, new SolidColorBrush(Color.FromArgb(72, 139, 92, 246))));
+        selTrg.Setters.Add(new Setter(ForegroundProperty, Brushes.White));
+        itemStyle.Triggers.Add(hoverTrg);
+        itemStyle.Triggers.Add(selTrg);
+        _listView.ItemContainerStyle = itemStyle;
+
+        var gv = new GridView { ColumnHeaderContainerStyle = colHdrStyle };
         gv.Columns.Add(new GridViewColumn { Header = "", Width = 34, DisplayMemberBinding = new System.Windows.Data.Binding("Icon") });
         gv.Columns.Add(new GridViewColumn { Header = "Görev / Sekme", Width = 285, DisplayMemberBinding = new System.Windows.Data.Binding("Name") });
         gv.Columns.Add(new GridViewColumn { Header = "Alan Adı / Bilgi", Width = 155, DisplayMemberBinding = new System.Windows.Data.Binding("Detail") });

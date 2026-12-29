@@ -116,7 +116,9 @@ public static class PlayerUpdateService
                 }
             }
 
-            var vm = Regex.Match(title + " " + body, @"v?(\d+\.\d+\.\d+)");
+            var vm = Regex.Match(title, @"v?(\d+\.\d+\.\d+)");
+            if (!vm.Success)
+                vm = Regex.Match(body, @"Aether\s+Pulse\s+v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase);
             var verTag = vm.Success ? "v" + vm.Groups[1].Value : "";
             if (string.IsNullOrEmpty(verTag) || string.IsNullOrEmpty(zipUrl))
                 return (false, null, false, $"Aether Pulse güncel (v{curVer})");
@@ -206,6 +208,8 @@ public static class PlayerUpdateService
 
             var fvi = FileVersionInfo.GetVersionInfo(exe);
             var ver = fvi.FileVersion ?? rel.VersionTag;
+            if (!IsNewerVersion(ver, GetInstalledVersion()))
+                return (false, null, "İndirilen paket mevcut sürümden yeni değil.");
             onProgress?.Invoke(100);
             return (true, new PlayerStagedUpdate(rel.VersionTag, stageDir, ver), "");
         }
@@ -231,8 +235,10 @@ public static class PlayerUpdateService
 
             var scriptPath = Path.Combine(UpdaterDir, $"apply_player_{pid}.cmd");
             var relaunchArgs = !string.IsNullOrWhiteSpace(resumeFilePath) && File.Exists(resumeFilePath)
-                ? $"\"{resumeFilePath}\" --start={(int)Math.Max(0, resumeSec)}"
+                ? $"\"{resumeFilePath.Replace("%", "%%")}\" --start={(int)Math.Max(0, resumeSec)}"
                 : "";
+            var escapedInstallDir = installDir.Replace("%", "%%");
+            var escapedExePath = Path.Combine(installDir, "AetherPlayer.exe").Replace("%", "%%");
 
             var logPath = Path.Combine(UpdaterDir, "last_update.log");
             var sb = new StringBuilder();
@@ -268,12 +274,14 @@ public static class PlayerUpdateService
             sb.AppendLine("if errorlevel 8 goto rollback");
             sb.AppendLine("rmdir /S /Q \"%STAGE%\" >NUL 2>&1");
             sb.AppendLine("rmdir /S /Q \"%BACKUP%\" >NUL 2>&1");
-            sb.AppendLine($"start \"\" /D \"%DEST%\" \"{Path.Combine(installDir, "AetherPlayer.exe")}\" {relaunchArgs}");
+            sb.AppendLine("endlocal");
+            sb.AppendLine($"start \"\" /D \"{escapedInstallDir}\" \"{escapedExePath}\" {relaunchArgs}");
             sb.AppendLine("del \"%~f0\" >NUL 2>&1");
             sb.AppendLine("exit /b 0");
             sb.AppendLine(":rollback");
             sb.AppendLine("if exist \"%BACKUP%\\AetherPlayer.exe\" copy /Y \"%BACKUP%\\*\" \"%DEST%\\\" >NUL 2>&1");
-            sb.AppendLine($"start \"\" /D \"%DEST%\" \"{Path.Combine(installDir, "AetherPlayer.exe")}\" {relaunchArgs}");
+            sb.AppendLine("endlocal");
+            sb.AppendLine($"start \"\" /D \"{escapedInstallDir}\" \"{escapedExePath}\" {relaunchArgs}");
             sb.AppendLine("del \"%~f0\" >NUL 2>&1");
             sb.AppendLine("exit /b 1");
 

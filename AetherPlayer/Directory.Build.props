@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AetherPlayerSetup'">
+    <BaseIntermediateOutputPath>obj\setup\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>obj\setup\</MSBuildProjectExtensionsPath>
+  </PropertyGroup>
+</Project>

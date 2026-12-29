@@ -62,7 +62,7 @@ public static class PlaylistManagerService
         PropertyNameCaseInsensitive = true
     };
 
-    private static string SafeFileName(string name)
+    public static string SafeFileName(string name)
     {
         var clean = string.Concat((name ?? "").Trim().Where(c => !Path.GetInvalidFileNameChars().Contains(c)));
         if (string.IsNullOrWhiteSpace(clean)) clean = "Oynatma Listesi";
@@ -125,6 +125,8 @@ public static class PlaylistManagerService
             pl.UpdatedUtc = DateTime.UtcNow;
             var oldPath = Path.Combine(PlaylistsDir, safeOld + ".json");
             var newPath = Path.Combine(PlaylistsDir, safeNew + ".json");
+            if (File.Exists(newPath) && !string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
+                return false;
             File.WriteAllText(newPath, JsonSerializer.Serialize(pl, JsonOpts), Encoding.UTF8);
             if (File.Exists(oldPath) && !string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase))
                 File.Delete(oldPath);
