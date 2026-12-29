@@ -73,15 +73,25 @@ public sealed class BookReaderStoreData
     public bool MangaRtl { get; set; } = false;
     public bool CoverPageOffset { get; set; } = false;
     public bool AutoCropMargins { get; set; } = false;
-    public string EyeCareFilter { get; set; } = "none"; // "none" | "sepia" | "dim" | "amber"
-    public string NovelTheme { get; set; } = "espresso"; // "espresso" | "paper" | "sepia" | "cinema"
+    public string EyeCareFilter { get; set; } = "none"; // "none" | "sepia" | "dim" | "amber" | "nightwarm"
+    public string NovelTheme { get; set; } = "espresso"; // "espresso" | "paper" | "sepia" | "parchment" | "cinema" | "midnight" | "forest" | "nord"
+    public string AccentColor { get; set; } = "#C86D44";
     public string NovelFontFamily { get; set; } = "Georgia";
     public double NovelFontSize { get; set; } = 17.5;
     public double NovelLineHeight { get; set; } = 1.72;
+    public double NovelParagraphSpacing { get; set; } = 0.78;
     public double NovelMaxWidth { get; set; } = 740;
+    public double NovelPagePadding { get; set; } = 28;
     public bool NovelJustify { get; set; } = true;
+    public bool NovelFirstLineIndent { get; set; } = false;
+    public string NovelFontWeight { get; set; } = "normal"; // "normal" | "medium"
     public string ImageFitMode { get; set; } = "width"; // "width" | "contain" | "original"
-    public int WebtoonPageGap { get; set; } = 0; // 0 (seamless) or 10
+    public int WebtoonPageGap { get; set; } = 0; // 0, 6, 12, 20
+    public bool ImagePageBorder { get; set; } = false;
+    public bool ShowReadingStats { get; set; } = true;
+    public bool ReadingRulerEnabled { get; set; } = false;
+    public bool BionicReadingEnabled { get; set; } = false;
+    public Dictionary<string, List<string>> CustomShelves { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public int PagesReadToday { get; set; }
     public int ReadingSecondsToday { get; set; }
     public int TotalPagesRead { get; set; }
@@ -438,7 +448,7 @@ public static class BookReaderEngine
     public static readonly HashSet<string> ArchiveExts = new(StringComparer.OrdinalIgnoreCase)
         { ".cbz", ".zip" };
     public static readonly HashSet<string> TextExts = new(StringComparer.OrdinalIgnoreCase)
-        { ".txt" };
+        { ".txt", ".md", ".fb2" };
     public static readonly HashSet<string> PdfExts = new(StringComparer.OrdinalIgnoreCase)
         { ".pdf" };
     public static readonly HashSet<string> EpubExts = new(StringComparer.OrdinalIgnoreCase)
@@ -689,7 +699,10 @@ public static class BookReaderEngine
                 if (TextExts.Contains(ext))
                 {
                     var raw = await ReadTextSmartEncodingAsync(path, ct).ConfigureAwait(false);
-                    return new BookChapterSession(path, false, false, true, RepairMojibake(raw), []);
+                    string formatted = ext.Equals(".fb2", StringComparison.OrdinalIgnoreCase)
+                        ? ExtractFb2Text(raw)
+                        : (ext.Equals(".md", StringComparison.OrdinalIgnoreCase) ? FormatMarkdownAsNovel(raw) : RepairMojibake(raw));
+                    return new BookChapterSession(path, false, false, true, formatted, []);
                 }
                 if (ArchiveExts.Contains(ext))
                 {
@@ -1198,4 +1211,54 @@ public static class BookReaderEngine
     }
 
     public static string ExtractEpubPlainText(string epubPath) => ExtractEpubWithToc(epubPath).Text;
+
+    private static string ExtractFb2Text(string xmlRaw)
+    {
+        try
+        {
+            var doc = XDocument.Parse(xmlRaw);
+            var body = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "body") ?? doc.Root;
+            if (body == null) return RepairMojibake(xmlRaw);
+            var sb = new StringBuilder();
+            foreach (var el in body.Descendants())
+            {
+                var ln = el.Name.LocalName;
+                if (ln == "title")
+                {
+                    var t = string.Join(" ", el.Descendants().Where(x => x.Name.LocalName == "p").Select(x => x.Value.Trim())).Trim();
+                    if (!string.IsNullOrWhiteSpace(t))
+                        sb.AppendLine($"────  {RepairMojibake(t)}  ────").AppendLine();
+                }
+                else if (ln == "p" && el.Parent?.Name.LocalName != "title")
+                {
+                    var txt = el.Value.Trim();
+                    if (!string.IsNullOrWhiteSpace(txt))
+                        sb.AppendLine(RepairMojibake(txt)).AppendLine();
+                }
+            }
+            return sb.Length > 0 ? sb.ToString() : RepairMojibake(xmlRaw);
+        }
+        catch { return RepairMojibake(xmlRaw); }
+    }
+
+    private static string FormatMarkdownAsNovel(string mdRaw)
+    {
+        var lines = mdRaw.Replace("\r\n", "\n").Split('\n');
+        var sb = new StringBuilder();
+        foreach (var raw in lines)
+        {
+            var t = raw.Trim();
+            if (string.IsNullOrEmpty(t)) { sb.AppendLine(); continue; }
+            if (t.StartsWith('#'))
+            {
+                var heading = t.TrimStart('#', ' ');
+                sb.AppendLine().AppendLine($"────  {RepairMojibake(heading)}  ────").AppendLine();
+                continue;
+            }
+            t = Regex.Replace(t, @"\[([^\]]+)\]\([^)]+\)", "$1");
+            t = t.Replace("**", "").Replace("__", "");
+            sb.AppendLine(RepairMojibake(t));
+        }
+        return sb.ToString();
+    }
 }

@@ -63,6 +63,14 @@ public sealed class ResumeDbService
                     );
                     """;
                 cmd.ExecuteNonQuery();
+                // Safe schema migration: add play_count column for Smart Playlists if not present
+                try
+                {
+                    using var alt = conn.CreateCommand();
+                    alt.CommandText = "ALTER TABLE playback_history ADD COLUMN play_count INTEGER NOT NULL DEFAULT 1;";
+                    alt.ExecuteNonQuery();
+                }
+                catch { }
                 _schemaReady = true;
             }
         }
@@ -278,6 +286,70 @@ public sealed class ResumeDbService
             }
         }
         catch { }
+    }
+
+    public void IncrementPlayCount(string filePath, string title, long durationMs = 0)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        EnsureSchema();
+        try
+        {
+            var norm = NormalizeKey(filePath);
+            lock (_lock)
+            {
+                using var conn = new SqliteConnection(_connStr);
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    INSERT INTO playback_history (file_path, title, position_ms, duration_ms, updated_utc, play_count)
+                    VALUES ($p, $t, 0, $dur, $u, 1)
+                    ON CONFLICT(file_path) DO UPDATE SET
+                        title = excluded.title,
+                        updated_utc = excluded.updated_utc,
+                        play_count = COALESCE(playback_history.play_count, 0) + 1;
+                    """;
+                cmd.Parameters.AddWithValue("$p", norm);
+                cmd.Parameters.AddWithValue("$t", string.IsNullOrWhiteSpace(title) ? Path.GetFileName(filePath) : title);
+                cmd.Parameters.AddWithValue("$dur", Math.Max(0, durationMs));
+                cmd.Parameters.AddWithValue("$u", DateTime.UtcNow.ToString("O"));
+                cmd.ExecuteNonQuery();
+            }
+        }
+        catch { }
+    }
+
+    public List<PlaylistEntry> GetSmartPlaylist(string kind, int limit = 40)
+    {
+        var list = new List<PlaylistEntry>();
+        EnsureSchema();
+        try
+        {
+            lock (_lock)
+            {
+                using var conn = new SqliteConnection(_connStr);
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = kind switch
+                {
+                    "most_played" => "SELECT file_path, title, duration_ms FROM playback_history ORDER BY COALESCE(play_count,1) DESC, updated_utc DESC LIMIT $lim;",
+                    "hires" => "SELECT file_path, title, duration_ms FROM playback_history WHERE LOWER(file_path) LIKE '%.flac' OR LOWER(file_path) LIKE '%.wav' OR LOWER(file_path) LIKE '%.opus' OR LOWER(file_path) LIKE '%.alac' ORDER BY updated_utc DESC LIMIT $lim;",
+                    "short" => "SELECT file_path, title, duration_ms FROM playback_history WHERE duration_ms > 0 AND duration_ms <= 600000 ORDER BY updated_utc DESC LIMIT $lim;",
+                    _ => "SELECT file_path, title, duration_ms FROM playback_history ORDER BY updated_utc DESC LIMIT $lim;"
+                };
+                cmd.Parameters.AddWithValue("$lim", Math.Max(limit * 3, 60));
+                using var r = cmd.ExecuteReader();
+                while (r.Read() && list.Count < limit)
+                {
+                    var fp = r.GetString(0);
+                    if (!File.Exists(fp)) continue;
+                    long durMs = r.GetInt64(2);
+                    string durTxt = durMs > 0 ? TimeSpan.FromMilliseconds(durMs).ToString(durMs >= 3600000 ? @"h\:mm\:ss" : @"mm\:ss") : "";
+                    list.Add(new PlaylistEntry { Source = fp, Title = r.GetString(1), IsStream = false, DurationText = durTxt });
+                }
+            }
+        }
+        catch { }
+        return list;
     }
 
     private static string NormalizeKey(string path)

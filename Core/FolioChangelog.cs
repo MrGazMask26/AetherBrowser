@@ -15,6 +15,12 @@ public static class FolioChangelog
 {
     public static readonly IReadOnlyList<FolioReleaseEntry> Entries =
     [
+        new("2.37.0", "2026-12-29", "Folio Pro — 3 Sekmeli Stüdyo, Bionic Okuma, Okuma Cetveli, Özel Raflar & OPDS",
+        [
+            new("YENİ", "3 sekmeli yenilenmiş Aa Stüdyosu: 8 tema (4×2 mini kağıt kartları), 6 dairesel canlı vurgu rengi, 8 yazı tipi, paragraf/kenar boşluğu, ilk satır girintisi, yazı kalınlığı, 4 kademeli sayfa boşluğu ve sayfa çerçevesi."),
+            new("YENİ", "Okuma Cetveli (imleci takip eden odak şeridi), Bionic Okuma (hızlı okuma için kalın kelime başları) ve kullanıcı tanımlı Özel Kitaplık Rafları (+ Raf)."),
+            new("YENİ", "Dahili OPDS Katalog Tarayıcı (Standard Ebooks, Project Gutenberg, yerel Calibre/Kavita) ve .md (Markdown) + .fb2 (FictionBook) format desteği.")
+        ]),
         new("2.36.6", "2026-12-29", "2. Tur Tasarım & Okuyucu Denetimi (16 Düzeltme)",
         [
             new("TASARIM", "Uzun EPUB İçindekiler (TOC) ve vurgu menülerine kaydırma çubuğu eklendi; Yama Günlüğü ve vitrin yıldız butonlarındaki beyaz Aero hover bozulması ile Pamuk/Sepya kontrastları düzeltildi."),

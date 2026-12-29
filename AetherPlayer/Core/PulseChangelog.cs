@@ -16,6 +16,12 @@ public static class PulseChangelog
 {
     public static readonly IReadOnlyList<PulseReleaseEntry> Entries =
     [
+        new("1.4.0", "2026-12-29", "Pulse v1.4.0 — AppBar WindowShade, Görünüm Stüdyosu, Storyboard & Akıllı Listeler",
+        [
+            new("YENİ", "Windows AppBar (SHAppBarMessage) destekli WindowShade: Üst/Alt/Sol/Sağ şeride geçince diğer pencerelerin çalışma alanı otomatik ayarlanır — başlık ve sürükleme çubukları asla şerit altında kalmaz!"),
+            new("YENİ", "4 sekmeli Görünüm & Özelleştirme Stüdyosu: 8 Sinema Teması, 8 dairesel vurgu rengi, 3 zaman çizelgesi stili, 3 kontrol çubuğu düzeni, cam opaklığı, albüm kapağı şekli ve 7 HUD görünürlük anahtarı."),
+            new("YENİ", "4×4 Sahne Önizleme Izgarası (Storyboard + PNG özet kartı), Akıllı Çalma Listeleri (En Çok Dinlenenler / Son Çalınanlar / Hi-Res FLAC / Kısa Parçalar), ReplayGain ses normalizasyonu, Yadif Deinterlace ve piksel-merkezli önizleme balonu.")
+        ]),
         new("1.3.15", "2026-12-29", "2. Tur Tasarım & Oynatıcı Denetimi (17 Düzeltme)",
         [
             new("TASARIM", "Tüm uygulama genelinde koyu Obsidian ToolTip ve ContextMenu ayırıcıları eklendi; WindowShade yatay/dikey şerit ve Müzik Sahnesi küçük/yüksek DPI ekranlarda artık taşmıyor."),

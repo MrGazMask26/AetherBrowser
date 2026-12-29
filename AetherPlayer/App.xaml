@@ -146,7 +146,7 @@
                                                                        VerticalAlignment="Top"
                                                                        HorizontalAlignment="Stretch"
                                                                        Height="{Binding ActualHeight, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                                       Fill="{StaticResource CinemaTrackGradientVertTopDown}"/>
+                                                                       Fill="{DynamicResource CinemaTrackGradientVertTopDown}"/>
                                                         </Grid>
                                                     </Grid>
                                                     <ControlTemplate.Triggers>
@@ -229,7 +229,7 @@
                                                                        HorizontalAlignment="Left"
                                                                        VerticalAlignment="Stretch"
                                                                        Width="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Slider}}"
-                                                                       Fill="{StaticResource CinemaTrackGradient}"/>
+                                                                       Fill="{DynamicResource CinemaTrackGradient}"/>
                                                         </Grid>
                                                     </Grid>
                                                     <ControlTemplate.Triggers>

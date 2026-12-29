@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.36.6";
+    public const string CurrentReleaseId = "2.37.0";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.36.6", "2026-12-29", "2. Tur Derin Hata & Tasarım Denetimi (45 Yeni Düzeltme)", "Güncel",
+        new("2.37.0", "2026-12-29", "Aether Ekosistem v2.37.0 — Pro Özelleştirme Stüdyoları, AppBar WindowShade, OPDS, Bionic & RSS", "Güncel",
+        [
+            "Aether Browser Pro: Sayfa bağlantılı Markdown Hızlı Notlar & reklamsız RSS/Atom Akışı Okuyucu, Arc tarzı Arşivlenen Sekmeler çekmecesi (pasif sekmeleri tek tıkla arşivle/geri getir) ve Vivaldi tarzı Hazır Komut Zincirleri (Makrolar) eklendi (Ctrl+K).",
+            "Aether Folio Pro: 3 sekmeli yeni Aa Stüdyosu (8 tema, 6 dairesel canlı vurgu rengi, 8 font, paragraf/kenar boşluğu, girinti, kalınlık, sayfa çerçevesi), Okuma Cetveli, Bionic Okuma, Özel Kitaplık Rafları (+ Raf), dahili OPDS Katalog tarayıcı (Standard Ebooks / Gutenberg / Calibre) ve .md / .fb2 desteği eklendi.",
+            "Aether Pulse v1.4.0: Windows AppBar (SHAppBarMessage) destekli WindowShade (diğer pencerelerin başlık çubukları artık şerit altında kalmaz!), 4 sekmeli Görünüm & Özelleştirme Stüdyosu (8 tema, 8 vurgu rengi, 3 kontrol çubuğu düzeni, cam opaklığı, albüm kapağı şekli), 4×4 Sahne Önizleme Izgarası (Storyboard + PNG özet kartı), Akıllı Çalma Listeleri, ReplayGain ses normalizasyonu, Deinterlace ve piksel-merkezli önizleme balonu eklendi."
+        ]),
+        new("2.36.6", "2026-12-29", "2. Tur Derin Hata & Tasarım Denetimi (45 Yeni Düzeltme)", "Önceki",
         [
             "Aether Browser (12 Düzeltme): Yeni sekme açıldığında adres çubuğu anında odaklanır (yazmaya hazır); canlı video duvar kağıdı adres çubuğu odaklandığında artık donmaz; ffmpeg/yt-dlp indirme pipe kilitlenmeleri, JumpList --settings/--new-tab, 5 canlı arayüz ayarı, TabAccentLine, Shift+Tık çalışma alanı filtresi ve Medya Merkezi hata korumaları giderildi.",
             "Aether Folio (16 Düzeltme): Uzun EPUB içindekiler listesi için kaydırılabilir menü, ortak klasördeki tekil EPUB/PDF kitapların vitrinde görünmesi, Çift Sayfa %100 tamamlama, Tam Ekran Odak Modu geçişi, Pamuk/Sepya tema kontrastı, Panel Büyüteç kapanma ve kapak önbelleği eklendi.",

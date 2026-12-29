@@ -86,6 +86,8 @@ public partial class MainWindow : Window
     private string? _pendingSubtitlePath;
     private DateTime _lastSaveUtc = DateTime.MinValue;
     private StudioWindow? _studioWin;
+    private AppearanceWindow? _appearanceWin;
+    private StoryboardWindow? _storyboardWin;
     private ShortcutsWindow? _shortcutsWin;
     private SubtitleSearchWindow? _subSearchWin;
     private WatchTogetherWindow? _watchWin;
@@ -404,6 +406,7 @@ public partial class MainWindow : Window
         Win11Dwm.ForceBlackHwndTree(this);
         LoadPulseBrandIcons();
         ApplySubtitleStyle();
+        ApplyAppearancePreferences();
         if (PresentationSource.FromVisual(this) is HwndSource src)
             src.AddHook(WndProc);
         PulseVersionBtn.Content = "v" + PlayerUpdateService.GetInstalledVersion();
@@ -686,6 +689,7 @@ public partial class MainWindow : Window
         _currentFilePath = System.IO.Path.GetFullPath(filePath);
         _currentMediaSource = _currentFilePath;
         _isCurrentStream = false;
+        App.ResumeDb.IncrementPlayCount(_currentFilePath, customTitle ?? System.IO.Path.GetFileNameWithoutExtension(_currentFilePath));
         _hasLoadedMedia = true;
         _lastResolvedMediaUrl = "";
         _lastResolvedAudioSlaveUrl = null;
@@ -752,7 +756,7 @@ public partial class MainWindow : Window
         // Resume from explicit start or SQLite saved timestamp (audio tracks start from 0 unless explicit)
         _pendingStartMs = explicitStartSec > 0
             ? (long)(explicitStartSec * 1000)
-            : (isAudio ? 0 : App.ResumeDb.GetSavedPositionMs(_currentFilePath));
+            : (App.Settings.Data.AutoResumePlayback && !isAudio ? App.ResumeDb.GetSavedPositionMs(_currentFilePath) : 0);
         _pendingSubtitlePath = subtitlePath;
 
         bool needColorFilter = HasActiveColorAdjustments();
@@ -760,6 +764,16 @@ public partial class MainWindow : Window
 
         _currentMedia?.Dispose();
         _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+        if (App.Settings.Data.NormalizeAudio)
+        {
+            _currentMedia.AddOption(":audio-filter=normvol");
+            _currentMedia.AddOption(":norm-max-level=2.0");
+        }
+        if (!_isAudioMode && App.Settings.Data.VideoDeinterlace)
+        {
+            _currentMedia.AddOption(":deinterlace=1");
+            _currentMedia.AddOption(":deinterlace-mode=yadif");
+        }
         if (needColorFilter)
         {
             _currentMedia.AddOption(":avcodec-hw=none");
@@ -2115,6 +2129,11 @@ public partial class MainWindow : Window
         });
         Add("🌐 Online Liste Çek (YouTube / SoundCloud / URL)...", PullOnlinePlaylistDialog);
         menu.Items.Add(new Separator());
+        Add("⭐ Akıllı Liste: En Çok Dinlenenler", () => LoadSmartPlaylist("most_played", "⭐ En Çok Dinlenenler"));
+        Add("🕐 Akıllı Liste: Son İzlenen / Dinlenenler", () => LoadSmartPlaylist("recent", "🕐 Son Çalınanlar"));
+        Add("💎 Akıllı Liste: Hi-Res / FLAC Arşivi", () => LoadSmartPlaylist("hires", "💎 Hi-Res / FLAC"));
+        Add("⚡ Akıllı Liste: Kısa Parçalar (<10 dk)", () => LoadSmartPlaylist("short", "⚡ Kısa Parçalar"));
+        menu.Items.Add(new Separator());
         Add("✨ Yeni Boş Liste Oluştur...", () => PlaylistNewBtn_Click(this, new RoutedEventArgs()));
         Add("📤 Seçili Listeyi .m3u8 Olarak Dışa Aktar...", () => ExportPlaylistByName(_viewedPlaylistName));
         _isMenuOpen = true;
@@ -2432,6 +2451,7 @@ public partial class MainWindow : Window
 
     private bool IsAnyToolWindowOpen() =>
         (_studioWin?.IsVisible == true) ||
+        (_appearanceWin?.IsVisible == true) ||
         (_shortcutsWin?.IsVisible == true) ||
         (_subSearchWin?.IsVisible == true) ||
         (_watchWin?.IsVisible == true) ||
@@ -2439,6 +2459,7 @@ public partial class MainWindow : Window
 
     private bool IsAnyToolWindowActive() =>
         (_studioWin?.IsActive == true) ||
+        (_appearanceWin?.IsActive == true) ||
         (_shortcutsWin?.IsActive == true) ||
         (_subSearchWin?.IsActive == true) ||
         (_watchWin?.IsActive == true) ||
@@ -2446,6 +2467,7 @@ public partial class MainWindow : Window
 
     private bool IsCursorOverAnyToolWindow() =>
         Win11Dwm.IsCursorInsideWindow(_studioWin) ||
+        Win11Dwm.IsCursorInsideWindow(_appearanceWin) ||
         Win11Dwm.IsCursorInsideWindow(_shortcutsWin) ||
         Win11Dwm.IsCursorInsideWindow(_subSearchWin) ||
         Win11Dwm.IsCursorInsideWindow(_watchWin) ||
@@ -2455,6 +2477,7 @@ public partial class MainWindow : Window
     {
         bool top = IsTopmostMode;
         try { if (_studioWin != null) _studioWin.Topmost = top; } catch { }
+        try { if (_appearanceWin != null) _appearanceWin.Topmost = top; } catch { }
         try { if (_shortcutsWin != null) _shortcutsWin.Topmost = top; } catch { }
         try { if (_subSearchWin != null) _subSearchWin.Topmost = top; } catch { }
         try { if (_watchWin != null) _watchWin.Topmost = top; } catch { }
@@ -2463,7 +2486,7 @@ public partial class MainWindow : Window
 
     private void EnsureOverlayAboveVideo()
     {
-        Win11Dwm.EnsureOverlayZOrder(this, GetOverlayHostWindow(), _studioWin, _shortcutsWin, _subSearchWin, _watchWin, _changelogWin);
+        Win11Dwm.EnsureOverlayZOrder(this, GetOverlayHostWindow(), _studioWin, _appearanceWin, _shortcutsWin, _subSearchWin, _watchWin, _changelogWin);
     }
 
     private void AnimateBars(bool show)
@@ -2527,6 +2550,7 @@ public partial class MainWindow : Window
 
     private void ShowCenterOsd(string icon, string label = "")
     {
+        if (!App.Settings.Data.ShowCenterOsd) return;
         CenterOsdIcon.Text = icon;
         CenterOsdLabel.Text = label;
         CenterOsdLabel.Visibility = string.IsNullOrEmpty(label) ? Visibility.Collapsed : Visibility.Visible;
@@ -2552,7 +2576,7 @@ public partial class MainWindow : Window
         else if (_isFullscreen) EnsureOverlayAboveVideo();
         if (Cursor != Cursors.Arrow) Cursor = Cursors.Arrow;
         _hideControlsTimer.Stop();
-        if (_mp?.IsPlaying == true && !MusicModeOverlay.IsVisible && !WelcomeOverlay.IsVisible)
+        if (App.Settings.Data.AutoHideSeconds > 0.1 && _mp?.IsPlaying == true && !MusicModeOverlay.IsVisible && !WelcomeOverlay.IsVisible)
             _hideControlsTimer.Start();
     }
 
@@ -2952,11 +2976,13 @@ public partial class MainWindow : Window
 
         // 5. Araçlar (Tools) — Classic Pro Tools Menu!
         var mTools = new MenuItem { Header = "🛠  Araçlar (Tools)" };
+        AddTo(mTools, "🎨  Görünüm & Özelleştirme Stüdyosu", () => AppearanceBtn_Click(this, new RoutedEventArgs()));
         AddTo(mTools, "🎛  Ses & Görüntü Stüdyosu (E)", () => StudioBtn_Click(this, new RoutedEventArgs()));
         AddTo(mTools, "⌨  Kısayollar & Fare Ayarları (Ctrl+K)", () => ShortcutsBtn_Click(this, new RoutedEventArgs()));
         mTools.Items.Add(new Separator());
         AddTo(mTools, "✂  A-B Aralığını Klip (MP4) Kaydet (Ctrl+E)", () => _ = ExportAbClipAsync(false), enabled: _hasLoadedMedia && !_isAudioMode);
         AddTo(mTools, "🎞  A-B Aralığını GIF Olarak Kaydet", () => _ = ExportAbClipAsync(true), enabled: _hasLoadedMedia && !_isAudioMode);
+        AddTo(mTools, "🎞  Sahne Önizleme Izgarası (4×4 Storyboard)", OpenStoryboardWindow, enabled: _hasLoadedMedia && !_isAudioMode && !string.IsNullOrEmpty(_currentFilePath));
         AddTo(mTools, "🔖  Sahne Yer İmi Ekle (Ctrl+B)", () => AddBookmarkBtn_Click(this, new RoutedEventArgs()), enabled: _hasLoadedMedia);
         mTools.Items.Add(new Separator());
         var mSleep = new MenuItem { Header = "⏰  Uyku Zamanlayıcısı" };
@@ -3041,19 +3067,26 @@ public partial class MainWindow : Window
         bool isNarrow = w < 450;
 
         // 1. BottomBar margins, padding, compact time row & zero-clip button budget
+        var cfg = App.Settings.Data;
+        bool isDocked = string.Equals(cfg.ControlBarStyle, "docked", StringComparison.OrdinalIgnoreCase);
+        bool isCompactBar = string.Equals(cfg.ControlBarStyle, "compact", StringComparison.OrdinalIgnoreCase);
+        int rad = Math.Clamp(cfg.CornerStyleRadius, 4, 26);
+
         if (isFull)
         {
-            BottomBar.Margin = new Thickness(26, 0, 26, 18);
-            BottomBar.Padding = new Thickness(18, 12, 18, 11);
+            BottomBar.Margin = isDocked ? new Thickness(0) : (isCompactBar ? new Thickness(64, 0, 64, 12) : new Thickness(26, 0, 26, 18));
+            BottomBar.Padding = isCompactBar ? new Thickness(14, 7, 14, 7) : new Thickness(18, 12, 18, 11);
+            BottomBar.CornerRadius = isDocked ? new CornerRadius(0) : new CornerRadius(rad);
             CompactTimeRow.Visibility = Visibility.Collapsed;
             TimeText.Visibility = Visibility.Visible;
-            VolPctText.Visibility = Visibility.Visible;
+            VolPctText.Visibility = cfg.ShowVolumePercent ? Visibility.Visible : Visibility.Collapsed;
             VolumeSlider.Width = 92;
         }
         else if (isMedium)
         {
-            BottomBar.Margin = new Thickness(14, 0, 14, 12);
-            BottomBar.Padding = new Thickness(14, 10, 14, 9);
+            BottomBar.Margin = isDocked ? new Thickness(0) : new Thickness(14, 0, 14, 12);
+            BottomBar.Padding = isCompactBar ? new Thickness(11, 7, 11, 7) : new Thickness(14, 10, 14, 9);
+            BottomBar.CornerRadius = isDocked ? new CornerRadius(0) : new CornerRadius(Math.Min(rad, 16));
             CompactTimeRow.Visibility = Visibility.Collapsed;
             TimeText.Visibility = Visibility.Visible;
             VolPctText.Visibility = Visibility.Collapsed;
@@ -3061,8 +3094,9 @@ public partial class MainWindow : Window
         }
         else if (isMiniWidth)
         {
-            BottomBar.Margin = new Thickness(10, 0, 10, 8);
+            BottomBar.Margin = isDocked ? new Thickness(0) : new Thickness(10, 0, 10, 8);
             BottomBar.Padding = new Thickness(10, 7, 10, 7);
+            BottomBar.CornerRadius = isDocked ? new CornerRadius(0) : new CornerRadius(Math.Min(rad, 14));
             CompactTimeRow.Visibility = Visibility.Visible;
             TimeText.Visibility = Visibility.Collapsed;
             VolPctText.Visibility = Visibility.Collapsed;
@@ -3070,8 +3104,9 @@ public partial class MainWindow : Window
         }
         else // Sidebar / Narrow (330..449px) — mathematically guaranteed < 280px inner width!
         {
-            BottomBar.Margin = new Thickness(8, 0, 8, 8);
+            BottomBar.Margin = isDocked ? new Thickness(0) : new Thickness(8, 0, 8, 8);
             BottomBar.Padding = new Thickness(9, 7, 9, 7);
+            BottomBar.CornerRadius = isDocked ? new CornerRadius(0) : new CornerRadius(Math.Min(rad, 12));
             CompactTimeRow.Visibility = Visibility.Visible;
             TimeText.Visibility = Visibility.Collapsed;
             VolPctText.Visibility = Visibility.Collapsed;
@@ -3093,27 +3128,28 @@ public partial class MainWindow : Window
         SubtitleBtn.Width = iconW;
         OpenBtn.Width = iconW;
 
-        // Secondary buttons collapse cleanly into MoreMenuBtn (⋯) at smaller widths
-        var fullOnlyVis = isFull ? Visibility.Visible : Visibility.Collapsed;
-        SpeedBtn.Visibility = fullOnlyVis;
-        AbLoopBtn.Visibility = fullOnlyVis;
-        SnapBtn.Visibility = fullOnlyVis;
-        ShortcutsBtn.Visibility = fullOnlyVis;
-        UrlBtn.Visibility = fullOnlyVis;
-        WatchTogetherBtn.Visibility = fullOnlyVis;
-        SleepBtn.Visibility = fullOnlyVis;
-        BookmarkBtn.Visibility = fullOnlyVis;
+        // Secondary buttons collapse cleanly into MoreMenuBtn (⋯) at smaller widths or when hidden in Appearance Studio
+        var botExtraVis = (isFull && cfg.ShowBottomExtraTools) ? Visibility.Visible : Visibility.Collapsed;
+        var topQuickVis = (isFull && cfg.ShowTopQuickTools) ? Visibility.Visible : Visibility.Collapsed;
+        SpeedBtn.Visibility = botExtraVis;
+        AbLoopBtn.Visibility = botExtraVis;
+        SnapBtn.Visibility = botExtraVis;
+        ShortcutsBtn.Visibility = botExtraVis;
+        UrlBtn.Visibility = topQuickVis;
+        WatchTogetherBtn.Visibility = topQuickVis;
+        SleepBtn.Visibility = topQuickVis;
+        BookmarkBtn.Visibility = topQuickVis;
 
         // Keep Open / AudioTrack / Subtitle visible when there is room, and always reachable via (⋯)
         OpenBtn.Visibility = (isFull || isMedium) ? Visibility.Visible : Visibility.Collapsed;
         AudioTrackBtn.Visibility = (isFull || isMedium || (isMiniWidth && !_isAudioMode)) ? Visibility.Visible : Visibility.Collapsed;
         SubtitleBtn.Visibility = (isFull || isMedium || (isMiniWidth && !_isAudioMode)) ? Visibility.Visible : Visibility.Collapsed;
 
-        // Hide MediaInfoBadge & VersionBadge on narrow top bars so TitleText stays readable
+        // Hide MediaInfoBadge & VersionBadge on narrow top bars or when hidden in Appearance Studio
         if (MediaInfoBadge != null && _hasLoadedMedia)
-            MediaInfoBadge.Visibility = w >= 480 && !string.IsNullOrEmpty(MediaInfoText.Text) ? Visibility.Visible : Visibility.Collapsed;
+            MediaInfoBadge.Visibility = (cfg.ShowMediaBadges && w >= 480 && !string.IsNullOrEmpty(MediaInfoText.Text)) ? Visibility.Visible : Visibility.Collapsed;
         if (PulseVersionBtn != null)
-            PulseVersionBtn.Visibility = w >= 580 ? Visibility.Visible : Visibility.Collapsed;
+            PulseVersionBtn.Visibility = (cfg.ShowMediaBadges && w >= 580) ? Visibility.Visible : Visibility.Collapsed;
 
         // 2. Highlight active Mini / Sidebar mode buttons in TopBar
         var activeFg = new SolidColorBrush(Color.FromRgb(192, 132, 252));
@@ -3164,7 +3200,7 @@ public partial class MainWindow : Window
             {
                 MusicMiniCard.Visibility = Visibility.Collapsed;
                 MusicFullStage.Visibility = Visibility.Visible;
-                bool showQuickBar = w >= 680 && h >= 540;
+                bool showQuickBar = cfg.ShowMusicQuickBar && w >= 680 && h >= 540;
                 MusicQuickBar.Visibility = showQuickBar ? Visibility.Visible : Visibility.Collapsed;
                 MusicFullStage.Margin = showQuickBar
                     ? new Thickness(20, 46, 20, 148)
@@ -3572,6 +3608,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private double _lastHoverOverlayX;
+
+    private void PositionHoverPreview(double overlayX, double bottomOffset, bool hasThumbVisible)
+    {
+        // Keep Margin.Left = 0 ALWAYS so Measure().DesiredSize.Width is never polluted by previous horizontal offset!
+        HoverPreviewBorder.Margin = new Thickness(0, 0, 0, bottomOffset);
+        HoverPreviewBorder.Visibility = Visibility.Visible;
+        HoverPreviewBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double previewWidth = HoverPreviewBorder.DesiredSize.Width > 0
+            ? HoverPreviewBorder.DesiredSize.Width
+            : (hasThumbVisible ? 216 : 56);
+        double maxLeft = Math.Max(10, OverlayRoot.ActualWidth - previewWidth - 10);
+        double leftX = Math.Clamp(overlayX - (previewWidth / 2.0), 10, maxLeft);
+        HoverPreviewTranslate.X = leftX;
+    }
+
     private async void SeekSlider_MouseMove(object sender, MouseEventArgs e)
     {
         if (_mp == null || _mp.Length <= 0 || !_hasLoadedMedia) return;
@@ -3595,6 +3647,12 @@ public partial class MainWindow : Window
             if (SeekSlider.IsMouseCaptured) SeekSlider.ReleaseMouseCapture();
         }
 
+        if (!App.Settings.Data.ShowHoverPreview)
+        {
+            HoverPreviewBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         HoverPreviewTime.Text = FormatTime((long)(sec * 1000));
         bool showThumb = _thumbService.IsAvailable && !string.IsNullOrEmpty(_currentFilePath) && !_isAudioMode;
         if (!showThumb)
@@ -3606,13 +3664,9 @@ public partial class MainWindow : Window
         HoverPreviewTime.Margin = hasThumbVisible ? new Thickness(0, 4, 0, 1) : new Thickness(0);
 
         double overlayX = e.GetPosition(OverlayRoot).X;
-        HoverPreviewBorder.Visibility = Visibility.Visible;
-        HoverPreviewBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double previewWidth = HoverPreviewBorder.DesiredSize.Width > 0 ? HoverPreviewBorder.DesiredSize.Width : (hasThumbVisible ? 216 : 56);
+        _lastHoverOverlayX = overlayX;
         double bottomOffset = (BottomBar.ActualHeight > 0 ? BottomBar.ActualHeight : 76) + BottomBar.Margin.Bottom + 8;
-        double leftX = Math.Clamp(overlayX - (previewWidth / 2.0), 10,
-            Math.Max(10, OverlayRoot.ActualWidth - previewWidth - 10));
-        HoverPreviewBorder.Margin = new Thickness(leftX, 0, 0, bottomOffset);
+        PositionHoverPreview(overlayX, bottomOffset, hasThumbVisible);
 
         if (showThumb)
         {
@@ -3625,11 +3679,8 @@ public partial class MainWindow : Window
                 HoverPreviewBorder.Padding = new Thickness(5);
                 HoverPreviewBorder.CornerRadius = new CornerRadius(10);
                 HoverPreviewTime.Margin = new Thickness(0, 4, 0, 1);
-                HoverPreviewBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                double thumbW = HoverPreviewBorder.DesiredSize.Width > 0 ? HoverPreviewBorder.DesiredSize.Width : 216;
-                double thumbLeft = Math.Clamp(overlayX - (thumbW / 2.0), 10,
-                    Math.Max(10, OverlayRoot.ActualWidth - thumbW - 10));
-                HoverPreviewBorder.Margin = new Thickness(thumbLeft, 0, 0, bottomOffset);
+                double curBottomOffset = (BottomBar.ActualHeight > 0 ? BottomBar.ActualHeight : 76) + BottomBar.Margin.Bottom + 8;
+                PositionHoverPreview(_lastHoverOverlayX, curBottomOffset, hasThumbVisible: true);
             }
         }
     }
@@ -3951,6 +4002,16 @@ public partial class MainWindow : Window
             else if (!string.IsNullOrEmpty(_currentFilePath) && File.Exists(_currentFilePath))
             {
                 _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+        if (App.Settings.Data.NormalizeAudio)
+        {
+            _currentMedia.AddOption(":audio-filter=normvol");
+            _currentMedia.AddOption(":norm-max-level=2.0");
+        }
+        if (!_isAudioMode && App.Settings.Data.VideoDeinterlace)
+        {
+            _currentMedia.AddOption(":deinterlace=1");
+            _currentMedia.AddOption(":deinterlace-mode=yadif");
+        }
             }
             else return;
 
@@ -4043,6 +4104,227 @@ public partial class MainWindow : Window
                 EnsureOverlayAboveVideo();
             });
         };
+    }
+
+    private void OpenStoryboardWindow()
+    {
+        if (_mp == null || string.IsNullOrEmpty(_currentFilePath) || !File.Exists(_currentFilePath))
+        {
+            ShowOsd("🎞 Sahne ızgarası için yerel video açık olmalı");
+            return;
+        }
+        if (string.IsNullOrEmpty(_thumbService.FfmpegPath))
+        {
+            ShowOsd("⚠ Sahne ızgarası için ffmpeg bulunamadı");
+            return;
+        }
+        if (_storyboardWin != null && _storyboardWin.IsVisible)
+        {
+            _storyboardWin.Topmost = IsTopmostMode;
+            _storyboardWin.Activate();
+            return;
+        }
+        _storyboardWin = new StoryboardWindow(this, _thumbService.FfmpegPath, _currentFilePath, _currentDisplayTitle, _mp.Length, ms =>
+        {
+            if (_mp == null) return;
+            _mp.Time = ms;
+            ShowOsd($"🎞 Sahneye atlandı: {FormatTime(ms)}");
+            BroadcastSyncIfActive("seek");
+        });
+        AttachToolWindowLifecycle(_storyboardWin, () => _storyboardWin = null);
+        _storyboardWin.Show();
+        EnsureOverlayAboveVideo();
+    }
+
+    private void LoadSmartPlaylist(string kind, string label)
+    {
+        var items = App.ResumeDb.GetSmartPlaylist(kind);
+        if (items.Count == 0)
+        {
+            ShowOsd($"ℹ '{label}' için henüz yeterli geçmiş yok.");
+            return;
+        }
+        _playlist.Clear();
+        _playlist.AddRange(items);
+        _activePlaylistName = label;
+        _viewedPlaylistName = "";
+        RefreshPlaylistUi();
+        UpdateMusicQueueBadge();
+        PlaylistDrawer.Visibility = Visibility.Visible;
+        UpdateResponsiveLayout();
+        ShowOsd($"{label} yüklendi ({items.Count} parça)");
+    }
+
+    private void AppearanceBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_appearanceWin != null && _appearanceWin.IsVisible)
+        {
+            _appearanceWin.Topmost = IsTopmostMode;
+            _appearanceWin.Activate();
+            EnsureOverlayAboveVideo();
+            return;
+        }
+        _appearanceWin = new AppearanceWindow(this, ApplyAppearancePreferences, ResetAppearanceDefaults);
+        AttachToolWindowLifecycle(_appearanceWin, () => _appearanceWin = null);
+        _appearanceWin.Show();
+        EnsureOverlayAboveVideo();
+    }
+
+    private void ResetAppearanceDefaults()
+    {
+        var d = App.Settings.Data;
+        d.ThemeKey = "obsidian";
+        d.AccentHex = "#8B5CF6";
+        d.SeekBarStyle = "gradient";
+        d.ControlBarStyle = "floating";
+        d.HudOpacity = 0.89;
+        d.CornerStyleRadius = 18;
+        d.AutoHideSeconds = 3.0;
+        d.ShowTopQuickTools = true;
+        d.ShowBottomExtraTools = true;
+        d.ShowVolumePercent = true;
+        d.ShowMediaBadges = true;
+        d.ShowCenterOsd = true;
+        d.ShowHoverPreview = true;
+        d.ShowRemainingTime = false;
+        d.MusicBgStyle = "glow";
+        d.AlbumArtShape = "rounded";
+        d.ShowMusicQuickBar = true;
+        d.ShowShadeVisualizer = true;
+        d.AutoResumePlayback = true;
+        d.AutoPlayNextEpisode = true;
+        d.MaxVolumeBoost = 200;
+        App.Settings.Save();
+        ApplyAppearancePreferences();
+        ShowOsd("🎨 Görünüm ayarları varsayılanlara sıfırlandı");
+    }
+
+    private void ApplyAppearancePreferences()
+    {
+        var d = App.Settings.Data;
+        var theme = AppearanceWindow.GetTheme(d.ThemeKey);
+        Color ParseCol(string hex, Color fb) { try { return (Color)ColorConverter.ConvertFromString(hex); } catch { return fb; } }
+
+        var surfCol = ParseCol(theme.SurfaceHex, Color.FromRgb(9, 9, 13));
+        var barCol = ParseCol(theme.BarHex, Color.FromRgb(12, 13, 20));
+        var accCol = ParseCol(string.IsNullOrWhiteSpace(d.AccentHex) ? theme.AccentHex : d.AccentHex, Color.FromRgb(139, 92, 246));
+        var accBright = Color.FromRgb(
+            (byte)Math.Min(255, accCol.R + 48),
+            (byte)Math.Min(255, accCol.G + 44),
+            (byte)Math.Min(255, accCol.B + 48));
+        var accDeep = Color.FromRgb(
+            (byte)Math.Max(0, accCol.R - 26),
+            (byte)Math.Max(0, accCol.G - 26),
+            (byte)Math.Max(0, accCol.B - 26));
+
+        // 1. Live Seek Bar Track Gradients (Horizontal + Vertical + WindowShade)
+        LinearGradientBrush MakeTrackGrad(Point p0, Point p1)
+        {
+            var g = new LinearGradientBrush { StartPoint = p0, EndPoint = p1 };
+            if (string.Equals(d.SeekBarStyle, "solid", StringComparison.OrdinalIgnoreCase))
+            {
+                g.GradientStops.Add(new GradientStop(accCol, 0));
+                g.GradientStops.Add(new GradientStop(accCol, 1));
+            }
+            else if (string.Equals(d.SeekBarStyle, "neon", StringComparison.OrdinalIgnoreCase))
+            {
+                g.GradientStops.Add(new GradientStop(Color.FromRgb(6, 182, 212), 0));
+                g.GradientStops.Add(new GradientStop(accCol, 0.5));
+                g.GradientStops.Add(new GradientStop(Color.FromRgb(236, 72, 153), 1));
+            }
+            else
+            {
+                g.GradientStops.Add(new GradientStop(accDeep, 0));
+                g.GradientStops.Add(new GradientStop(accCol, 0.55));
+                g.GradientStops.Add(new GradientStop(accBright, 1));
+            }
+            g.Freeze();
+            return g;
+        }
+        Application.Current.Resources["CinemaTrackGradient"] = MakeTrackGrad(new Point(0, 0), new Point(1, 0));
+        Application.Current.Resources["CinemaTrackGradientVert"] = MakeTrackGrad(new Point(0, 1), new Point(0, 0));
+        Application.Current.Resources["CinemaTrackGradientVertTopDown"] = MakeTrackGrad(new Point(0, 0), new Point(0, 1));
+
+        // 2. HUD Glass Opacity & Theme Surface Colors
+        byte hudAlpha = (byte)Math.Clamp(Math.Round(Math.Clamp(d.HudOpacity, 0.55, 1.0) * 255), 140, 255);
+        BottomBar.Background = new SolidColorBrush(Color.FromArgb(hudAlpha, barCol.R, barCol.G, barCol.B));
+        PlaylistDrawer.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(250, hudAlpha + 10), barCol.R, barCol.G, barCol.B));
+        WindowShadeOverlay.Background = new SolidColorBrush(Color.FromArgb((byte)Math.Min(252, hudAlpha + 14), barCol.R, barCol.G, barCol.B));
+        WindowShadeOverlay.BorderBrush = new SolidColorBrush(Color.FromArgb(80, accBright.R, accBright.G, accBright.B));
+        HoverPreviewBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(85, accBright.R, accBright.G, accBright.B));
+
+        // 3. Accent-Tinted Controls & Welcome Screen
+        var accSoftBg = new SolidColorBrush(Color.FromArgb(62, accCol.R, accCol.G, accCol.B));
+        var accBrightBrush = new SolidColorBrush(accBright);
+        PlayPauseBtn.Background = accSoftBg;
+        ShadeHPlayBtn.Background = accSoftBg;
+        ShadeVPlayBtn.Background = accSoftBg;
+        ShadeHTimeText.Foreground = accBrightBrush;
+        ShadeVCurTimeText.Foreground = accBrightBrush;
+        ShadeHEdgeBtn.Foreground = accBrightBrush;
+        ShadeHEdgeBtn.Background = new SolidColorBrush(Color.FromArgb(40, accCol.R, accCol.G, accCol.B));
+        ShadeVEdgeBtn.Foreground = accBrightBrush;
+        ShadeVEdgeBtn.Background = new SolidColorBrush(Color.FromArgb(40, accCol.R, accCol.G, accCol.B));
+        if (VolumeSlider.Value <= 100) VolumeSlider.Foreground = accBrightBrush;
+        if (ShadeHVolSlider.Value <= 100) ShadeHVolSlider.Foreground = accBrightBrush;
+        if (ShadeVVolSlider.Value <= 100) ShadeVVolSlider.Foreground = accBrightBrush;
+
+        WelcomeOverlay.Background = new SolidColorBrush(Color.FromArgb(250, surfCol.R, surfCol.G, surfCol.B));
+        WelcomeGlow1.Fill = new RadialGradientBrush(accCol, Color.FromArgb(0, accCol.R, accCol.G, accCol.B));
+        WelcomeDropRect.Stroke = new SolidColorBrush(Color.FromArgb(70, accBright.R, accBright.G, accBright.B));
+        WelcomeIconBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(120, accBright.R, accBright.G, accBright.B));
+        WelcomeOpenBtn.Background = accSoftBg;
+        WelcomeOpenBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(150, accBright.R, accBright.G, accBright.B));
+        RecentHeaderText.Foreground = accBrightBrush;
+
+        // 4. Music Stage Background & Album Art Shape
+        if (string.Equals(d.MusicBgStyle, "oled", StringComparison.OrdinalIgnoreCase))
+        {
+            MusicModeOverlay.Background = Brushes.Black;
+            MusicGlowOrb.Visibility = Visibility.Collapsed;
+        }
+        else if (string.Equals(d.MusicBgStyle, "gradient", StringComparison.OrdinalIgnoreCase))
+        {
+            MusicModeOverlay.Background = new LinearGradientBrush(
+                Color.FromArgb(250, accDeep.R, accDeep.G, accDeep.B),
+                Color.FromArgb(252, surfCol.R, surfCol.G, surfCol.B), 90);
+            MusicGlowOrb.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            MusicModeOverlay.Background = new SolidColorBrush(Color.FromArgb(250, surfCol.R, surfCol.G, surfCol.B));
+            MusicGlowOrb.Visibility = Visibility.Visible;
+            MusicGlowOrb.Fill = new RadialGradientBrush(accCol, Color.FromArgb(0, accCol.R, accCol.G, accCol.B));
+        }
+
+        double artRad = d.AlbumArtShape switch
+        {
+            "sharp" => 6,
+            "circle" => 110,
+            _ => 20
+        };
+        MusicCoverFrame.CornerRadius = new CornerRadius(artRad);
+        MusicCoverArtLayer.CornerRadius = new CornerRadius(Math.Max(4, artRad - 2));
+        MusicCoverFrame.BorderBrush = new SolidColorBrush(Color.FromArgb(95, accBright.R, accBright.G, accBright.B));
+
+        // 5. WindowShade Visualizer visibility, Auto-Hide Interval, Remaining Time, Volume Boost Limit
+        var vizVis = d.ShowShadeVisualizer ? Visibility.Visible : Visibility.Collapsed;
+        if (ShadeHVizPanel.Parent is FrameworkElement hVizWrap) hVizWrap.Visibility = vizVis;
+        if (ShadeVVizPanel.Parent is FrameworkElement vVizWrap) vVizWrap.Visibility = vizVis;
+
+        if (d.AutoHideSeconds > 0.1)
+            _hideControlsTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(d.AutoHideSeconds, 1.0, 10.0));
+        else
+            _hideControlsTimer.Stop();
+
+        _showRemainingTime = d.ShowRemainingTime;
+        double maxVol = Math.Clamp(d.MaxVolumeBoost, 100, 200);
+        VolumeSlider.Maximum = maxVol;
+        ShadeHVolSlider.Maximum = maxVol;
+        ShadeVVolSlider.Maximum = maxVol;
+        if (VolumeSlider.Value > maxVol) VolumeSlider.Value = maxVol;
+
+        UpdateResponsiveLayout();
     }
 
     private void StudioBtn_Click(object sender, RoutedEventArgs e)
@@ -4377,7 +4659,17 @@ public partial class MainWindow : Window
             ShadeVRepeatBtn.Visibility = shortVis;
         }
 
-        if (edge == "top")
+        // Register native Windows AppBar so maximized & normal windows NEVER get their title bars trapped under WindowShade!
+        double stripThickness = isHorizontal ? 46 : 58;
+        var reserved = AppBarService.RegisterOrUpdate(this, edge, stripThickness);
+        if (reserved.HasValue)
+        {
+            Left = reserved.Value.Left;
+            Top = reserved.Value.Top;
+            Width = reserved.Value.Width;
+            Height = reserved.Value.Height;
+        }
+        else if (edge == "top")
         {
             Left = work.Left;
             Top = work.Top;
@@ -4446,6 +4738,7 @@ public partial class MainWindow : Window
     {
         if (!_isWindowShade) return;
         _isWindowShade = false;
+        AppBarService.Unregister();
 
         WindowShadeOverlay.Visibility = Visibility.Collapsed;
         _barsVisible = false;
@@ -4931,7 +5224,10 @@ public partial class MainWindow : Window
         SaveCurrentPosition();
         App.Settings.Save();
         _thumbService.ClearCache();
+        AppBarService.Unregister();
         try { _studioWin?.Close(); } catch { }
+        try { _appearanceWin?.Close(); } catch { }
+        try { _storyboardWin?.Close(); } catch { }
         try { _shortcutsWin?.Close(); } catch { }
         try { _subSearchWin?.Close(); } catch { }
         try { _watchWin?.Close(); } catch { }
@@ -4998,6 +5294,16 @@ public partial class MainWindow : Window
 
         _currentMedia?.Dispose();
         _currentMedia = new Media(_libVlc, new Uri(_currentFilePath));
+        if (App.Settings.Data.NormalizeAudio)
+        {
+            _currentMedia.AddOption(":audio-filter=normvol");
+            _currentMedia.AddOption(":norm-max-level=2.0");
+        }
+        if (!_isAudioMode && App.Settings.Data.VideoDeinterlace)
+        {
+            _currentMedia.AddOption(":deinterlace=1");
+            _currentMedia.AddOption(":deinterlace-mode=yadif");
+        }
         if (_videoRotationDeg != 0 && _colorFilterPipelineActive)
         {
             _currentMedia.AddOption(":avcodec-hw=none");

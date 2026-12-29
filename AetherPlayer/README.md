@@ -2,7 +2,7 @@
 
 Aether Pulse, Windows icin .NET 9 WPF, LibVLC ve LibVLCSharp tabanli ses/video oynaticisidir. Kaynak kodu `AetherPlayer.csproj` ile uygulamayi derler; `AetherPlayerSetup.cs` bu projeden bilerek haric tutulmustur ve ayri kurulum paketi olusturmaz.
 
-Kaynak surumu: `1.3.15`.
+Kaynak surumu: `1.4.0`.
 
 ## Gereksinimler ve derleme
 

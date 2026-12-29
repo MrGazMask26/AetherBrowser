@@ -8210,6 +8210,73 @@ public partial class MainWindow : Window
             SwitchToTab(realIdx);
     }
 
+    private void OpenNotesAndRssWindow(bool startOnRss = false)
+    {
+        OpenOrFocusWindow(() => new NotesAndRssWindow(
+            this,
+            () => ActiveTab?.CurrentUrl ?? "",
+            () => ActiveTab?.CurrentTitle ?? "",
+            url => AddNewTab(url, switchTo: true),
+            startOnRss: startOnRss));
+    }
+
+    private void OpenArchivedTabsWindow()
+    {
+        OpenOrFocusWindow(() => new ArchivedTabsWindow(
+            this,
+            url => AddNewTab(url, switchTo: true),
+            ArchiveInactiveTabsNow));
+    }
+
+    private int ArchiveInactiveTabsNow()
+    {
+        var active = ActiveTab;
+        var toArchive = _tabs
+            .Where(t => !ReferenceEquals(t, active) && !t.IsPinned && t.WorkspaceId == _activeWorkspaceId &&
+                        !string.IsNullOrWhiteSpace(t.CurrentUrl) && t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (toArchive.Count == 0) return 0;
+
+        BrowserProArchiveStore.AddRange(toArchive.Select(t => new ArchivedTabRecord
+        {
+            Title = t.CurrentTitle,
+            Url = t.CurrentUrl,
+            ArchivedUtc = DateTime.UtcNow
+        }));
+
+        foreach (var t in toArchive)
+        {
+            int idx = _tabs.IndexOf(t);
+            if (idx >= 0) CloseTab(idx);
+        }
+        ShowQuickToast($"📦 {toArchive.Count} pasif sekme arşivlendi");
+        return toArchive.Count;
+    }
+
+    private void OpenCommandChainsWindow()
+    {
+        OpenOrFocusWindow(() => new CommandChainsWindow(this, ExecuteProCommandChain));
+    }
+
+    private void ExecuteProCommandChain(CommandChainDef chain)
+    {
+        foreach (var step in chain.Steps)
+        {
+            switch (step)
+            {
+                case "sleep_others": SleepAllBackgroundTabs(); break;
+                case "archive_inactive": ArchiveInactiveTabsNow(); break;
+                case "compact_on": if (!App.Settings.Data.AutoHideTopChrome) ToggleCompactMode(); break;
+                case "compact_off": if (App.Settings.Data.AutoHideTopChrome) ToggleCompactMode(); break;
+                case "zoom_110": SetActiveTabZoom(1.1); break;
+                case "zoom_100": SetActiveTabZoom(1.0); break;
+                case "reader_mode": if (ActiveTab != null) _ = ActiveTab.ToggleReaderModeAsync(); break;
+                case "open_notes": OpenNotesAndRssWindow(startOnRss: false); break;
+            }
+        }
+        ShowQuickToast($"⚡ {chain.Name} çalıştırıldı");
+    }
+
     private void TabSearchBtn_Click(object sender, RoutedEventArgs e) => OpenCommandPalette();
 
     private void OpenCommandPalette()
@@ -8291,6 +8358,10 @@ public partial class MainWindow : Window
             var chain = ch;
             items.Add(new PaletteItem("⛓", $"Komut Zinciri: {chain.Name}", "Çoklu makro aksiyon", "action", () => RunCommandChain(chain)));
         }
+        items.Add(new PaletteItem("📝", "Hızlı Notlar (Sayfa Bağlantılı Markdown)", "Not al, kaynak bağlantısı ekle ve .md dışa aktar", "action", () => OpenNotesAndRssWindow(startOnRss: false)));
+        items.Add(new PaletteItem("📰", "RSS & Haber Akışı Okuyucu", "Reklamsız RSS / Atom / YouTube besleme takibi", "action", () => OpenNotesAndRssWindow(startOnRss: true)));
+        items.Add(new PaletteItem("📦", "Arşivlenen Sekmeler (Otomatik Sekme Arşivi)", "Pasif sekmeleri arşive taşı ve tek tıkla geri getir", "action", OpenArchivedTabsWindow));
+        items.Add(new PaletteItem("⚡", "Hazır Komut Zincirleri (Makrolar)", "Derin Odak, Temiz Çalışma Alanı, Hızlı Okuma & Not", "action", OpenCommandChainsWindow));
         items.Add(new PaletteItem("⚙", "Estetik Özelleştirme & Ayarlar", "Ctrl+,", "action", OpenSettingsTab));
 
         foreach (var bm in App.Settings.Data.Bookmarks)

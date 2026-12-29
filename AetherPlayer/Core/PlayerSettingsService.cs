@@ -30,6 +30,33 @@ public sealed class PlayerSettingsData
     public double SidebarWidth { get; set; } = 384;
     public string WindowShadeEdge { get; set; } = "top"; // top | bottom | left | right
     public string LastSeenVersion { get; set; } = "";
+
+    // ── Rich Appearance & Customization Settings (Live-Applied) ──
+    public string ThemeKey { get; set; } = "obsidian";          // obsidian | midnight | crimson | emerald | amber | cyber | sakura | mono
+    public string AccentHex { get; set; } = "#8B5CF6";          // primary accent hex
+    public string SeekBarStyle { get; set; } = "gradient";      // gradient | solid | neon
+    public string ControlBarStyle { get; set; } = "floating";   // floating | docked | compact
+    public double HudOpacity { get; set; } = 0.89;              // 0.55 .. 1.00
+    public int CornerStyleRadius { get; set; } = 18;            // 6 | 18 | 24
+    public double AutoHideSeconds { get; set; } = 3.0;          // 1.5 | 3.0 | 5.0 | 0 (never)
+    public bool ShowTopQuickTools { get; set; } = true;
+    public bool ShowBottomExtraTools { get; set; } = true;
+    public bool ShowVolumePercent { get; set; } = true;
+    public bool ShowMediaBadges { get; set; } = true;
+    public bool ShowCenterOsd { get; set; } = true;
+    public bool ShowHoverPreview { get; set; } = true;
+    public bool ShowRemainingTime { get; set; } = false;
+    public string MusicBgStyle { get; set; } = "glow";          // glow | oled | gradient
+    public string AlbumArtShape { get; set; } = "rounded";      // rounded | sharp | circle
+    public bool ShowMusicQuickBar { get; set; } = true;
+    public bool ShowShadeVisualizer { get; set; } = true;
+    public bool AutoResumePlayback { get; set; } = true;
+    public bool AutoPlayNextEpisode { get; set; } = true;
+    public int MaxVolumeBoost { get; set; } = 200;              // 100 | 150 | 200
+    public bool NormalizeAudio { get; set; } = false;           // ReplayGain / loudness normalizer
+    public bool VideoDeinterlace { get; set; } = false;
+    public double VideoSharpen { get; set; } = 0.0;             // 0.0 .. 1.0
+
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> DisabledShortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
