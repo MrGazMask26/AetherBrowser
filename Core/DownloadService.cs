@@ -239,37 +239,12 @@ public class DownloadService
         return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"m\:ss");
     }
 
-    public static string? FindTool(string exeName)
-    {
-        var appDir = AppContext.BaseDirectory;
-        var local = Path.Combine(appDir, "bin", exeName);
-        if (File.Exists(local)) return local;
-
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            var cand = Path.Combine(dir.Trim(), exeName);
-            if (File.Exists(cand)) return cand;
-        }
-        var winget = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft", "WinGet", "Links", exeName);
-        if (File.Exists(winget)) return winget;
-
-        var v1Venv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".gemini", "antigravity", "scratch", "media_browser", ".venv", "Scripts", exeName);
-        if (File.Exists(v1Venv)) return v1Venv;
-
-        return null;
-    }
+    public static string? FindTool(string exeName) => MediaToolsManager.FindTool(exeName);
 
     public static (string Exe, string PrefixArgs)? FindYtDlp()
     {
         var exe = FindTool("yt-dlp.exe");
-        if (exe != null) return (exe, "");
-        var v1Py = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".gemini", "antigravity", "scratch", "media_browser", ".venv", "Scripts", "python.exe");
-        if (File.Exists(v1Py)) return (v1Py, "-m yt_dlp");
-        return null;
+        return exe != null ? (exe, "") : null;
     }
 
     private static string BuildNodeArgs()
@@ -284,7 +259,12 @@ public class DownloadService
     public async Task<VideoProbeResult> ProbeVideoAsync(string url)
     {
         var ytdlp = FindYtDlp();
-        if (ytdlp == null) return new(false, "yt-dlp bulunamadı", "", "yt-dlp yüklü değil.");
+        if (ytdlp == null)
+        {
+            var bootstrapped = await MediaToolsManager.EnsureYtDlpAsync(msg => Log("INFO", msg));
+            if (bootstrapped != null) ytdlp = (bootstrapped, "");
+        }
+        if (ytdlp == null) return new(false, "yt-dlp bulunamadı", "", "yt-dlp indirilemedi. İnternet bağlantısını kontrol edin.");
 
         return await Task.Run(() =>
         {
@@ -388,15 +368,20 @@ public class DownloadService
         string? quality = null,
         bool? downloadSubs = null,
         bool isSearchQuery = false,
-        string? customSubfolder = null)
+        string? customSubfolder = null,
+        string? containerFormat = null,
+        string? clipRange = null,
+        bool allowPlaylist = false)
     {
-        var title = SanitizeName(rawTitle, audioOnly ? "Sarki" : "Video");
-        var baseDir = audioOnly ? App.Settings.Data.DirMusic : App.Settings.Data.DirVideos;
+        var fmtClean = (containerFormat ?? (audioOnly ? "mp3" : "mp4")).Trim().ToLowerInvariant();
+        bool effectiveAudioOnly = audioOnly || fmtClean is "mp3" or "m4a" or "flac" or "opus" or "wav";
+        var title = SanitizeName(rawTitle, effectiveAudioOnly ? "Sarki" : "Video");
+        var baseDir = effectiveAudioOnly ? App.Settings.Data.DirMusic : App.Settings.Data.DirVideos;
         var destDir = string.IsNullOrWhiteSpace(customSubfolder) ? baseDir : Path.Combine(baseDir, SanitizeName(customSubfolder, "Liste"));
         if (string.IsNullOrWhiteSpace(customSubfolder))
         {
             var picked = PromptDownloadDirIfAsked(destDir, title);
-            if (picked == null) return new DownloadItem { Title = title, Kind = audioOnly ? "MP3" : "Video", Status = "İptal edildi.", IsDone = true };
+            if (picked == null) return new DownloadItem { Title = title, Kind = fmtClean.ToUpperInvariant(), Status = "İptal edildi.", IsDone = true };
             destDir = picked;
         }
         Directory.CreateDirectory(destDir);
@@ -404,25 +389,111 @@ public class DownloadService
         var q = string.IsNullOrWhiteSpace(quality) ? App.Settings.Data.DefaultVideoQuality : quality;
         var subs = downloadSubs ?? App.Settings.Data.AutoDownloadSubtitles;
 
-        var item = new DownloadItem { Title = title, Kind = audioOnly ? "MP3" : "Video" };
+        var item = new DownloadItem { Title = title, Kind = fmtClean.ToUpperInvariant() };
         UiPost(() => Items.Insert(0, item));
 
-        _ = Task.Run(() => RunYtDlpAsync(item, url, title, referer, destDir, audioOnly, q, subs, isSearchQuery));
+        _ = Task.Run(() => RunYtDlpAsync(item, url, title, referer, destDir, effectiveAudioOnly, q, subs, isSearchQuery,
+            containerFormat: fmtClean, clipRange: clipRange, allowPlaylist: allowPlaylist));
+        return item;
+    }
+
+    public DownloadItem StartLocalMediaConvert(string inputPath, string targetFormat)
+    {
+        var fmt = (targetFormat ?? "mp3").Trim().ToLowerInvariant();
+        bool isAudio = fmt is "mp3" or "m4a" or "flac" or "opus" or "wav";
+        var baseName = Path.GetFileNameWithoutExtension(inputPath);
+        var destDir = isAudio ? App.Settings.Data.DirMusic : App.Settings.Data.DirVideos;
+        Directory.CreateDirectory(destDir);
+        var outPath = Path.Combine(destDir, $"{SanitizeName(baseName, "donusturulen")}_converted.{fmt}");
+        int n = 2;
+        while (File.Exists(outPath))
+            outPath = Path.Combine(destDir, $"{SanitizeName(baseName, "donusturulen")}_converted ({n++}).{fmt}");
+
+        var item = new DownloadItem { Title = $"{baseName} → {fmt.ToUpperInvariant()}", Kind = "FFmpeg", Status = "Hazırlanıyor..." };
+        UiPost(() => Items.Insert(0, item));
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var ffmpeg = FindTool("ffmpeg.exe") ?? await MediaToolsManager.EnsureFfmpegAsync(msg => { item.Status = msg; Log("INFO", msg); });
+                if (string.IsNullOrEmpty(ffmpeg))
+                {
+                    item.IsError = true;
+                    item.Status = "FFmpeg indirilemedi.";
+                    return;
+                }
+
+                item.Status = $"FFmpeg ile {fmt.ToUpperInvariant()} dönüştürülüyor...";
+                string extra = fmt switch
+                {
+                    "mp3" => "-vn -c:a libmp3lame -q:a 2",
+                    "m4a" => "-vn -c:a aac -b:a 192k",
+                    "flac" => "-vn -c:a flac",
+                    "opus" => "-vn -c:a libopus -b:a 160k",
+                    "wav" => "-vn -c:a pcm_s16le",
+                    "gif" => "-vf \"fps=12,scale=640:-1:flags=lanczos\"",
+                    "mkv" => "-c copy",
+                    "webm" => "-c:v libvpx-vp9 -crf 30 -b:v 0 -c:a libopus",
+                    _ => "-c:v libx264 -preset fast -crf 22 -c:a aac -b:a 192k -movflags +faststart"
+                };
+                var psi = new ProcessStartInfo(ffmpeg, $"-y -hide_banner -loglevel error -i \"{inputPath}\" {extra} \"{outPath}\"")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                using var proc = Process.Start(psi);
+                if (proc == null) { item.IsError = true; item.Status = "FFmpeg başlatılamadı."; return; }
+                var err = await proc.StandardError.ReadToEndAsync();
+                await proc.WaitForExitAsync();
+                if (proc.ExitCode == 0 && File.Exists(outPath))
+                {
+                    item.Percent = 100;
+                    item.IsDone = true;
+                    item.OutputPath = outPath;
+                    item.Status = $"✓ Dönüştürüldü ({FormatBytes(new FileInfo(outPath).Length)})";
+                    Log("INFO", $"Dönüştürme tamamlandı: {outPath}");
+                }
+                else
+                {
+                    item.IsError = true;
+                    item.Status = string.IsNullOrWhiteSpace(err) ? "Dönüştürme başarısız." : err.Trim().Split('\n')[0];
+                }
+            }
+            catch (Exception ex)
+            {
+                item.IsError = true;
+                item.Status = $"Hata: {ex.Message}";
+            }
+        });
         return item;
     }
 
     private async Task<bool> RunYtDlpAsync(
         DownloadItem item, string url, string title, string referer, string destDir,
         bool audioOnly, string quality, bool downloadSubs, bool isSearchQuery,
-        string? extraUserAgent = null, string? extraCookie = null)
+        string? extraUserAgent = null, string? extraCookie = null,
+        string? containerFormat = null, string? clipRange = null, bool allowPlaylist = false)
     {
         var ytdlp = FindYtDlp();
+        if (ytdlp == null)
+        {
+            item.Status = "yt-dlp otomatik indiriliyor...";
+            var bootstrapped = await MediaToolsManager.EnsureYtDlpAsync(msg => { item.Status = msg; Log("INFO", msg); });
+            if (bootstrapped != null) ytdlp = (bootstrapped, "");
+        }
         var ffmpeg = FindTool("ffmpeg.exe");
+        if (ffmpeg == null)
+        {
+            item.Status = "FFmpeg otomatik kuruluyor (ilk kez)...";
+            ffmpeg = await MediaToolsManager.EnsureFfmpegAsync(msg => { item.Status = msg; Log("INFO", msg); });
+        }
         if (ytdlp == null)
         {
             item.IsError = true;
-            item.Status = "yt-dlp bulunamadı.";
-            Log("ERROR", "yt-dlp bulunamadı.");
+            item.Status = "yt-dlp indirilemedi. İnternet bağlantısını kontrol edin.";
+            Log("ERROR", "yt-dlp bulunamadı ve indirilemedi.");
             return false;
         }
 
@@ -445,9 +516,13 @@ public class DownloadService
         if (!string.IsNullOrEmpty(ytdlp.Value.PrefixArgs))
             args.Append(ytdlp.Value.PrefixArgs).Append(' ');
 
-        args.Append($"--newline --no-playlist --concurrent-fragments {(isHls ? Math.Min(8, frags) : frags)} --retries 5 --fragment-retries 5 --file-access-retries 10 --socket-timeout 15 ");
+        args.Append($"--newline {(allowPlaylist ? "--yes-playlist" : "--no-playlist")} --concurrent-fragments {(isHls ? Math.Min(8, frags) : frags)} --retries 5 --fragment-retries 5 --file-access-retries 10 --socket-timeout 15 ");
         if (!isHls) args.Append("--http-chunk-size 10M ");
         args.Append(BuildNodeArgs());
+
+        var cleanClip = (clipRange ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(cleanClip) && cleanClip.Contains('-'))
+            args.Append($"--download-sections \"*{cleanClip.Replace("\"", "")}\" --force-keyframes-at-cuts ");
 
         if (!isYt && !string.IsNullOrEmpty(referer))
             args.Append($"--add-header \"Referer:{referer}\" ");
@@ -459,29 +534,35 @@ public class DownloadService
         if (ffmpeg != null)
             args.Append($"--ffmpeg-location \"{Path.GetDirectoryName(ffmpeg)}\" ");
 
-        var outTpl = Path.Combine(destDir, $"{prefix}.%(ext)s");
+        var fmtNorm = (containerFormat ?? (audioOnly ? "mp3" : "mp4")).Trim().ToLowerInvariant();
+        var outTpl = allowPlaylist
+            ? Path.Combine(destDir, "%(playlist_index,00)s - %(title).120s.%(ext)s")
+            : Path.Combine(destDir, $"{prefix}.%(ext)s");
         if (audioOnly)
         {
-            args.Append($"-f \"bestaudio[ext=m4a]/bestaudio/best\" -x --audio-format mp3 --audio-quality 2 --add-metadata -o \"{outTpl}\" \"{targetInput}\"");
+            var audioFmt = fmtNorm is "mp3" or "m4a" or "flac" or "opus" or "wav" ? fmtNorm : "mp3";
+            args.Append($"-f \"bestaudio/best\" -x --audio-format {audioFmt} --audio-quality 0 --add-metadata -o \"{outTpl}\" \"{targetInput}\"");
         }
         else
         {
+            var videoFmt = fmtNorm is "mp4" or "mkv" or "webm" ? fmtNorm : "mp4";
             var qNorm = (quality ?? "").Trim().TrimEnd('p', 'P');
             string fmt = qNorm switch
             {
-                "2160" => "bv*[height<=2160][ext=mp4]+ba[ext=m4a]/bv*[height<=2160]+ba/b[height<=2160][ext=mp4]/b[height<=2160]/bv*+ba/b",
-                "1080" => "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/bv*+ba/b",
-                "720" => "bv*[height<=720][ext=mp4]+ba[ext=m4a]/bv*[height<=720]+ba/b[height<=720][ext=mp4]/b[height<=720]/bv*+ba/b",
-                "480" => "bv*[height<=480][ext=mp4]+ba[ext=m4a]/bv*[height<=480]+ba/b[height<=480][ext=mp4]/b[height<=480]/bv*+ba/b",
-                "360" => "bv*[height<=360][ext=mp4]+ba[ext=m4a]/bv*[height<=360]+ba/b[height<=360][ext=mp4]/b[height<=360]/bv*+ba/b",
-                _ => "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b"
+                "2160" => "bv*[height<=2160]+ba/b[height<=2160]/bv*+ba/b",
+                "1440" => "bv*[height<=1440]+ba/b[height<=1440]/bv*+ba/b",
+                "1080" => "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+                "720" => "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+                "480" => "bv*[height<=480]+ba/b[height<=480]/bv*+ba/b",
+                "360" => "bv*[height<=360]+ba/b[height<=360]/bv*+ba/b",
+                _ => "bv*+ba/b"
             };
             if (downloadSubs)
             {
                 var langs = string.IsNullOrWhiteSpace(App.Settings.Data.SubtitleLangs) ? "tr,en" : App.Settings.Data.SubtitleLangs;
                 args.Append($"--embed-subs --write-auto-subs --sub-langs \"{langs}\" --sub-format vtt/srt ");
             }
-            args.Append($"-f \"{fmt}\" --merge-output-format mp4 --remux-video mp4 -o \"{outTpl}\" \"{targetInput}\"");
+            args.Append($"-f \"{fmt}\" --merge-output-format {videoFmt} --remux-video {videoFmt} -o \"{outTpl}\" \"{targetInput}\"");
         }
 
         Log("INFO", $"İndirme başladı: {prefix}");

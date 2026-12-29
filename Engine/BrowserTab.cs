@@ -1697,9 +1697,41 @@ public class BrowserTab : Grid
         if (c == null) return null;
         try
         {
-            var payload = fullPage
-                ? "{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true}"
-                : "{\"format\":\"png\",\"fromSurface\":true}";
+            if (!fullPage)
+            {
+                // Clean visible viewport capture — prevents tall vertical screenshots on YouTube/infinite-scroll pages
+                using var previewMs = new MemoryStream();
+                await c.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, previewMs);
+                previewMs.Position = 0;
+                var vbmp = new System.Windows.Media.Imaging.BitmapImage();
+                vbmp.BeginInit();
+                vbmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                vbmp.StreamSource = previewMs;
+                vbmp.EndInit();
+                vbmp.Freeze();
+                return vbmp;
+            }
+
+            // Full-page capture with safe max height guard (prevents giant 40,000px vertical strips on infinite pages)
+            string payload = "{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true}";
+            try
+            {
+                var metricsJson = await c.CallDevToolsProtocolMethodAsync("Page.getLayoutMetrics", "{}");
+                using var mDoc = JsonDocument.Parse(metricsJson);
+                if (mDoc.RootElement.TryGetProperty("cssContentSize", out var sz))
+                {
+                    double w = sz.TryGetProperty("width", out var wp) ? wp.GetDouble() : 1280;
+                    double h = sz.TryGetProperty("height", out var hp) ? hp.GetDouble() : 720;
+                    double clampedH = Math.Min(h, 12000);
+                    if (h > 12000 && w > 0)
+                    {
+                        var inv = System.Globalization.CultureInfo.InvariantCulture;
+                        payload = $"{{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true,\"clip\":{{\"x\":0,\"y\":0,\"width\":{w.ToString("0.##", inv)},\"height\":{clampedH.ToString("0.##", inv)},\"scale\":1}}}}";
+                    }
+                }
+            }
+            catch { }
+
             var resJson = await c.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", payload);
             using var doc = JsonDocument.Parse(resJson);
             if (!doc.RootElement.TryGetProperty("data", out var dp)) return null;
@@ -3727,7 +3759,14 @@ public class BrowserTab : Grid
             {
                 var link = t.LinkUri;
                 menu.Add(MakeSep());
-                var containerSub = env.CreateContextMenuItem("Bağlantıyı Konteynerde Aç", null, CoreWebView2ContextMenuItemKind.Submenu);
+                menu.Add(MakeCmd("➕ Bağlantıyı Yeni Sekmede Aç", () => NewTabRequested?.Invoke(this, link, true)));
+                menu.Add(MakeCmd("📑 Arka Plan Sekmesinde Aç", () => NewTabRequested?.Invoke(this, link, false)));
+                menu.Add(MakeCmd("🕵 Gizli Pencerede Aç", () => ContextActionRequested?.Invoke(this, "open_private", link)));
+                menu.Add(MakeCmd("◫ Bölünmüş Ekranda Aç", () => ContextActionRequested?.Invoke(this, "split", link)));
+                menu.Add(MakeCmd("👁 Hızlı Önizlemede Aç", () => PeekLinkRequested?.Invoke(this, link)));
+                menu.Add(MakeCmd("▶ Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", link)));
+                menu.Add(MakeCmd("⬇ Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", link)));
+                var containerSub = env.CreateContextMenuItem("📦 Bağlantıyı Konteynerde Aç", null, CoreWebView2ContextMenuItemKind.Submenu);
                 foreach (var cDef in App.Settings.Data.Containers)
                 {
                     var cn = cDef.Name;
@@ -3735,13 +3774,11 @@ public class BrowserTab : Grid
                         ContextActionRequested?.Invoke(this, "open_in_container|" + cn, link)));
                 }
                 menu.Add(containerSub);
-                menu.Add(MakeCmd("Bölünmüş Ekranda Aç", () => ContextActionRequested?.Invoke(this, "split", link)));
-                menu.Add(MakeCmd("Hızlı Önizlemede Aç", () => PeekLinkRequested?.Invoke(this, link)));
-                menu.Add(MakeCmd("Temiz Bağlantıyı Kopyala", () =>
+                menu.Add(MakeCmd("🧹 Temiz Bağlantıyı Kopyala", () =>
                 {
                     try { System.Windows.Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(link)); } catch { }
                 }));
-                menu.Add(MakeCmd("QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", link)));
+                menu.Add(MakeCmd("📱 QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", link)));
             }
 
             // 3. Contextual Image Actions
@@ -3749,35 +3786,47 @@ public class BrowserTab : Grid
             {
                 var imgUrl = t.SourceUri;
                 menu.Add(MakeSep());
-                menu.Add(MakeCmd("🖼 Görüntüyü Yeni Sekmede Aç", () =>
+                menu.Add(MakeCmd("🖼 Görseli Yeni Sekmede Aç", () =>
                     NewTabRequested?.Invoke(this, imgUrl, true)));
-                menu.Add(MakeCmd("Google Lens ile Ara", () =>
-                    NewTabRequested?.Invoke(this, "https://lens.google.com/uploadbyurl?url=" + Uri.EscapeDataString(imgUrl), true)));
-                menu.Add(MakeCmd("Görseli İndir", () => ContextActionRequested?.Invoke(this, "download_image", imgUrl)));
-                menu.Add(MakeCmd("Görsel Bağlantısını Kopyala", () =>
+                menu.Add(MakeCmd("📑 Görseli Arka Planda Aç", () =>
+                    NewTabRequested?.Invoke(this, imgUrl, false)));
+                menu.Add(MakeCmd("📋 Görseli Panoya Kopyala", () =>
+                    ContextActionRequested?.Invoke(this, "copy_image_data", imgUrl)));
+                menu.Add(MakeCmd("💾 Görseli İndir", () =>
+                    ContextActionRequested?.Invoke(this, "download_image", imgUrl)));
+                menu.Add(MakeCmd("🔗 Görsel Bağlantısını Kopyala", () =>
                 {
                     try { System.Windows.Clipboard.SetText(imgUrl); } catch { }
                 }));
+                menu.Add(MakeCmd("🔍 Google Lens ile Ara", () =>
+                    NewTabRequested?.Invoke(this, "https://lens.google.com/uploadbyurl?url=" + Uri.EscapeDataString(imgUrl), true)));
             }
 
             // 4. Contextual Video / Audio Actions
             if (t.Kind is CoreWebView2ContextMenuTargetKind.Video or CoreWebView2ContextMenuTargetKind.Audio)
             {
                 var mediaUrl = t.HasSourceUri && !string.IsNullOrWhiteSpace(t.SourceUri) ? t.SourceUri : "";
+                var targetForApps = !string.IsNullOrWhiteSpace(mediaUrl) && !mediaUrl.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)
+                    ? mediaUrl : CurrentUrl;
                 menu.Add(MakeSep());
+                if (!string.IsNullOrWhiteSpace(targetForApps))
+                {
+                    menu.Add(MakeCmd("▶ Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", targetForApps)));
+                    menu.Add(MakeCmd("⬇ Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", targetForApps)));
+                }
                 if (!string.IsNullOrWhiteSpace(mediaUrl))
                 {
                     menu.Add(MakeCmd("🎬 Medyayı Yeni Sekmede Aç", () =>
                         NewTabRequested?.Invoke(this, mediaUrl, true)));
-                    menu.Add(MakeCmd("Medya Bağlantısını Kopyala", () =>
+                    menu.Add(MakeCmd("🔗 Medya Bağlantısını Kopyala", () =>
                     {
                         try { System.Windows.Clipboard.SetText(mediaUrl); } catch { }
                     }));
                 }
                 if (t.Kind == CoreWebView2ContextMenuTargetKind.Video)
                 {
-                    menu.Add(MakeCmd("Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
-                    menu.Add(MakeCmd("Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+                    menu.Add(MakeCmd("⧉ Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
+                    menu.Add(MakeCmd("📸 Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
                 }
             }
 
@@ -3785,27 +3834,76 @@ public class BrowserTab : Grid
             menu.Add(MakeSep());
             var aetherSub = env.CreateContextMenuItem("Aether Araçları", null, CoreWebView2ContextMenuItemKind.Submenu);
             var ch = aetherSub.Children;
-            ch.Add(MakeCmd("Okuyucu Modu (F9)", () => _ = ToggleReaderModeAsync()));
-            ch.Add(MakeCmd("Sayfayı Çevir", () => ContextActionRequested?.Invoke(this, "translate_page", "")));
-            ch.Add(MakeCmd("Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
-            ch.Add(MakeCmd("Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+            ch.Add(MakeCmd("🖼 Görseli Yeni Sekmede Aç (CSS / Overlay)", () => _ = OpenImageAtPointInNewTabAsync(args.Location.X, args.Location.Y)));
+            ch.Add(MakeCmd("▶ Bu Sayfayı Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", CurrentUrl)));
+            ch.Add(MakeCmd("⬇ Bu Sayfayı Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", CurrentUrl)));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("Tam Sayfa Ekran Görüntüsü", () => ContextActionRequested?.Invoke(this, "full_screenshot", "")));
-            ch.Add(MakeCmd("Ekran Alıntısı ve Çizim", () => ContextActionRequested?.Invoke(this, "snip", "")));
-            ch.Add(MakeCmd("Çevrimdışı Kaydet (.mhtml)", () => ContextActionRequested?.Invoke(this, "save_offline", "")));
+            ch.Add(MakeCmd("📸 Ekran Görüntüsü (Görünür Alan)", () => ContextActionRequested?.Invoke(this, "viewport_screenshot", "")));
+            ch.Add(MakeCmd("📜 Tam Sayfa Ekran Görüntüsü", () => ContextActionRequested?.Invoke(this, "full_screenshot", "")));
+            ch.Add(MakeCmd("✂ Ekran Alıntısı ve Çizim", () => ContextActionRequested?.Invoke(this, "snip", "")));
+            ch.Add(MakeCmd("📸 Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("Site Profili (Zoom, Ses, İzinler)", () => ContextActionRequested?.Invoke(this, "site_profile", "")));
-            ch.Add(MakeCmd("Karanlık Modu Zorla", () => ContextActionRequested?.Invoke(this, "force_dark", "")));
-            ch.Add(MakeCmd("Site Verilerini Temizle", () => _ = BurnCurrentSiteDataAsync()));
+            ch.Add(MakeCmd("📖 Okuyucu Modu (F9)", () => _ = ToggleReaderModeAsync()));
+            ch.Add(MakeCmd("🌐 Sayfayı Çevir", () => ContextActionRequested?.Invoke(this, "translate_page", "")));
+            ch.Add(MakeCmd("⧉ Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
+            ch.Add(MakeCmd("↻ Önbelleksiz Yenile (Hard Reload)", () => _ = SafeCore?.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}")));
+            ch.Add(MakeCmd("📄 Sayfa Kaynağını Görüntüle", () => NewTabRequested?.Invoke(this, "view-source:" + CurrentUrl, true)));
+            ch.Add(MakeCmd("🛠 Öğeyi İncele (DevTools)", () => OpenDevTools()));
+            ch.Add(MakeCmd("💾 Çevrimdışı Kaydet (.mhtml)", () => ContextActionRequested?.Invoke(this, "save_offline", "")));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("Pano Geçmişi (Ctrl+Shift+V)", () => ContextActionRequested?.Invoke(this, "clipboard_history", "")));
-            ch.Add(MakeCmd("Görev Yöneticisi (Shift+Esc)", () => ContextActionRequested?.Invoke(this, "task_manager", "")));
-            ch.Add(MakeCmd("QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", CurrentUrl)));
-            ch.Add(MakeCmd("Temiz Sayfa Bağlantısını Kopyala", () =>
+            ch.Add(MakeCmd("⚙ Site Profili (Zoom, Ses, İzinler)", () => ContextActionRequested?.Invoke(this, "site_profile", "")));
+            ch.Add(MakeCmd("🌙 Karanlık Modu Zorla", () => ContextActionRequested?.Invoke(this, "force_dark", "")));
+            ch.Add(MakeCmd("🧹 Site Verilerini Temizle", () => _ = BurnCurrentSiteDataAsync()));
+            ch.Add(MakeSep());
+            ch.Add(MakeCmd("📋 Pano Geçmişi (Ctrl+Shift+V)", () => ContextActionRequested?.Invoke(this, "clipboard_history", "")));
+            ch.Add(MakeCmd("📊 Görev Yöneticisi (Shift+Esc)", () => ContextActionRequested?.Invoke(this, "task_manager", "")));
+            ch.Add(MakeCmd("📱 QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", CurrentUrl)));
+            ch.Add(MakeCmd("🧹 Temiz Sayfa Bağlantısını Kopyala", () =>
             {
                 try { System.Windows.Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(CurrentUrl)); } catch { }
             }));
             menu.Add(aetherSub);
+        }
+        catch { }
+    }
+
+    private async Task OpenImageAtPointInNewTabAsync(int x, int y)
+    {
+        var core = SafeCore;
+        if (core == null) return;
+        try
+        {
+            string js = $$"""
+                (() => {
+                  const dpr = window.devicePixelRatio || 1;
+                  const pts = [[{{x}}, {{y}}], [Math.round({{x}}/dpr), Math.round({{y}}/dpr)]];
+                  const extractBg = (el) => {
+                    const bg = getComputedStyle(el).backgroundImage || '';
+                    const m = bg.match(/url\(["']?(https?:\/\/[^"')]+|data:image\/[^"')]+)["']?\)/i);
+                    return m ? m[1] : '';
+                  };
+                  for (const [px, py] of pts) {
+                    const stack = document.elementsFromPoint ? document.elementsFromPoint(px, py) : [];
+                    for (const el of stack) {
+                      if (!el) continue;
+                      if (el.tagName === 'IMG' && (el.currentSrc || el.src)) return el.currentSrc || el.src;
+                      const bg = extractBg(el);
+                      if (bg) return bg;
+                      const innerImg = el.querySelector && el.querySelector('img');
+                      if (innerImg && (innerImg.currentSrc || innerImg.src)) {
+                        const r = innerImg.getBoundingClientRect();
+                        if (px >= r.left - 8 && px <= r.right + 8 && py >= r.top - 8 && py <= r.bottom + 8)
+                          return innerImg.currentSrc || innerImg.src;
+                      }
+                    }
+                  }
+                  return '';
+                })();
+                """;
+            var res = await core.ExecuteScriptAsync(js);
+            var imgUrl = JsonSerializer.Deserialize<string>(res);
+            if (!string.IsNullOrWhiteSpace(imgUrl))
+                NewTabRequested?.Invoke(this, imgUrl, true);
         }
         catch { }
     }

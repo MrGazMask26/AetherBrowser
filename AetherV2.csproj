@@ -13,7 +13,7 @@
     <AssemblyTitle>Aether Browser</AssemblyTitle>
     <RootNamespace>AetherV2</RootNamespace>
     <ApplicationIcon>Assets\aether_browser.ico</ApplicationIcon>
-    <Version>2.38.1</Version>
+    <Version>2.38.3</Version>
     <Product>Aether Browser</Product>
     <Company>Aether</Company>
     <Description>Aether v2 â€” Native C# / .NET 9 + Edge WebView2 Desktop Browser</Description>
@@ -22,6 +22,13 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="Setup\**" />
+    <EmbeddedResource Remove="Setup\**" />
+    <None Remove="Setup\**" />
+    <Page Remove="Setup\**" />
   </ItemGroup>
 
   <ItemGroup>

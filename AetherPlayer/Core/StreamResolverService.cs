@@ -12,7 +12,11 @@ public sealed record ResolvedStreamResult(
     string? AudioSlaveUrl,
     string Title,
     bool IsAudioOnly,
-    string Error);
+    string Error,
+    string? FallbackWebUrl = null);
+
+public sealed record RadioStationSearchItem(string Name, string StreamUrl, string Country, string Tags, int Bitrate);
+public sealed record PodcastSearchItem(string Name, string Artist, string FeedUrl);
 
 /// <summary>
 /// Resolves direct media/HLS/radio streams and web video/music URLs (YouTube, Twitch, SoundCloud, Vimeo, etc.)
@@ -81,15 +85,17 @@ public static class StreamResolverService
             return new(true, url, null, string.IsNullOrWhiteSpace(name) ? uri.Host : name, isAudio, "");
         }
 
-        // 1a. Spotify Podcast link -> look up the podcast's official public RSS feed via iTunes Search (zero DRM bypass!)
+        // 1a. Spotify Podcast link -> look up the podcast's official public RSS feed via oEmbed + iTunes Search (zero DRM bypass!)
         if (uri.Host.Contains("open.spotify.com", StringComparison.OrdinalIgnoreCase) &&
             (pathLower.Contains("/show/") || pathLower.Contains("/episode/")))
         {
             onStatus?.Invoke("🎙 Spotify podcastinin açık RSS beslemesi aranıyor...");
             var spRes = await ResolveSpotifyPublicPodcastAsync(url);
             if (spRes != null) return spRes;
+            var embedUrl = url.Replace("open.spotify.com/", "open.spotify.com/embed/", StringComparison.OrdinalIgnoreCase);
             return new(false, "", null, "", true,
-                "Bu podcast yalnızca Spotify'a özel (DRM korumalı) ve herkese açık RSS beslemesi bulunmuyor; yalnızca resmi Spotify uygulamasında dinlenebilir.");
+                "Bu podcast yalnızca Spotify'a özel (DRM korumalı) ve açık RSS beslemesi bulunmuyor; resmi Spotify oynatıcısında açılabilir.",
+                FallbackWebUrl: embedUrl);
         }
 
         // 1a-2. Apple Podcasts page -> resolve official RSS feedUrl via iTunes Lookup API
@@ -395,81 +401,192 @@ public static class StreamResolverService
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-            var html = await Http.GetStringAsync(spotifyUrl, cts.Token);
-            var titleMatch = System.Text.RegularExpressions.Regex.Match(
-                html,
-                @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']|<title>([^<]+)</title>",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!titleMatch.Success) return null;
-            var rawTitle = System.Net.WebUtility.HtmlDecode(
-                !string.IsNullOrEmpty(titleMatch.Groups[1].Value) ? titleMatch.Groups[1].Value : titleMatch.Groups[2].Value).Trim();
-            rawTitle = System.Text.RegularExpressions.Regex.Replace(rawTitle, @"\s*[\|\-]\s*Podcast on Spotify.*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
-            if (string.IsNullOrWhiteSpace(rawTitle)) return null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+            string? oembedTitle = null;
+            string? pageTitle = null;
+            string? showName = null;
+            string? episodeName = null;
 
-            var itunesJson = await Http.GetStringAsync(
-                $"https://itunes.apple.com/search?term={Uri.EscapeDataString(rawTitle)}&media=podcast&entity=podcast&limit=5", cts.Token);
-            using var doc = System.Text.Json.JsonDocument.Parse(itunesJson);
-            if (doc.RootElement.TryGetProperty("results", out var arr))
+            // 1. Official Spotify oEmbed API (works reliably even when Spotify HTML is JS-rendered!)
+            try
             {
-                foreach (var item in arr.EnumerateArray())
+                var oeJson = await Http.GetStringAsync($"https://open.spotify.com/oembed?url={Uri.EscapeDataString(spotifyUrl)}", cts.Token);
+                using var oeDoc = System.Text.Json.JsonDocument.Parse(oeJson);
+                if (oeDoc.RootElement.TryGetProperty("title", out var tp))
+                    oembedTitle = tp.GetString()?.Trim();
+            }
+            catch { }
+
+            // 2. Fetch HTML metadata to extract Show + Episode names cleanly
+            try
+            {
+                var html = await Http.GetStringAsync(spotifyUrl, cts.Token);
+                var titleMatch = System.Text.RegularExpressions.Regex.Match(
+                    html,
+                    @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']|<title>([^<]+)</title>",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (titleMatch.Success)
                 {
-                    var feedUrl = item.TryGetProperty("feedUrl", out var fu) ? fu.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(feedUrl)) continue;
-                    var eps = await LoadPodcastAsync(feedUrl);
-                    if (eps.Count > 0)
-                        return new(true, eps[0].Source, null, eps[0].Title, true, "");
+                    pageTitle = System.Net.WebUtility.HtmlDecode(
+                        !string.IsNullOrEmpty(titleMatch.Groups[1].Value) ? titleMatch.Groups[1].Value : titleMatch.Groups[2].Value).Trim();
                 }
+                var descMatch = System.Text.RegularExpressions.Regex.Match(
+                    html,
+                    @"<meta[^>]+(?:property=[""']og:description[""']|name=[""']description[""'])[^>]+content=[""']([^""']+)[""']",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (descMatch.Success)
+                {
+                    var desc = System.Net.WebUtility.HtmlDecode(descMatch.Groups[1].Value).Trim();
+                    // Spotify episode descriptions often start with "Listen to this episode from <Show Name> on Spotify."
+                    var fromM = System.Text.RegularExpressions.Regex.Match(desc, @"from\s+(.+?)\s+on\s+Spotify", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (fromM.Success) showName = fromM.Groups[1].Value.Trim();
+                }
+            }
+            catch { }
+
+            var rawTitle = !string.IsNullOrWhiteSpace(oembedTitle) ? oembedTitle : (pageTitle ?? "");
+            rawTitle = System.Text.RegularExpressions.Regex.Replace(rawTitle, @"\s*[\|\-]\s*Podcast on Spotify.*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            if (spotifyUrl.Contains("/episode/", StringComparison.OrdinalIgnoreCase))
+            {
+                episodeName = rawTitle;
+                if (string.IsNullOrWhiteSpace(showName) && rawTitle.Contains(" - "))
+                {
+                    var parts = rawTitle.Split(" - ", 2);
+                    episodeName = parts[0].Trim();
+                    showName = parts[1].Trim();
+                }
+            }
+            else
+            {
+                showName = string.IsNullOrWhiteSpace(showName) ? rawTitle : showName;
+            }
+
+            // 3. Search iTunes Podcast directory by Show name first, then by Episode name (podcastEpisode entity!)
+            var searchAttempts = new List<(string Term, string Entity)>();
+            if (!string.IsNullOrWhiteSpace(showName))
+                searchAttempts.Add((showName!, "podcast"));
+            if (!string.IsNullOrWhiteSpace(episodeName))
+            {
+                searchAttempts.Add((episodeName!, "podcastEpisode"));
+                searchAttempts.Add((episodeName!, "podcast"));
+            }
+
+            foreach (var (term, entity) in searchAttempts)
+            {
+                try
+                {
+                    var itunesJson = await Http.GetStringAsync(
+                        $"https://itunes.apple.com/search?term={Uri.EscapeDataString(term)}&media=podcast&entity={entity}&limit=6", cts.Token);
+                    using var doc = System.Text.Json.JsonDocument.Parse(itunesJson);
+                    if (!doc.RootElement.TryGetProperty("results", out var arr)) continue;
+
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        // Direct episode audio URL from iTunes podcastEpisode result!
+                        if (entity == "podcastEpisode" && item.TryGetProperty("episodeUrl", out var epUrlEl))
+                        {
+                            var epUrl = epUrlEl.GetString();
+                            var epTitle = item.TryGetProperty("trackName", out var tn) ? tn.GetString() : episodeName;
+                            if (!string.IsNullOrWhiteSpace(epUrl) && epUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                                return new(true, epUrl.Trim(), null, string.IsNullOrWhiteSpace(epTitle) ? term : epTitle!.Trim(), true, "");
+                        }
+
+                        var feedUrl = item.TryGetProperty("feedUrl", out var fu) ? fu.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(feedUrl)) continue;
+                        var eps = await LoadPodcastAsync(feedUrl);
+                        if (eps.Count == 0) continue;
+
+                        if (!string.IsNullOrWhiteSpace(episodeName))
+                        {
+                            var exact = eps.FirstOrDefault(e =>
+                                e.Title.Contains(episodeName!, StringComparison.OrdinalIgnoreCase) ||
+                                episodeName!.Contains(e.Title, StringComparison.OrdinalIgnoreCase));
+                            if (exact != null)
+                                return new(true, exact.Source, null, exact.Title, true, "");
+                        }
+                        return new(true, eps[0].Source, null, eps[0].Title, true, "");
+                    }
+                }
+                catch { }
             }
         }
         catch { }
         return null;
     }
 
+    private static readonly string[] RadioStreamHostHints =
+    [
+        "radyotvonline", "mediatriple", "radyonom", "karnaval", "moondigital", "powerapp",
+        "yayin.com.tr", "icecast", "shoutcast", "stream.", "listen.", "edge.", "live.", "radio", "radyo"
+    ];
+
     private static async Task<ResolvedStreamResult?> TryExtractEmbeddedStreamFromHtmlAsync(string pageUrl, int depth = 0)
     {
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var resp = await Http.GetAsync(pageUrl, HttpCompletionOption.ResponseContentRead, cts.Token);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var req = new HttpRequestMessage(HttpMethod.Get, pageUrl);
+            req.Headers.Referrer = new Uri(pageUrl);
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token);
             if (!resp.IsSuccessStatusCode) return null;
             var raw = await resp.Content.ReadAsStringAsync(cts.Token);
             if (string.IsNullOrWhiteSpace(raw)) return null;
 
+            var pageUri = new Uri(pageUrl);
             var pageTitle = ExtractHtmlTitle(raw);
-            var clean = raw.Replace("\\/", "/");
+            var title = !string.IsNullOrWhiteSpace(pageTitle) ? pageTitle : pageUri.Host;
 
-            // Scan for direct HLS (.m3u8), DASH (.mpd), MP3/AAC/OGG/OPUS, or known radio stream endpoints
-            var rx = new System.Text.RegularExpressions.Regex(
-                @"https?://[^\s""'<>\\]+?(?:\.m3u8|\.mpd|\.mp3|\.aac|\.ogg|\.opus|\.pls|;stream\.mp3)(?:\?[^\s""'<>\\]*)?",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            foreach (System.Text.RegularExpressions.Match m in rx.Matches(clean))
+            var hit = ExtractBestStreamUrlFromText(raw, pageUri);
+            if (!string.IsNullOrWhiteSpace(hit))
             {
-                var cand = m.Value.TrimEnd('\\', '"', '\'', ')', ',', ';');
-                if (cand.Contains(".js", StringComparison.OrdinalIgnoreCase) || cand.Contains(".css", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                bool isAudio = !cand.Contains(".mp4", StringComparison.OrdinalIgnoreCase) &&
-                               (LooksLikeRadioUrl(new Uri(pageUrl)) || IsAudioUrl(cand) || cand.Contains("radyo", StringComparison.OrdinalIgnoreCase) || cand.Contains("radio", StringComparison.OrdinalIgnoreCase));
-                var title = !string.IsNullOrWhiteSpace(pageTitle) ? pageTitle : new Uri(pageUrl).Host;
-                return new(true, cand, null, title, isAudio, "");
+                bool isAudio = !hit.Contains(".mp4", StringComparison.OrdinalIgnoreCase) &&
+                               (LooksLikeRadioUrl(pageUri) || IsAudioUrl(hit) || hit.Contains("radyo", StringComparison.OrdinalIgnoreCase) || hit.Contains("radio", StringComparison.OrdinalIgnoreCase) || hit.Contains(".m3u8", StringComparison.OrdinalIgnoreCase));
+                return new(true, hit, null, title, isAudio, "");
             }
 
-            // Follow embedded player <iframe> (1 level max)
             if (depth == 0)
             {
+                // 1. Follow embedded player <iframe> (up to 3)
                 var iframeRx = new System.Text.RegularExpressions.Regex(@"<iframe[^>]+src=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 int followed = 0;
                 foreach (System.Text.RegularExpressions.Match im in iframeRx.Matches(raw))
                 {
-                    if (followed >= 2) break;
+                    if (followed >= 3) break;
                     var src = System.Net.WebUtility.HtmlDecode(im.Groups[1].Value).Trim();
-                    if (string.IsNullOrEmpty(src) || src.Contains("google", StringComparison.OrdinalIgnoreCase) || src.Contains("facebook", StringComparison.OrdinalIgnoreCase))
+                    if (string.IsNullOrEmpty(src) || src.Contains("google", StringComparison.OrdinalIgnoreCase) || src.Contains("facebook", StringComparison.OrdinalIgnoreCase) || src.Contains("doubleclick", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (Uri.TryCreate(new Uri(pageUrl), src, out var absIframe) && (absIframe.Scheme == "http" || absIframe.Scheme == "https"))
+                    if (Uri.TryCreate(pageUri, src, out var absIframe) && (absIframe.Scheme == "http" || absIframe.Scheme == "https"))
                     {
                         followed++;
                         var inner = await TryExtractEmbeddedStreamFromHtmlAsync(absIframe.AbsoluteUri, depth + 1);
                         if (inner != null) return inner;
+                    }
+                }
+
+                // 2. Inspect player-related external <script src="..."> on the same host (e.g. player.js, radio.js, app.js)
+                var scriptRx = new System.Text.RegularExpressions.Regex(@"<script[^>]+src=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                int scriptsChecked = 0;
+                foreach (System.Text.RegularExpressions.Match sm in scriptRx.Matches(raw))
+                {
+                    if (scriptsChecked >= 3) break;
+                    var src = System.Net.WebUtility.HtmlDecode(sm.Groups[1].Value).Trim();
+                    if (string.IsNullOrEmpty(src)) continue;
+                    var low = src.ToLowerInvariant();
+                    if (low.Contains("jquery") || low.Contains("bootstrap") || low.Contains("google") || low.Contains("gtag") || low.Contains("analytics") || low.Contains("ads") || low.Contains("fontawesome"))
+                        continue;
+                    if (!(low.Contains("player") || low.Contains("radio") || low.Contains("radyo") || low.Contains("stream") || low.Contains("audio") || low.Contains("main") || low.Contains("app") || low.Contains("custom")))
+                        continue;
+                    if (Uri.TryCreate(pageUri, src, out var absJs) && (absJs.Scheme == "http" || absJs.Scheme == "https"))
+                    {
+                        scriptsChecked++;
+                        try
+                        {
+                            var jsText = await Http.GetStringAsync(absJs, cts.Token);
+                            var jsHit = ExtractBestStreamUrlFromText(jsText, pageUri);
+                            if (!string.IsNullOrWhiteSpace(jsHit))
+                                return new(true, jsHit, null, title, true, "");
+                        }
+                        catch { }
                     }
                 }
             }
@@ -478,38 +595,198 @@ public static class StreamResolverService
         return null;
     }
 
+    private static string? ExtractBestStreamUrlFromText(string raw, Uri baseUri)
+    {
+        var clean = raw.Replace("\\/", "/").Replace("\\u002F", "/").Replace("&amp;", "&");
+
+        // 1. Direct media extensions (.m3u8, .mpd, .mp3, .aac, .ogg, .opus, .pls, ;stream.mp3)
+        var rxExt = new System.Text.RegularExpressions.Regex(
+            @"https?://[^\s""'<>\\`]+?(?:\.m3u8|\.mpd|\.mp3|\.aac|\.ogg|\.opus|\.pls|;stream\.mp3)(?:\?[^\s""'<>\\`]*)?",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in rxExt.Matches(clean))
+        {
+            var cand = m.Value.TrimEnd('\\', '"', '\'', ')', ',', ';', '}');
+            if (IsJunkAssetUrl(cand)) continue;
+            return cand;
+        }
+
+        // 2. HTML5 <audio>/<source> & data-stream / JSON streamUrl / file / mp3 / hls attributes (including extensionless Icecast/Shoutcast!)
+        var rxAttr = new System.Text.RegularExpressions.Regex(
+            @"(?:data-stream|data-url|data-src|streamUrl|stream_url|audioUrl|mp3Url|hlsUrl|radioUrl|""file""|""stream""|""src"")\s*[:=]\s*[""'](https?://[^""'\s<>]+)[""']",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in rxAttr.Matches(clean))
+        {
+            var cand = m.Groups[1].Value.Trim();
+            if (IsJunkAssetUrl(cand)) continue;
+            if (LooksLikeStreamEndpoint(cand)) return cand;
+        }
+
+        // 3. Extensionless known radio CDN / Icecast / Shoutcast URLs anywhere in HTML/JS
+        var rxIce = new System.Text.RegularExpressions.Regex(
+            @"https?://[^\s""'<>\\`]+?(?::\d{4,5}/[^\s""'<>\\`]*|/stream(?:/|\?|$)|/live(?:/|\?|$)|/;(?:\?|$))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in rxIce.Matches(clean))
+        {
+            var cand = m.Value.TrimEnd('\\', '"', '\'', ')', ',', ';', '}');
+            if (IsJunkAssetUrl(cand)) continue;
+            return cand;
+        }
+
+        var rxHost = new System.Text.RegularExpressions.Regex(@"https?://[^\s""'<>\\`]{10,220}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in rxHost.Matches(clean))
+        {
+            var cand = m.Value.TrimEnd('\\', '"', '\'', ')', ',', ';', '}');
+            if (IsJunkAssetUrl(cand)) continue;
+            if (RadioStreamHostHints.Any(h => cand.Contains(h, StringComparison.OrdinalIgnoreCase)) &&
+                (cand.Contains("radyotvonline", StringComparison.OrdinalIgnoreCase) ||
+                 cand.Contains("mediatriple", StringComparison.OrdinalIgnoreCase) ||
+                 cand.Contains("radyonom", StringComparison.OrdinalIgnoreCase) ||
+                 cand.Contains("moondigital", StringComparison.OrdinalIgnoreCase) ||
+                 cand.Contains("icecast", StringComparison.OrdinalIgnoreCase) ||
+                 cand.Contains("shoutcast", StringComparison.OrdinalIgnoreCase) ||
+                 cand.Contains("yayin.com.tr", StringComparison.OrdinalIgnoreCase)))
+            {
+                return cand;
+            }
+        }
+
+        // 4. Base64-encoded stream URLs inside atob('...') or data-stream
+        var rxB64 = new System.Text.RegularExpressions.Regex(@"atob\(\s*[""']([A-Za-z0-9+/=]{20,260})[""']\s*\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in rxB64.Matches(clean))
+        {
+            try
+            {
+                var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value)).Trim();
+                if (decoded.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !IsJunkAssetUrl(decoded) && LooksLikeStreamEndpoint(decoded))
+                    return decoded;
+            }
+            catch { }
+        }
+
+        _ = baseUri;
+        return null;
+    }
+
+    private static bool IsJunkAssetUrl(string u)
+    {
+        var low = u.ToLowerInvariant();
+        return low.Contains(".js") || low.Contains(".css") || low.Contains(".png") || low.Contains(".jpg") ||
+               low.Contains(".jpeg") || low.Contains(".webp") || low.Contains(".svg") || low.Contains(".ico") ||
+               low.Contains(".woff") || low.Contains(".ttf") || low.Contains("fonts.googleapis") ||
+               low.Contains("googletagmanager") || low.Contains("schema.org") || low.Contains("w3.org");
+    }
+
+    private static bool LooksLikeStreamEndpoint(string u)
+    {
+        var low = u.ToLowerInvariant();
+        return DirectMediaExts.Any(e => low.Contains(e)) ||
+               RadioStreamHostHints.Any(h => low.Contains(h)) ||
+               low.Contains("/stream") || low.Contains("/live") || low.Contains(";stream");
+    }
+
+    private static readonly string[] RadioBrowserMirrors =
+    [
+        "https://all.api.radio-browser.info",
+        "https://de1.api.radio-browser.info",
+        "https://nl1.api.radio-browser.info",
+        "https://at1.api.radio-browser.info"
+    ];
+
+    public static async Task<List<RadioStationSearchItem>> SearchRadioStationsAsync(string query, int limit = 15)
+    {
+        var results = new List<RadioStationSearchItem>();
+        var q = (query ?? "").Trim();
+        if (q.Length < 2) return results;
+
+        foreach (var mirror in RadioBrowserMirrors)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+                var apiUrl = $"{mirror}/json/stations/byname/{Uri.EscapeDataString(q)}?limit={limit}&order=clickcount&reverse=true&hidebroken=true";
+                var json = await Http.GetStringAsync(apiUrl, cts.Token);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+
+                foreach (var st in doc.RootElement.EnumerateArray())
+                {
+                    var u = st.TryGetProperty("url_resolved", out var ur) ? ur.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(u)) u = st.TryGetProperty("url", out var u2) ? u2.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(u) || !u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                    var name = st.TryGetProperty("name", out var nm) ? (nm.GetString() ?? q) : q;
+                    var country = st.TryGetProperty("countrycode", out var cc) ? (cc.GetString() ?? "") : "";
+                    var tags = st.TryGetProperty("tags", out var tg) ? (tg.GetString() ?? "") : "";
+                    var br = st.TryGetProperty("bitrate", out var b) && b.ValueKind == System.Text.Json.JsonValueKind.Number ? b.GetInt32() : 0;
+                    results.Add(new RadioStationSearchItem(name.Trim(), u.Trim(), country.Trim(), tags.Trim(), br));
+                }
+                if (results.Count > 0) return results;
+            }
+            catch { }
+        }
+        return results;
+    }
+
+    public static async Task<List<PodcastSearchItem>> SearchPodcastsAsync(string query, int limit = 12)
+    {
+        var results = new List<PodcastSearchItem>();
+        var q = (query ?? "").Trim();
+        if (q.Length < 2) return results;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var json = await Http.GetStringAsync(
+                $"https://itunes.apple.com/search?term={Uri.EscapeDataString(q)}&media=podcast&entity=podcast&limit={limit}", cts.Token);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("results", out var arr))
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var feed = item.TryGetProperty("feedUrl", out var fu) ? fu.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(feed)) continue;
+                    var name = item.TryGetProperty("collectionName", out var cn) ? (cn.GetString() ?? q) : q;
+                    var artist = item.TryGetProperty("artistName", out var an) ? (an.GetString() ?? "") : "";
+                    results.Add(new PodcastSearchItem(name.Trim(), artist.Trim(), feed.Trim()));
+                }
+            }
+        }
+        catch { }
+        return results;
+    }
+
     private static async Task<ResolvedStreamResult?> TryResolveRadioDirectoryAsync(Uri uri, string? pageTitle)
     {
         try
         {
-            // Derive clean radio station name from URL slug (e.g. /kafa-radyo-dinle.html -> "kafa radyo") or host
+            // Build smart search candidates: e.g. kafaradyo.com -> ["kafa radyo", "kafaradyo"], /kafa-radyo-dinle.html -> ["kafa radyo"]
             var slug = Path.GetFileNameWithoutExtension(uri.AbsolutePath.Trim('/'));
             if (string.IsNullOrWhiteSpace(slug))
             {
                 var host = uri.Host.Replace("www.", "", StringComparison.OrdinalIgnoreCase);
                 slug = host.Split('.')[0];
             }
-            var query = !string.IsNullOrWhiteSpace(pageTitle) ? pageTitle : slug;
-            query = System.Text.RegularExpressions.Regex.Replace(query, @"[-_]+", " ");
-            query = System.Text.RegularExpressions.Regex.Replace(query, @"\b(dinle|canli|canlı|online|live|stream|fm|com|net|org)\b", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            query = System.Text.RegularExpressions.Regex.Replace(query, @"\s{2,}", " ").Trim();
-            if (query.Length < 3) return null;
+            var rawQ = !string.IsNullOrWhiteSpace(pageTitle) ? pageTitle! : slug;
+            var cleaned = System.Text.RegularExpressions.Regex.Replace(rawQ, @"[-_]+", " ");
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\b(dinle|canli|canlı|online|live|stream|com|net|org|html|php)\b", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            cleaned = System.Text.RegularExpressions.Regex.Replace(cleaned, @"\s{2,}", " ").Trim();
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var apiUrl = $"https://de1.api.radio-browser.info/json/stations/byname/{Uri.EscapeDataString(query)}?limit=5&order=clickcount&reverse=true";
-            var json = await Http.GetStringAsync(apiUrl, cts.Token);
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+            var candidates = new List<string>();
+            // Split compound Turkish radio names like "kafaradyo" -> "kafa radyo", "powerturk" -> "power turk"
+            var splitRadio = System.Text.RegularExpressions.Regex.Replace(cleaned, @"(radyo|radio|fm)", " $1 ", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            splitRadio = System.Text.RegularExpressions.Regex.Replace(splitRadio, @"\s{2,}", " ").Trim();
+            if (splitRadio.Length >= 3) candidates.Add(splitRadio);
+            if (cleaned.Length >= 3 && !candidates.Contains(cleaned, StringComparer.OrdinalIgnoreCase)) candidates.Add(cleaned);
+            var noFm = System.Text.RegularExpressions.Regex.Replace(splitRadio, @"\bfm\b", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            if (noFm.Length >= 3 && !candidates.Contains(noFm, StringComparer.OrdinalIgnoreCase)) candidates.Add(noFm);
+
+            foreach (var q in candidates)
             {
-                foreach (var st in doc.RootElement.EnumerateArray())
-                {
-                    int ok = st.TryGetProperty("lastcheckok", out var okEl) ? okEl.GetInt32() : 1;
-                    var u = st.TryGetProperty("url_resolved", out var ur) ? ur.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(u)) u = st.TryGetProperty("url", out var u2) ? u2.GetString() : null;
-                    var name = st.TryGetProperty("name", out var nm) ? nm.GetString() : query;
-                    if (ok == 1 && !string.IsNullOrWhiteSpace(u) && u.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                        return new(true, u.Trim(), null, string.IsNullOrWhiteSpace(name) ? query : name!.Trim(), true, "");
-                }
+                var stations = await SearchRadioStationsAsync(q, limit: 8);
+                if (stations.Count == 0) continue;
+                // Prefer TR stations when URL/query looks Turkish
+                var best = stations.OrderByDescending(s => s.Country.Equals("TR", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                                   .ThenByDescending(s => s.Bitrate)
+                                   .First();
+                return new(true, best.StreamUrl, null, best.Name, true, "");
             }
         }
         catch { }

@@ -235,15 +235,13 @@ public static class LocalAiChatService
 
         if (!compactForLocalCpu)
         {
-            sb.AppendLine("Kullanıcı bir site açmanı, YouTube videosu oynatmanı, arama yapmanı, War Thunder indirim/etkinliklerini kontrol etmeni veya tarayıcıyı kontrol etmeni isterse, cevabının sonuna şu formatta tek satırlık aksiyon etiketi ekleyebilirsin:");
+            sb.AppendLine("Kullanıcı bir site açmanı, YouTube videosu oynatmanı, arama yapmanı veya tarayıcıyı kontrol etmeni isterse, cevabının sonuna şu formatta tek satırlık aksiyon etiketi ekleyebilirsin:");
             sb.AppendLine("- Site açmak için: [ACTION:open_url|https://...]");
             sb.AppendLine("- Doğrudan YouTube videosu açmak için: [ACTION:youtube_play|arama kelimesi]");
             sb.AppendLine("- Rastgele YouTube videosu açmak için: [ACTION:youtube_random|arama kelimesi]");
             sb.AppendLine("- Web'de aramak için: [ACTION:search|arama kelimesi]");
-            sb.AppendLine("- War Thunder canlı indirimlerini getirmek için: [ACTION:wt_sales|]");
-            sb.AppendLine("- War Thunder etkinliklerini getirmek için: [ACTION:wt_events|]");
             sb.AppendLine("- Tarayıcı komutu için: [ACTION:browser_cmd|new_tab|close_tab|translate|pip|frame_capture|split_view|force_dark|task_manager|clipboard_history|settings|book_reader|sleep_bg]");
-            sb.AppendLine("Bilinen önemli adresler: Gaijin Market = https://trade.gaijin.net/ , Gaijin Mağaza = https://store.gaijin.net/ , YouTube = https://www.youtube.com , Twitch = https://www.twitch.tv .");
+            sb.AppendLine("Bilinen önemli adresler: YouTube = https://www.youtube.com , Twitch = https://www.twitch.tv , Wikipedia = https://tr.wikipedia.org , GitHub = https://github.com .");
             sb.AppendLine("Normal sohbet ve bilgi sorularında aksiyon etiketi KULLANMA, doğrudan gelişmiş bir yapay zeka gibi kapsamlı cevap ver.");
         }
 

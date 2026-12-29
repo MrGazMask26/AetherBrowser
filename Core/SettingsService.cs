@@ -44,7 +44,6 @@ public class BrowserModeDef
     public string Icon { get; set; } = "✧";
     public string Theme { get; set; } = ""; // empty = keep user's default theme
     public bool DisableLiveWallpaper { get; set; } = false;
-    public bool ShowWarThunderWidgets { get; set; } = true;
     public bool ShowBookmarksBar { get; set; } = true;
     public bool CompactMode { get; set; } = false;
     public bool MuteUiSounds { get; set; } = false;
@@ -62,10 +61,7 @@ public class NormalModeSnapshot
     public bool CompactMode { get; set; } = false;
     public string SoundPack { get; set; } = "off";
     public bool EcoMode { get; set; } = false;
-    public bool NewTabShowWarThunderSales { get; set; } = true;
-    public bool NewTabShowWarThunderEvents { get; set; } = true;
-    public bool NewTabShowWarThunderProfile { get; set; } = true;
-    public bool NewTabShowFreeGames { get; set; } = true;
+    public bool NewTabShowFreeGames { get; set; } = false;
     public string WorkspaceId { get; set; } = "default";
 }
 
@@ -227,21 +223,22 @@ public class SettingsData
     public bool NewTabShowMediaControl { get; set; } = true;
     public bool NewTabShowTodo { get; set; } = false;
     public bool NewTabShowQuote { get; set; } = false;
-    public bool NewTabShowWarThunderSales { get; set; } = true;
-    public bool NewTabShowWarThunderEvents { get; set; } = true;
-    public bool NewTabShowWarThunderProfile { get; set; } = true;
-    public bool NewTabShowFreeGames { get; set; } = true;
-    public bool NewTabShowWarThunderSaleCalendar { get; set; } = true;
+    public bool NewTabShowFreeGames { get; set; } = false;
     public bool NewTabShowGitHubRepos { get; set; } = false;
     public string GitHubReposUsername { get; set; } = "";
     public List<CustomWidgetItem> CustomWidgets { get; set; } = [];
-    public string WarThunderNickname { get; set; } = "";
-    public string WarThunderWishlist { get; set; } = "";
     public int NewTabTileSize { get; set; } = 104; // 88 | 104 | 124
     public int NewTabTileCols { get; set; } = 5; // 4 | 5 | 6 | 8
     public string NewTabTileStyle { get; set; } = "card"; // card | icon_only | compact
     public bool NewTabUseFavicons { get; set; } = true;
     public int NewTabCardOpacity { get; set; } = 80; // 30..100
+    public string NativePageBgMode { get; set; } = "theme"; // theme | solid | linear | radial | mesh
+    public string NativePageBgColor1 { get; set; } = "#0E1014";
+    public string NativePageBgColor2 { get; set; } = "#1B1530";
+    public string NativePageBgColor3 { get; set; } = "#0D2233";
+    public int NativePageGradientAngle { get; set; } = 135; // 0..360
+    public string NativePageSurfaceColor { get; set; } = ""; // empty = theme surface
+    public int NativePageCardOpacity { get; set; } = 88; // 40..100
     public List<KeywordEngineItem> KeywordSearchEngines { get; set; } =
     [
         new() { Keyword = "@yt", Name = "YouTube", UrlTemplate = "https://www.youtube.com/results?search_query={q}" },
@@ -336,7 +333,7 @@ public class SettingsData
         new()
         {
             Id = "work", Name = "İş / Ofis", Icon = "⟐", Theme = "Obsidian Graphite",
-            DisableLiveWallpaper = true, ShowWarThunderWidgets = false, ShowBookmarksBar = false,
+            DisableLiveWallpaper = true, ShowBookmarksBar = false,
             CompactMode = false, MuteUiSounds = true, EcoMode = false, TargetWorkspaceId = "work",
             FocusBlockerEnabled = true,
             FocusBlockDomains = ["youtube.com", "twitch.tv", "instagram.com", "tiktok.com", "x.com", "reddit.com", "kick.com"],
@@ -344,16 +341,9 @@ public class SettingsData
         },
         new()
         {
-            Id = "fun", Name = "Eğlence / Oyun", Icon = "❖", Theme = "Opera GX Red",
-            DisableLiveWallpaper = false, ShowWarThunderWidgets = true, ShowBookmarksBar = true,
+            Id = "fun", Name = "Eğlence / Oyun", Icon = "❖", Theme = "Obsidian Indigo",
+            DisableLiveWallpaper = false, ShowBookmarksBar = true,
             CompactMode = false, MuteUiSounds = false, EcoMode = true, TargetWorkspaceId = "gaming",
-            FocusBlockerEnabled = false, IsBuiltIn = false
-        },
-        new()
-        {
-            Id = "custom", Name = "Kişisel Modum", Icon = "✧", Theme = "Tokyo Night",
-            DisableLiveWallpaper = false, ShowWarThunderWidgets = true, ShowBookmarksBar = true,
-            CompactMode = false, MuteUiSounds = false, EcoMode = false, TargetWorkspaceId = "",
             FocusBlockerEnabled = false, IsBuiltIn = false
         },
     ];
@@ -415,7 +405,7 @@ public class SettingsData
     public bool SponsorBlockEnabled { get; set; } = true;
     public bool AutoSuspendBackgroundTabs { get; set; } = true;
     public bool SuspendOnMinimize { get; set; } = true;
-    public string GpuPreference { get; set; } = "low_power"; // auto | low_power (Intel Iris Xe) | no_gpu
+    public string GpuPreference { get; set; } = "auto"; // auto | low_power | no_gpu
 
     // v2.25.0 Power Suite: Anti-Fingerprinting, Clean URLs, Mouse Gestures, Search Keywords, Site CSS Boosts, Keybindings, Hover Preview
     public bool AntiFingerprintingEnabled { get; set; } = true;
@@ -482,13 +472,7 @@ public class SettingsData
         "discord.com"
     ];
     public int TotalAdsBlocked { get; set; } = 0;
-    public List<BookmarkItem> Bookmarks { get; set; } =
-    [
-        new() { Title = "YouTube", Url = "https://www.youtube.com" },
-        new() { Title = "Spotify", Url = "https://open.spotify.com" },
-        new() { Title = "AsuraScans", Url = "https://asuracomic.net" },
-        new() { Title = "Google", Url = "https://www.google.com" },
-    ];
+    public List<BookmarkItem> Bookmarks { get; set; } = [];
     public bool SpeedDialInitialized { get; set; } = false;
     public List<BookmarkItem> SpeedDialItems { get; set; } = [];
 }
@@ -646,6 +630,13 @@ public class SettingsService
         Save();
     }
 
+    public void ResetToFactoryDefaults()
+    {
+        Data = new SettingsData();
+        EnsureDownloadDirs();
+        Save();
+    }
+
     public string ResolveDownloadDirForFile(string fileName)
     {
         EnsureDownloadDirs();
@@ -671,7 +662,48 @@ public class SettingsService
     {
         if (Themes.TryGetValue(name, out var t)) return t;
         var custom = App.Settings?.Data.CustomThemes.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
-        return custom ?? Themes["Brave Nightly"];
+        return custom ?? Themes["Obsidian Graphite"];
+    }
+
+    public static string HexToRgba(string? hex, double alpha)
+    {
+        var h = (hex ?? "").Trim().TrimStart('#');
+        if (h.Length == 3) h = $"{h[0]}{h[0]}{h[1]}{h[1]}{h[2]}{h[2]}";
+        if (h.Length == 6 &&
+            int.TryParse(h[..2], System.Globalization.NumberStyles.HexNumber, null, out var r) &&
+            int.TryParse(h[2..4], System.Globalization.NumberStyles.HexNumber, null, out var g) &&
+            int.TryParse(h[4..6], System.Globalization.NumberStyles.HexNumber, null, out var b))
+        {
+            var a = Math.Clamp(alpha, 0.0, 1.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+            return $"rgba({r},{g},{b},{a})";
+        }
+        return $"rgba(24,26,34,{Math.Clamp(alpha, 0.0, 1.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)})";
+    }
+
+    public static string BuildNativePageCssBackground(SettingsData d, ThemePreset t, string? fallback = null)
+    {
+        var mode = (d.NativePageBgMode ?? "theme").Trim().ToLowerInvariant();
+        var c1 = string.IsNullOrWhiteSpace(d.NativePageBgColor1) ? t.Bg : d.NativePageBgColor1.Trim();
+        var c2 = string.IsNullOrWhiteSpace(d.NativePageBgColor2) ? t.Surface : d.NativePageBgColor2.Trim();
+        var c3 = string.IsNullOrWhiteSpace(d.NativePageBgColor3) ? t.Card : d.NativePageBgColor3.Trim();
+        int ang = Math.Clamp(d.NativePageGradientAngle, 0, 360);
+        return mode switch
+        {
+            "solid" => c1,
+            "linear" => $"linear-gradient({ang}deg, {c1} 0%, {c2} 52%, {c3} 100%)",
+            "radial" => $"radial-gradient(circle at 22% 18%, {c2} 0%, {c1} 58%, {c3} 100%)",
+            "mesh" => $"radial-gradient(circle at 14% 16%, {c2}cc 0%, transparent 48%), radial-gradient(circle at 86% 20%, {c3}b8 0%, transparent 50%), radial-gradient(circle at 50% 88%, {c2}99 0%, transparent 55%), {c1}",
+            _ => fallback ?? t.Bg
+        };
+    }
+
+    public static string BuildNativePageSurfaceCss(SettingsData d, ThemePreset t)
+    {
+        var baseHex = !string.IsNullOrWhiteSpace(d.NativePageSurfaceColor) ? d.NativePageSurfaceColor.Trim() : t.Surface;
+        bool isCustomBg = !string.Equals(d.NativePageBgMode, "theme", StringComparison.OrdinalIgnoreCase);
+        if (!isCustomBg && string.IsNullOrWhiteSpace(d.NativePageSurfaceColor)) return baseHex;
+        double alpha = Math.Clamp(d.NativePageCardOpacity, 40, 100) / 100.0;
+        return HexToRgba(baseHex, alpha);
     }
 
     public string BuildSearchUrl(string query)
@@ -1095,7 +1127,7 @@ public class SettingsService
         string effectiveStyle = suppressLiveBg ? "minimal" : (activeScene != null ? ("studio_" + activeScene.Kind) : Data.NewTabStyle);
         var bgCss = effectiveStyle switch
         {
-            "minimal" => t.Bg,
+            "minimal" => BuildNativePageCssBackground(Data, t),
             "mesh" => $"radial-gradient(circle at 20% 20%, {acc1}38, transparent 45%), radial-gradient(circle at 80% 80%, {t.Accent2}30, transparent 45%), repeating-linear-gradient(0deg, {t.Border}55 0 1px, transparent 1px 42px), repeating-linear-gradient(90deg, {t.Border}55 0 1px, transparent 1px 42px), {t.Bg}",
             "stars" or "matrix" or "waves" or "constellation" or "rain" or "fluid" or "grid3d" or "video" or "wallpaper" or "studio_video" or "studio_web" or "studio_image" => t.Bg,
             _ => $"radial-gradient(circle at 20% 18%, {acc1}48, transparent 48%), radial-gradient(circle at 82% 80%, {t.Accent2}3e, transparent 50%), radial-gradient(circle at 55% 40%, {accBright}1c, transparent 45%), {t.Bg}"
@@ -1218,10 +1250,6 @@ public class SettingsService
             BuildWidgetToggleRow("Pomodoro Odak", "newTabShowPomodoro", Data.NewTabShowPomodoro) +
             BuildWidgetToggleRow("Mini Medya Kontrol", "newTabShowMediaControl", Data.NewTabShowMediaControl) +
             BuildWidgetToggleRow("Yapılacaklar", "newTabShowTodo", Data.NewTabShowTodo) +
-            BuildWidgetToggleRow("War Thunder İndirimleri", "newTabShowWarThunderSales", Data.NewTabShowWarThunderSales) +
-            BuildWidgetToggleRow("War Thunder İndirim Takvimi", "newTabShowWarThunderSaleCalendar", Data.NewTabShowWarThunderSaleCalendar) +
-            BuildWidgetToggleRow("War Thunder Etkinlikleri", "newTabShowWarThunderEvents", Data.NewTabShowWarThunderEvents) +
-            BuildWidgetToggleRow("War Thunder Hesap & Canlı", "newTabShowWarThunderProfile", Data.NewTabShowWarThunderProfile) +
             BuildWidgetToggleRow("Ücretsiz Oyun Radarı (Epic)", "newTabShowFreeGames", Data.NewTabShowFreeGames) +
             BuildWidgetToggleRow("GitHub Repoları", "newTabShowGitHubRepos", Data.NewTabShowGitHubRepos) +
             "</div></div></div>" +
@@ -1310,450 +1338,6 @@ public class SettingsService
                 </div>
                 """);
         }
-        if (Data.NewTabShowWarThunderSales)
-        {
-            var wtSnap = WarThunderSaleService.LoadCached(ProfileDir);
-            var wishTerms = (Data.WarThunderWishlist ?? "")
-                .Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(w => w.Length >= 2).ToList();
-
-            var orderedPacks = wtSnap.DiscountedPacks
-                .OrderByDescending(p => wishTerms.Any(w => p.Name.Contains(w, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            bool hasAnySale = orderedPacks.Count > 0 || wtSnap.SaleNews.Count > 0;
-            string badgeText = hasAnySale
-                ? (orderedPacks.Count > 0 ? $"🔥 {orderedPacks.Count} Paket İndirimde" : $"📢 {wtSnap.SaleNews.Count} İndirim Duyurusu")
-                : (wtSnap.CheckedUtc == DateTime.MinValue ? "⏳ Kontrol ediliyor..." : "✅ Şu an aktif indirim yok");
-            string badgeCls = hasAnySale ? "wt-badge hot" : "wt-badge";
-            string checkedStr = wtSnap.CheckedUtc == DateTime.MinValue
-                ? "Henüz kontrol edilmedi"
-                : wtSnap.CheckedUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
-
-            var wtSb = new System.Text.StringBuilder();
-            wtSb.Append($"<div class='widget wt-widget'>");
-            wtSb.Append("<div class='wt-hdr'><div class='w-title' style='margin:0'>🎖 War Thunder İndirimleri</div>");
-            wtSb.Append("<div style='display:flex;gap:5px;align-items:center'>");
-            wtSb.Append($"<span class='{badgeCls}'>{System.Net.WebUtility.HtmlEncode(badgeText)}</span>");
-            wtSb.Append("<button type='button' class='w-btn' title='Gaijin Mağazasını Şimdi Kontrol Et' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'refresh_wt_sales'}));this.textContent='⏳';\">↻</button>");
-            wtSb.Append("</div></div>");
-
-            if (wtSnap.SaleNews.Count > 0)
-            {
-                wtSb.Append("<div class='wt-news'>");
-                foreach (var n in wtSnap.SaleNews.Take(3))
-                    wtSb.Append($"<a class='wt-news-item' href='{System.Net.WebUtility.HtmlEncode(n.Url)}'>📢 {System.Net.WebUtility.HtmlEncode(n.Title)}</a>");
-                wtSb.Append("</div>");
-            }
-
-            if (orderedPacks.Count > 0)
-            {
-                wtSb.Append("<div class='wt-list'>");
-                foreach (var p in orderedPacks.Take(16))
-                {
-                    bool isWish = wishTerms.Any(w => p.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
-                    string wishTag = isWish ? "<span class='wt-wish'>⭐ TAKİPTE</span> " : "";
-                    string priceHtml = !string.IsNullOrEmpty(p.OldPrice)
-                        ? $"<s class='wt-old'>{System.Net.WebUtility.HtmlEncode(p.OldPrice)}</s> <b>{System.Net.WebUtility.HtmlEncode(p.NewPrice)}</b>"
-                        : $"<b>{System.Net.WebUtility.HtmlEncode(p.NewPrice)}</b>";
-                    wtSb.Append($"<a class='wt-item{(isWish ? " wish" : "")}' href='{System.Net.WebUtility.HtmlEncode(p.Url)}'>");
-                    wtSb.Append($"<div class='wt-name'>{wishTag}{System.Net.WebUtility.HtmlEncode(p.Name)}</div>");
-                    wtSb.Append($"<div class='wt-meta'><span class='wt-disc'>{System.Net.WebUtility.HtmlEncode(p.DiscountBadge)}</span><span class='wt-price'>{priceHtml}</span></div>");
-                    wtSb.Append("</a>");
-                }
-                wtSb.Append("</div>");
-            }
-            else if (wtSnap.SaleNews.Count == 0)
-            {
-                wtSb.Append($"<div class='wt-empty'>{System.Net.WebUtility.HtmlEncode(string.IsNullOrEmpty(wtSnap.StatusNote) ? "Gaijin.Net Store günlük olarak taranır. İndirim başladığında paketler burada listelenir." : wtSnap.StatusNote)}</div>");
-            }
-
-            wtSb.Append($"<div class='wt-foot'><span>Son kontrol: {checkedStr}</span><a href='https://store.gaijin.net/catalog.php?category=WarThunderPacks'>🛒 Gaijin Store →</a></div>");
-            wtSb.Append("</div>");
-            widgets.Add(wtSb.ToString());
-        }
-        if (Data.NewTabShowWarThunderEvents)
-        {
-            var evSnap = WarThunderEventService.LoadCached(ProfileDir);
-            var nowUtc = DateTime.UtcNow;
-            int activeCount = evSnap.Events.Count(e => e.StartUtc.HasValue && e.EndUtc.HasValue && nowUtc >= e.StartUtc.Value && nowUtc <= e.EndUtc.Value);
-            string evBadge = activeCount > 0
-                ? $"🟢 {activeCount} Aktif Etkinlik"
-                : (evSnap.Events.Count > 0 ? $"📋 {evSnap.Events.Count} Etkinlik" : (evSnap.CheckedUtc == DateTime.MinValue ? "⏳ Kontrol ediliyor..." : "Aktif etkinlik yok"));
-            string evCheckedStr = evSnap.CheckedUtc == DateTime.MinValue
-                ? "Henüz kontrol edilmedi"
-                : evSnap.CheckedUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
-
-            var evSb = new System.Text.StringBuilder();
-            evSb.Append("<div class='widget wt-widget'>");
-            evSb.Append("<div class='wt-hdr'><div class='w-title' style='margin:0'>🏆 War Thunder Etkinlik Araçları</div>");
-            evSb.Append("<div style='display:flex;gap:5px;align-items:center'>");
-            evSb.Append($"<span class='wt-badge{(activeCount > 0 ? " hot" : "")}'>{System.Net.WebUtility.HtmlEncode(evBadge)}</span>");
-            evSb.Append("<button type='button' class='w-btn' title='War Thunder Etkinliklerini Şimdi Kontrol Et' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'refresh_wt_events'}));this.textContent='⏳';\">↻</button>");
-            evSb.Append("</div></div>");
-
-            if (evSnap.Events.Count > 0)
-            {
-                evSb.Append("<div class='wt-list'>");
-                foreach (var ev in evSnap.Events)
-                {
-                    string dayPill = "📅 Duyuru";
-                    string subDates = "";
-                    int pct = 0;
-                    bool isActive = false;
-                    long startMs = ev.StartUtc.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(ev.StartUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() : 0;
-                    long endMs = ev.EndUtc.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(ev.EndUtc.Value, DateTimeKind.Utc)).ToUnixTimeMilliseconds() : 0;
-                    string evKindTag = ev.Title.Contains("Pages of History", StringComparison.OrdinalIgnoreCase)
-                        ? "📜 Tarih Sayfaları"
-                        : (ev.Title.Contains("Test", StringComparison.OrdinalIgnoreCase) ? "🧪 Test" : "🏆 Araç Etkinliği");
-
-                    if (ev.StartUtc.HasValue && ev.EndUtc.HasValue)
-                    {
-                        var stLoc = ev.StartUtc.Value.ToLocalTime();
-                        var enLoc = ev.EndUtc.Value.ToLocalTime();
-                        double totalDays = Math.Max(1.0, (ev.EndUtc.Value - ev.StartUtc.Value).TotalDays);
-                        int totalDaysInt = Math.Max(1, (int)Math.Round(totalDays));
-
-                        if (nowUtc < ev.StartUtc.Value)
-                        {
-                            var wait = ev.StartUtc.Value - nowUtc;
-                            dayPill = $"⏳ {(int)Math.Ceiling(wait.TotalDays)} gün sonra başlıyor";
-                        }
-                        else if (nowUtc <= ev.EndUtc.Value)
-                        {
-                            isActive = true;
-                            int curDay = Math.Clamp((int)Math.Floor((nowUtc - ev.StartUtc.Value).TotalDays) + 1, 1, totalDaysInt);
-                            var rem = ev.EndUtc.Value - nowUtc;
-                            string remTxt = rem.TotalDays >= 1 ? $"{(int)rem.TotalDays}g {rem.Hours}s kaldı" : $"{Math.Max(1, (int)rem.TotalHours)}s {rem.Minutes}dk kaldı";
-                            string stageTxt = (totalDaysInt >= 12 && totalDaysInt <= 24 && !ev.Title.Contains("Pages of History", StringComparison.OrdinalIgnoreCase))
-                                ? $" • Aşama {Math.Clamp((curDay + 1) / 2, 1, Math.Max(1, totalDaysInt / 2))}/{Math.Max(1, totalDaysInt / 2)}"
-                                : "";
-                            dayPill = $"🔥 {curDay}. Gün / {totalDaysInt}{stageTxt} • {remTxt}";
-                            pct = Math.Clamp((int)Math.Round(((nowUtc - ev.StartUtc.Value).TotalSeconds / Math.Max(1.0, (ev.EndUtc.Value - ev.StartUtc.Value).TotalSeconds)) * 100.0), 4, 100);
-                        }
-                        else
-                        {
-                            dayPill = "⚪ Sona Erdi";
-                            pct = 100;
-                        }
-                        subDates = $"{stLoc:dd.MM HH:mm} → {enLoc:dd.MM HH:mm}";
-                    }
-                    else if (!string.IsNullOrEmpty(ev.RawDateRange))
-                    {
-                        subDates = ev.RawDateRange;
-                    }
-
-                    evSb.Append($"<a class='wt-ev-card{(isActive ? " active" : "")}' data-start='{startMs}' data-end='{endMs}' href='{System.Net.WebUtility.HtmlEncode(ev.Url)}'>");
-                    evSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;gap:6px;'><span style='font-size:9.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em;'>{evKindTag}</span><span class='wt-ev-dates'>{System.Net.WebUtility.HtmlEncode(subDates)}</span></div>");
-                    evSb.Append($"<div class='wt-ev-title'>{System.Net.WebUtility.HtmlEncode(ev.Title)}</div>");
-                    evSb.Append($"<div class='wt-ev-pill'>{System.Net.WebUtility.HtmlEncode(dayPill)}</div>");
-                    if (pct > 0 || (startMs > 0 && endMs > startMs))
-                        evSb.Append($"<div class='wt-ev-bar'><div class='wt-ev-fill' style='width:{pct}%'></div></div>");
-                    evSb.Append("</a>");
-                }
-                evSb.Append("</div>");
-                evSb.Append("""
-                    <script>(function(){
-                      function tickEvents(){
-                        const now = Date.now();
-                        document.querySelectorAll('.wt-ev-card[data-start][data-end]').forEach(card => {
-                          const s = Number(card.dataset.start||0), e = Number(card.dataset.end||0);
-                          if(!s || !e || e <= s) return;
-                          const pill = card.querySelector('.wt-ev-pill');
-                          const fill = card.querySelector('.wt-ev-fill');
-                          if(now >= s && now <= e){
-                            const totDays = Math.max(1, Math.round((e - s) / 86400000));
-                            const curDay = Math.min(totDays, Math.max(1, Math.floor((now - s) / 86400000) + 1));
-                            const remMs = e - now;
-                            const d = Math.floor(remMs / 86400000), h = Math.floor((remMs % 86400000) / 3600000), m = Math.floor((remMs % 3600000) / 60000);
-                            const remTxt = d >= 1 ? `${d}g ${h}s kaldı` : `${h}s ${m}dk kaldı`;
-                            const pct = Math.min(100, Math.max(4, Math.round(((now - s) / (e - s)) * 100)));
-                            if(pill) pill.textContent = `🔥 ${curDay}. Gün / ${totDays} • ${remTxt}`;
-                            if(fill) fill.style.width = pct + '%';
-                          }
-                        });
-                      }
-                      setInterval(tickEvents, 60000);
-                    })();</script>
-                    """);
-            }
-            else
-            {
-                evSb.Append($"<div class='wt-empty'>{System.Net.WebUtility.HtmlEncode(string.IsNullOrEmpty(evSnap.StatusNote) ? "War Thunder etkinlik araçları günlük taranır. Yeni etkinlik başladığında gün sayacı burada görünür." : evSnap.StatusNote)}</div>");
-            }
-
-            evSb.Append($"<div class='wt-foot'><span>Son kontrol: {evCheckedStr}</span><a href='https://warthunder.com/en/news/?tags=Event'>🏆 Tüm Etkinlikler →</a></div>");
-            evSb.Append("</div>");
-            widgets.Add(evSb.ToString());
-        }
-        if (Data.NewTabShowWarThunderProfile)
-        {
-            var nick = (Data.WarThunderNickname ?? "").Trim();
-            var profSnap = WarThunderProfileService.LoadCached(ProfileDir);
-            var prSb = new System.Text.StringBuilder();
-            prSb.Append("<div class='widget wt-widget'>");
-            prSb.Append("<div class='wt-hdr'><div class='w-title' style='margin:0'>War Thunder Hesabım</div>");
-            prSb.Append("<div style='display:flex;gap:5px;align-items:center'>");
-            prSb.Append("<span id='wtLiveBadge' class='wt-badge'>Oyun Kapalı</span>");
-            if (!string.IsNullOrEmpty(nick))
-            {
-                prSb.Append("<button type='button' class='w-btn' title='Kullanıcı Adını Değiştir' onclick='toggleWtNickEdit()'>✎</button>");
-                prSb.Append("<button type='button' class='w-btn' title='Profili Şimdi Güncelle' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'refresh_wt_profile'}));this.textContent='…';\">↻</button>");
-            }
-            prSb.Append("</div></div>");
-
-            prSb.Append("<div id='wtLiveBox' class='wt-live-box' style='display:none;'></div>");
-
-            if (string.IsNullOrEmpty(nick))
-            {
-                prSb.Append("<div class='wt-empty' style='margin-bottom:6px;'>Oyun içi kullanıcı adını (nickname) girerek hesabını ve canlı maç telemetrini takip et:</div>");
-                prSb.Append("<div class='w-row'><input id='wtNickInline' class='w-input' placeholder='War Thunder Nickname...' onkeydown=\"if(event.key==='Enter')saveWtNick()\"/><button type='button' class='w-btn' onclick='saveWtNick()'>Bağla</button></div>");
-            }
-            else
-            {
-                string encNick = Uri.EscapeDataString(nick);
-                string htmlNick = System.Net.WebUtility.HtmlEncode(profSnap.Nickname is { Length: > 0 } sn ? sn : nick);
-                string sqText = !string.IsNullOrEmpty(profSnap.Squadron) ? $" <span style='color:#c4b5fd;font-size:11px;'>[{System.Net.WebUtility.HtmlEncode(profSnap.Squadron)}]</span>" : "";
-                string badgeRight = !string.IsNullOrEmpty(profSnap.Level)
-                    ? $"<span class='wt-disc' style='background:#7c3aed;'>Lv.{System.Net.WebUtility.HtmlEncode(profSnap.Level)}</span>"
-                    : (!string.IsNullOrEmpty(profSnap.RankLabel)
-                        ? $"<span class='wt-badge'>{System.Net.WebUtility.HtmlEncode(profSnap.RankLabel)}</span>"
-                        : "");
-
-                prSb.Append($"<div id='wtNickEditRow' class='w-row' style='display:none;margin-bottom:8px;'><input id='wtNickInline' class='w-input' value='{System.Net.WebUtility.HtmlEncode(nick)}' placeholder='War Thunder Nickname...' onkeydown=\"if(event.key==='Enter')saveWtNick()\"/><button type='button' class='w-btn' onclick='saveWtNick()'>Kaydet</button></div>");
-                prSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:6px;'><b style='font-size:13.5px;color:#fff;'>{htmlNick}{sqText}</b>{badgeRight}</div>");
-
-                bool hasModes = profSnap.Arcade != null || profSnap.Realistic != null || profSnap.Simulator != null;
-                if (hasModes)
-                {
-                    prSb.Append("<div class='wt-mode-tabs' id='wtModeTabs'>");
-                    if (profSnap.Realistic != null) prSb.Append("<button type='button' class='wt-mode-btn' data-mode='r' onclick=\"setWtMode('r')\">RB · Gerçekçi</button>");
-                    if (profSnap.Arcade != null) prSb.Append("<button type='button' class='wt-mode-btn' data-mode='a' onclick=\"setWtMode('a')\">AB · Basit</button>");
-                    if (profSnap.Simulator != null) prSb.Append("<button type='button' class='wt-mode-btn' data-mode='s' onclick=\"setWtMode('s')\">SB · Sim</button>");
-                    prSb.Append("</div>");
-                    prSb.Append("<div id='wtStatsGrid' style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:7px;'></div>");
-                    prSb.Append("<div id='wtEffBarWrap' style='margin-bottom:7px;'></div>");
-                    prSb.Append("<div id='wtStatsSub' class='wt-sub'></div>");
-                }
-                else if (!string.IsNullOrEmpty(profSnap.Battles) || !string.IsNullOrEmpty(profSnap.WinRate) || !string.IsNullOrEmpty(profSnap.Kills))
-                {
-                    prSb.Append("<div style='display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;'>");
-                    prSb.Append($"<div class='wt-stat'><span>Savaş</span><b>{System.Net.WebUtility.HtmlEncode(string.IsNullOrEmpty(profSnap.Battles) ? "—" : profSnap.Battles)}</b></div>");
-                    prSb.Append($"<div class='wt-stat'><span>Kazanma</span><b>{System.Net.WebUtility.HtmlEncode(string.IsNullOrEmpty(profSnap.WinRate) ? "—" : profSnap.WinRate)}</b></div>");
-                    prSb.Append($"<div class='wt-stat'><span>İmha</span><b>{System.Net.WebUtility.HtmlEncode(string.IsNullOrEmpty(profSnap.Kills) ? "—" : profSnap.Kills)}</b></div>");
-                    prSb.Append("</div>");
-                }
-                else
-                {
-                    prSb.Append($"<div class='wt-empty' style='margin-bottom:6px;'>{System.Net.WebUtility.HtmlEncode(string.IsNullOrEmpty(profSnap.StatusNote) ? "Profil bağlantısı aktif." : profSnap.StatusNote)}</div>");
-                }
-
-                var footNote = !string.IsNullOrEmpty(profSnap.LastStatDate) && profSnap.LastStatDate.Length >= 10
-                    ? $"<span style='opacity:.75'>{System.Net.WebUtility.HtmlEncode(profSnap.LastStatDate[..10])}</span>"
-                    : "<span>Profil</span>";
-                prSb.Append($"<div class='wt-foot'>{footNote}<div style='display:flex;gap:8px;flex-wrap:wrap;'><a href='https://warthunder.com/en/community/userinfo/?nick={encNick}'>Resmi</a><a href='https://statshark.net/player/{encNick}'>StatShark</a><a href='https://thunderskill.com/en/stat/{encNick}'>ThunderSkill ↗</a></div></div>");
-            }
-            prSb.Append("</div>");
-
-            var modesPayload = JsonSerializer.Serialize(new
-            {
-                nick = nick,
-                pref = string.IsNullOrWhiteSpace(profSnap.PreferredMode) ? "r" : profSnap.PreferredMode,
-                a = profSnap.Arcade,
-                r = profSnap.Realistic,
-                s = profSnap.Simulator
-            });
-
-            prSb.Append($$"""
-                <script>(function(){
-                  const WT_DATA = {{modesPayload}};
-                  window.toggleWtNickEdit = function(){
-                    const row = document.getElementById('wtNickEditRow');
-                    if(!row) return;
-                    row.style.display = row.style.display === 'none' ? 'flex' : 'none';
-                    if(row.style.display === 'flex') document.getElementById('wtNickInline')?.focus();
-                  };
-                  window.saveWtNick = function(){
-                    const v = (document.getElementById('wtNickInline')?.value || '').trim();
-                    if(!v) return;
-                    window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'set_wt_nickname',value:v}));
-                  };
-                  function fmtNum(n){ return Number(n || 0).toLocaleString('tr-TR'); }
-                  function fmtDec(n, d){ return Number(n || 0).toFixed(d).replace('.', ','); }
-                  window.setWtMode = function(mode){
-                    const m = WT_DATA[mode] || WT_DATA.r || WT_DATA.a || WT_DATA.s;
-                    const grid = document.getElementById('wtStatsGrid');
-                    const sub = document.getElementById('wtStatsSub');
-                    if(!m || !grid) return;
-                    document.querySelectorAll('#wtModeTabs .wt-mode-btn').forEach(b => {
-                      b.classList.toggle('active', b.dataset.mode === mode);
-                    });
-                    const wrDelta = (m.WinRate || 0) - (m.PrevWinRate || m.WinRate || 0);
-                    const deltaHtml = Math.abs(wrDelta) >= 0.05
-                      ? `<em style="font-style:normal;font-size:9.5px;margin-left:3px;color:${wrDelta>0?'#34d399':'#f87171'}">${wrDelta>0?'+':''}${fmtDec(wrDelta,1)}</em>` : '';
-                    const effColor = m.Efficiency >= 65 ? '#34d399' : (m.Efficiency >= 50 ? '#fbbf24' : '#e2e8f0');
-                    grid.innerHTML =
-                      `<div class="wt-stat"><span>Savaş</span><b>${fmtNum(m.Missions)}</b></div>` +
-                      `<div class="wt-stat"><span>Kazanma</span><b>%${fmtDec(m.WinRate,1)}${deltaHtml}</b></div>` +
-                      `<div class="wt-stat"><span>K/D</span><b>${fmtDec(m.Kd,2)}</b></div>` +
-                      `<div class="wt-stat"><span>Verim</span><b style="color:${effColor}">${m.Efficiency > 0 ? '%' + fmtDec(m.Efficiency,1) : '—'}</b></div>`;
-                    const effWrap = document.getElementById('wtEffBarWrap');
-                    if(effWrap && m.Efficiency > 0){
-                      const effPct = Math.min(100, Math.max(5, Math.round(m.Efficiency)));
-                      effWrap.innerHTML = `<div class="wt-ev-bar" title="Verimlilik: %${fmtDec(m.Efficiency,1)}"><div class="wt-ev-fill" style="width:${effPct}%;background:${effColor};"></div></div>`;
-                    }
-                    if(sub){
-                      sub.innerHTML =
-                        `<span>Maç/İmha: <b>${fmtDec(m.KillsPerBattle,1)}</b></span>` +
-                        `<span>Hava K/D: <b>${fmtDec(m.KdAir,1)}</b></span>` +
-                        `<span>Kara K/D: <b>${fmtDec(m.KdGround,1)}</b></span>` +
-                        `<span>Zafer: <b>${fmtNum(m.Wins)}</b></span>`;
-                    }
-                  };
-                  if (WT_DATA.r || WT_DATA.a || WT_DATA.s) setWtMode(WT_DATA.pref || 'r');
-
-                  // Live War Thunder localhost:8111 Telemetry + Match Kill/Death/Award Feed
-                  const NATIONS = { germ:'DE', ussr:'USSR', us:'US', uk:'UK', jp:'JP', cn:'CN', it:'IT', fr:'FR', sw:'SE', il:'IL' };
-                  function formatVehicle(raw){
-                    if(!raw) return 'War Thunder';
-                    let s = String(raw).replace(/^(tankModels|ships|helicopters|aircraft)\//i, '');
-                    let nat = '';
-                    const parts = s.split('_');
-                    if(parts.length > 1 && NATIONS[parts[0].toLowerCase()]){
-                      nat = NATIONS[parts.shift().toLowerCase()] + ' · ';
-                    }
-                    const pretty = parts.map(w => {
-                      const lw = w.toLowerCase();
-                      if(lw === 'pzkpfw') return 'Pz.Kpfw.';
-                      if(lw === 'ausf') return 'Ausf.';
-                      if(lw === 'stug') return 'StuG';
-                      if(lw === 'sdkfz') return 'Sd.Kfz.';
-                      if(/^(i|ii|iii|iv|v|vi|vii|viii|ix|x)$/.test(lw)) return w.toUpperCase();
-                      if(w.length <= 2) return w.toUpperCase();
-                      return w.charAt(0).toUpperCase() + w.slice(1);
-                    }).join(' ');
-                    return nat + pretty;
-                  }
-                  function cleanObj(txt){
-                    if(!txt) return '';
-                    return String(txt)
-                      .replace(/â•¸|╠╝/g, 'A').replace(/â•¹|╠╣/g, 'B').replace(/â•º|╠║/g, 'C')
-                      .replace(/[^\x20-\x7E\u00C0-\u024F\u0400-\u04FF]/g, '').replace(/\s+/g, ' ').trim();
-                  }
-                  async function fetchJson(url, ms){
-                    const ctl = new AbortController();
-                    const tm = setTimeout(() => ctl.abort(), ms || 1100);
-                    try {
-                      const r = await fetch(url, { signal: ctl.signal });
-                      clearTimeout(tm);
-                      if(!r.ok) return null;
-                      return await r.json();
-                    } catch { clearTimeout(tm); return null; }
-                  }
-
-                  let lastEvtId = 0, lastDmgId = 0, matchKills = 0, matchDeaths = 0, matchAwards = 0;
-                  let recentFeed = [];
-                  let wasInBattle = false;
-                  const nickLow = (WT_DATA.nick || '').toLowerCase();
-
-                  function resetMatch(){
-                    lastEvtId = 0; lastDmgId = 0; matchKills = 0; matchDeaths = 0; matchAwards = 0; recentFeed = [];
-                  }
-
-                  async function pollWtLocal(){
-                    if(document.hidden || !document.hasFocus()) return;
-                    const badge = document.getElementById('wtLiveBadge');
-                    const box = document.getElementById('wtLiveBox');
-                    if(!badge || !box) return;
-
-                    const ind = await fetchJson('http://127.0.0.1:8111/indicators', 1000);
-                    if(!ind){
-                      badge.textContent = 'Oyun Kapalı';
-                      badge.className = 'wt-badge';
-                      box.style.display = 'none';
-                      if(wasInBattle){ wasInBattle = false; resetMatch(); }
-                      return;
-                    }
-                    if(!ind.valid){
-                      badge.textContent = 'Hangarda';
-                      badge.className = 'wt-badge hangar';
-                      box.style.display = 'block';
-                      box.innerHTML = '<div style="color:#fde68a;">Oyun açık (Hangarda) — maça girdiğinde canlı araç ve skor takibi otomatik başlar.</div>';
-                      if(wasInBattle){ wasInBattle = false; resetMatch(); }
-                      return;
-                    }
-
-                    if(!wasInBattle){ wasInBattle = true; resetMatch(); }
-                    const army = (ind.army || '').toLowerCase();
-                    const armyLabel = army === 'tank' ? 'Tank' : (army === 'air' ? 'Uçak' : (army === 'ship' ? 'Gemi' : 'Savaşta'));
-                    badge.textContent = 'Savaşta · ' + armyLabel;
-                    badge.className = 'wt-badge live';
-
-                    const [st, mis, hud] = await Promise.all([
-                      army !== 'tank' ? fetchJson('http://127.0.0.1:8111/state', 900) : Promise.resolve(null),
-                      fetchJson('http://127.0.0.1:8111/mission.json', 900),
-                      fetchJson(`http://127.0.0.1:8111/hudmsg?lastEvt=${lastEvtId}&lastDmg=${lastDmgId}`, 900)
-                    ]);
-
-                    if(hud && Array.isArray(hud.damage)){
-                      for(const d of hud.damage){
-                        if(d.id > lastDmgId) lastDmgId = d.id;
-                        const msg = String(d.msg || '');
-                        const low = msg.toLowerCase();
-                        if(nickLow && low.includes(nickLow)){
-                          if(low.includes(' has achieved ')) matchAwards++;
-                          else if(low.startsWith(nickLow) && (low.includes(' destroyed ') || low.includes(' shot down '))) matchKills++;
-                          else if(low.includes(' destroyed ' + nickLow) || low.includes(' shot down ' + nickLow)) matchDeaths++;
-                          recentFeed.unshift(msg);
-                          if(recentFeed.length > 2) recentFeed.pop();
-                        }
-                      }
-                    }
-                    if(hud && Array.isArray(hud.events)){
-                      for(const ev of hud.events){ if(ev.id > lastEvtId) lastEvtId = ev.id; }
-                    }
-
-                    const veh = formatVehicle(ind.type || ind.army);
-                    const chips = [];
-                    if(army === 'tank'){
-                      if(ind.speed != null) chips.push(`Hız: ${Math.round(Math.abs(ind.speed))} km/s`);
-                      if(ind.gear != null){
-                        const n = ind.gear_neutral || 0;
-                        const g = ind.gear === 0 ? 'R' : (ind.gear === n ? 'N' : (ind.gear > n ? (ind.gear - n) : ('R' + (n - ind.gear))));
-                        chips.push(`Vites: ${g}`);
-                      }
-                      if(ind.rpm != null && ind.rpm > 0) chips.push(`${Math.round(ind.rpm)} RPM`);
-                      if(ind.crew_total > 0) chips.push(`Mürettebat: ${Math.round(ind.crew_current ?? ind.crew_total)}/${Math.round(ind.crew_total)}`);
-                      if(ind.stabilizer > 0) chips.push('STAB');
-                      if(ind.lws > 0) chips.push('LWS');
-                    } else {
-                      const ias = st && st['IAS, km/h'] != null ? Math.round(st['IAS, km/h']) : (ind.speed != null ? Math.round(ind.speed * 3.6) : null);
-                      const alt = st && st['H, m'] != null ? Math.round(st['H, m']) : (ind.altitude_hour != null ? Math.round(ind.altitude_hour) : null);
-                      const thr = st && st['throttle 1, %'] != null ? Math.round(st['throttle 1, %']) : null;
-                      if(ias != null) chips.push(`IAS: ${ias} km/s`);
-                      if(alt != null) chips.push(`İrtifa: ${alt} m`);
-                      if(thr != null) chips.push(`Gaz: %${thr}`);
-                    }
-
-                    let html = `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;"><b style="color:#ecfdf5;font-size:12px;">${veh}</b>`;
-                    if(nickLow){
-                      html += `<span style="font-size:11px;color:#6ee7b7;font-weight:600;">Maç: ${matchKills} İmha · ${matchDeaths} Ölüm${matchAwards>0?' · '+matchAwards+' Ödül':''}</span>`;
-                    }
-                    html += `</div>`;
-                    if(chips.length) html += `<div style="font-size:11px;color:#a7f3d0;opacity:.92;">${chips.join('  •  ')}</div>`;
-                    const obj = mis && Array.isArray(mis.objectives) && mis.objectives[0] ? cleanObj(mis.objectives[0].text) : '';
-                    if(obj) html += `<div class="wt-live-feed" style="color:#94a3b8;">Görev: ${obj}</div>`;
-                    if(recentFeed.length) html += `<div class="wt-live-feed">${recentFeed[0]}</div>`;
-
-                    box.style.display = 'block';
-                    box.innerHTML = html;
-                  }
-                  pollWtLocal();
-                  setInterval(pollWtLocal, 2500);
-                })();</script>
-                """);
-            widgets.Add(prSb.ToString());
-        }
         if (Data.NewTabShowFreeGames && !suppressLiveBg)
         {
             var fgList = FreeGamesService.GetCached();
@@ -1794,80 +1378,6 @@ public class SettingsService
             }
             fgSb.Append("</div>");
             widgets.Add(fgSb.ToString());
-        }
-        if (Data.NewTabShowWarThunderSaleCalendar)
-        {
-            widgets.Add("""
-                <div class="widget wt-widget" id="wtCalWidget">
-                  <div class="wt-hdr">
-                    <div class="w-title" style="margin:0">📅 War Thunder İndirim Takvimi</div>
-                    <a href="https://store.gaijin.net/catalog.php?category=WarThunderPacks" style="font-size:10.5px;color:#7e9ad0;text-decoration:none;font-weight:600;flex-shrink:0;">Mağaza ↗</a>
-                  </div>
-                  <div id="wtCalNext" style="background:rgba(245,158,11,.13);border:1px solid rgba(245,158,11,.38);border-radius:8px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:#fde68a;font-weight:600;line-height:1.35;">Hesaplanıyor...</div>
-                  <div id="wtCalList" class="wt-list"></div>
-                  <div class="wt-foot"><span>Yıllık Gaijin Takvimi</span><a href="https://warthunder.com/en/news/?tags=Sale">İndirim Haberleri ↗</a></div>
-                  <script>(function(){
-                    const now = new Date();
-                    const y = now.getFullYear();
-                    const events = [
-                      { icon:'🧧', name:'Ay Yeni Yılı İndirimi', sm:1, sd:29, em:2, ed:5, disc:'%30–50 Paket', label:'29 Oca – 5 Şub' },
-                      { icon:'🎖', name:'Mayıs / Zafer Günü', sm:4, sd:29, em:5, ed:13, disc:'%30 SL/GE • %50 Paket', label:'29 Nis – 13 May' },
-                      { icon:'☀', name:'Yaz İndirimi (Summer)', sm:6, sd:24, em:7, ed:8, disc:'%50 Mağaza Paketi', label:'24 Haz – 8 Tem' },
-                      { icon:'🎂', name:'WT Yıldönümü', sm:10, sd:29, em:11, ed:12, disc:'%50 SL/GE/Prem/Paket', label:'29 Eki – 12 Kas' },
-                      { icon:'🖤', name:'Black Friday', sm:11, sd:24, em:11, ed:30, disc:'Özel Siyah Araçlar', label:'24 – 30 Kas' },
-                      { icon:'❄', name:'Kış / Yılbaşı (Oyun İçi)', sm:12, sd:18, em:12, ed:26, disc:'%50 SL/GE/Premium', label:'18 – 26 Ara' },
-                      { icon:'🎁', name:'Kış / Yılbaşı (Mağaza)', sm:12, sd:26, em:1, ed:2, disc:'%50 Mağaza Paketi', label:'26 Ara – 2 Oca' }
-                    ];
-                    function resolve(ev){
-                      const wraps = ev.em < ev.sm;
-                      let s, e;
-                      // Handle Jan 1-2 for Dec->Jan cross-year sales first!
-                      if (wraps) {
-                        const prevS = new Date(y - 1, ev.sm - 1, ev.sd, 0, 0, 0);
-                        const prevE = new Date(y, ev.em - 1, ev.ed, 23, 59, 59);
-                        if (now >= prevS && now <= prevE) { s = prevS; e = prevE; }
-                      }
-                      if (!s) {
-                        s = new Date(y, ev.sm - 1, ev.sd, 0, 0, 0);
-                        e = new Date(wraps ? y + 1 : y, ev.em - 1, ev.ed, 23, 59, 59);
-                        if (now > e) {
-                          s = new Date(y + 1, ev.sm - 1, ev.sd, 0, 0, 0);
-                          e = new Date(wraps ? y + 2 : y + 1, ev.em - 1, ev.ed, 23, 59, 59);
-                        }
-                      }
-                      const active = now >= s && now <= e;
-                      const daysToStart = Math.max(0, Math.ceil((s - now) / 86400000));
-                      const daysLeft = active ? Math.max(1, Math.ceil((e - now) / 86400000)) : 0;
-                      const pct = active ? Math.min(100, Math.max(5, Math.round(((now - s) / Math.max(1, e - s)) * 100))) : 0;
-                      return { ...ev, s, e, active, daysToStart, daysLeft, pct };
-                    }
-                    const items = events.map(resolve).sort((a,b) => (a.active !== b.active ? (a.active ? -1 : 1) : a.daysToStart - b.daysToStart));
-                    const next = items[0];
-                    const nextEl = document.getElementById('wtCalNext');
-                    if (nextEl && next) {
-                      if (next.active) {
-                        nextEl.style.background = 'rgba(220,38,38,.16)';
-                        nextEl.style.borderColor = 'rgba(248,113,113,.45)';
-                        nextEl.style.color = '#fecaca';
-                        nextEl.innerHTML = `🔥 <b>${next.name}</b> şu an AKTİF — <b>${next.daysLeft} gün kaldı</b> (${next.disc})<div class="wt-ev-bar" style="margin-top:5px;"><div class="wt-ev-fill" style="width:${next.pct}%;background:#f87171;"></div></div>`;
-                      } else {
-                        nextEl.innerHTML = `⏳ Sıradaki: <b>${next.name}</b> — <b>${next.daysToStart} gün</b> kaldı (${next.disc})`;
-                      }
-                    }
-                    const listEl = document.getElementById('wtCalList');
-                    if (listEl) {
-                      listEl.innerHTML = items.map(it => {
-                        const badge = it.active
-                          ? `<span style="background:#dc2626;color:#fff;padding:2px 6px;border-radius:5px;font-size:9.5px;font-weight:800;flex-shrink:0;">AKTİF • ${it.daysLeft}g</span>`
-                          : `<span style="background:rgba(148,163,184,.16);color:#cbd5e1;padding:2px 6px;border-radius:5px;font-size:9.5px;font-weight:600;flex-shrink:0;">${it.daysToStart}g</span>`;
-                        return `<a class="wt-item${it.active ? ' wish' : ''}" href="https://warthunder.com/en/news/?tags=Sale" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;">` +
-                               `<div style="min-width:0;flex:1;"><div style="font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${it.icon} ${it.name}</div>` +
-                               `<div style="font-size:10px;color:#94a3b8;">${it.label} • ${it.disc}</div></div>${badge}</a>`;
-                      }).join('');
-                    }
-                  })();</script>
-                </div>
-                """);
         }
         if (Data.NewTabShowGitHubRepos)
         {

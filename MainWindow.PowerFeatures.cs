@@ -123,15 +123,12 @@ public partial class MainWindow
         d.ActiveBrowserModeId = "";
         d.SavedNormalMode = null;
         d.WorkspaceThemes.Clear();
-        d.Theme = "Brave Nightly";
+        d.Theme = "Obsidian Graphite";
         d.CustomAccent = "";
         d.ShowBookmarksBar = true;
         d.CompactMode = false;
         d.EcoMode = false;
-        d.SoundPack = "cyber";
-        d.NewTabShowWarThunderSales = true;
-        d.NewTabShowWarThunderEvents = true;
-        d.NewTabShowWarThunderProfile = true;
+        d.SoundPack = "off";
         _focusAllowedHosts.Clear();
 
         App.Settings.Save();
@@ -178,9 +175,6 @@ public partial class MainWindow
         if (target.MuteUiSounds) d.SoundPack = "off";
         else if (d.SoundPack == "off") d.SoundPack = "cyber";
         d.EcoMode = target.EcoMode;
-        d.NewTabShowWarThunderSales = target.ShowWarThunderWidgets;
-        d.NewTabShowWarThunderEvents = target.ShowWarThunderWidgets;
-        d.NewTabShowWarThunderProfile = target.ShowWarThunderWidgets;
 
         if (!string.IsNullOrWhiteSpace(target.TargetWorkspaceId) && d.Workspaces.Any(w => w.Id == target.TargetWorkspaceId))
             SwitchWorkspace(target.TargetWorkspaceId);
@@ -1528,13 +1522,11 @@ public partial class MainWindow
             var chkCompact = MakeChk("Kompakt Modu Aç (Üst Araç Çubuğunu Daralt)", m.CompactMode);
             var chkMuteUi = MakeChk("Arayüz Seslerini Sustur", m.MuteUiSounds);
             var chkEco = MakeChk("Eko / Düşük RAM ve GPU Modunu Aç (Oyunlar için)", m.EcoMode);
-            var chkWt = MakeChk("War Thunder Widget'larını Göster", m.ShowWarThunderWidgets);
             behPanel.Children.Add(chkNoLiveBg);
             behPanel.Children.Add(chkBm);
             behPanel.Children.Add(chkCompact);
             behPanel.Children.Add(chkMuteUi);
             behPanel.Children.Add(chkEco);
-            behPanel.Children.Add(chkWt);
             editorPanel.Children.Add(MakeCard("DAVRANIŞ & PERFORMANS", behPanel));
 
             // Card 3: Focus Protection
@@ -1568,7 +1560,6 @@ public partial class MainWindow
                 m.Theme = th == "Mevcut Temayı Koru" ? "" : th;
                 m.TargetWorkspaceId = (wsCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
                 m.DisableLiveWallpaper = chkNoLiveBg.IsChecked == true;
-                m.ShowWarThunderWidgets = chkWt.IsChecked == true;
                 m.ShowBookmarksBar = chkBm.IsChecked == true;
                 m.CompactMode = chkCompact.IsChecked == true;
                 m.MuteUiSounds = chkMuteUi.IsChecked == true;
@@ -1600,7 +1591,6 @@ public partial class MainWindow
                     Icon = m.Icon,
                     Theme = m.Theme,
                     DisableLiveWallpaper = m.DisableLiveWallpaper,
-                    ShowWarThunderWidgets = m.ShowWarThunderWidgets,
                     ShowBookmarksBar = m.ShowBookmarksBar,
                     CompactMode = m.CompactMode,
                     MuteUiSounds = m.MuteUiSounds,
@@ -3695,17 +3685,7 @@ public partial class MainWindow
         ghDock.Children.Add(ghUserBox);
         ghDock.Children.Add(ghChk);
 
-        var wtCalChk = new CheckBox
-        {
-            Content = "📅 War Thunder Yıllık İndirim Takvimi (Canlı Geri Sayım)",
-            IsChecked = App.Settings.Data.NewTabShowWarThunderSaleCalendar,
-            Foreground = Brushes.White, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
-        };
-        wtCalChk.Checked += (_, _) => { App.Settings.Data.NewTabShowWarThunderSaleCalendar = true; SyncNewTabs(); };
-        wtCalChk.Unchecked += (_, _) => { App.Settings.Data.NewTabShowWarThunderSaleCalendar = false; SyncNewTabs(); };
-
         topStack.Children.Add(ghDock);
-        topStack.Children.Add(wtCalChk);
         topBar.Child = topStack;
         DockPanel.SetDock(topBar, Dock.Top);
         root.Children.Add(topBar);

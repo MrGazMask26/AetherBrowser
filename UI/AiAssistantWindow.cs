@@ -1629,14 +1629,6 @@ public class AiAssistantWindow : Window
                     AddActionPill(footer, $"Video açıldı: {act.Target}");
                 }
                 break;
-            case "wt_sales":
-                var sRes = await BrowserAgentRouter.InterpretCommandAsync("war thunder indirimleri");
-                AddChatBubble(isUser: false, sRes.Target);
-                break;
-            case "wt_events":
-                var eRes = await BrowserAgentRouter.InterpretCommandAsync("war thunder etkinlikleri");
-                AddChatBubble(isUser: false, eRes.Target);
-                break;
             case "browser_cmd":
                 _onExecuteBrowserAction?.Invoke(new("browser_cmd", act.Target, $"Komut: {act.Target}", "Aether AI"));
                 AddActionPill(footer, $"Uygulandı: {act.Target}");

@@ -32,19 +32,6 @@ public static class BrowserAgentRouter
         ["instagram"] = "https://www.instagram.com",
         ["twitter"] = "https://x.com",
         ["x"] = "https://x.com",
-        ["war thunder"] = "https://warthunder.com",
-        ["war thunder haber"] = "https://warthunder.com/en/news",
-        ["war thunder wiki"] = "https://wiki.warthunder.com",
-        ["war thunder market"] = "https://trade.gaijin.net/",
-        ["war thunder pazar"] = "https://trade.gaijin.net/",
-        ["gaijin market"] = "https://trade.gaijin.net/",
-        ["gaijin pazar"] = "https://trade.gaijin.net/",
-        ["gaijin trade"] = "https://trade.gaijin.net/",
-        ["war thunder mağaza"] = "https://store.gaijin.net/",
-        ["war thunder store"] = "https://store.gaijin.net/",
-        ["gaijin mağaza"] = "https://store.gaijin.net/",
-        ["gaijin store"] = "https://store.gaijin.net/",
-        ["gaijin"] = "https://store.gaijin.net/",
         ["netflix"] = "https://www.netflix.com",
         ["wikipedia"] = "https://tr.wikipedia.org",
         ["vikipedi"] = "https://tr.wikipedia.org",
@@ -115,77 +102,6 @@ public static class BrowserAgentRouter
             return $"https://www.youtube.com/watch?v={chosen}";
         }
         catch { return null; }
-    }
-
-    private static async Task<BrowserAgentCommand> AnswerWarThunderSalesAsync()
-    {
-        try
-        {
-            var snap = await WarThunderSaleService.RefreshAsync(App.Settings.ProfileDir);
-            var sb = new StringBuilder();
-            if (snap.DiscountedPacks.Count > 0)
-            {
-                sb.AppendLine($"Gaijin Store'da şu an {snap.DiscountedPacks.Count} paket indirimde:");
-                foreach (var p in snap.DiscountedPacks.Take(8))
-                    sb.AppendLine($"• {p.Name} ({p.DiscountBadge} • {p.NewPrice})");
-                if (snap.DiscountedPacks.Count > 8)
-                    sb.AppendLine($"...ve {snap.DiscountedPacks.Count - 8} paket daha.");
-            }
-            else
-            {
-                sb.AppendLine("Gaijin Store'da şu an aktif indirimli araç paketi görünmüyor.");
-            }
-
-            if (snap.SaleNews.Count > 0)
-            {
-                sb.AppendLine("\nResmi İndirim Duyuruları:");
-                foreach (var n in snap.SaleNews.Take(3))
-                    sb.AppendLine($"• {n.Title}");
-            }
-            return new("answer", sb.ToString().Trim(), "War Thunder güncel indirim durumu", "Aether Canlı Veri", "https://store.gaijin.net/catalog.php?category=WarThunder&partner=News");
-        }
-        catch
-        {
-            return new("open_url", "https://store.gaijin.net/", "Gaijin Mağazası açılıyor", "Yerel Kural");
-        }
-    }
-
-    private static async Task<BrowserAgentCommand> AnswerWarThunderEventsAsync()
-    {
-        try
-        {
-            var snap = await WarThunderEventService.RefreshAsync(App.Settings.ProfileDir);
-            if (snap.Events.Count == 0)
-                return new("answer", "Şu an aktif War Thunder araç etkinliği bulunamadı.", "War Thunder etkinlik durumu", "Aether Canlı Veri", "https://warthunder.com/en/news");
-
-            var sb = new StringBuilder();
-            sb.AppendLine($"War Thunder'da {snap.Events.Count} aktif / güncel etkinlik:");
-            var now = DateTime.UtcNow;
-            foreach (var ev in snap.Events.Take(5))
-            {
-                string info = ev.RawDateRange;
-                if (ev.StartUtc.HasValue && ev.EndUtc.HasValue)
-                {
-                    int totalDays = Math.Max(1, (int)Math.Ceiling((ev.EndUtc.Value - ev.StartUtc.Value).TotalDays));
-                    if (now < ev.StartUtc.Value)
-                        info = $"Başlamasına {(int)Math.Ceiling((ev.StartUtc.Value - now).TotalDays)} gün var";
-                    else if (now > ev.EndUtc.Value)
-                        info = "Sona erdi";
-                    else
-                    {
-                        int curDay = Math.Clamp((int)Math.Floor((now - ev.StartUtc.Value).TotalDays) + 1, 1, totalDays);
-                        var rem = ev.EndUtc.Value - now;
-                        info = $"{curDay}. Gün / {totalDays} Gün (Kalan: {(int)rem.TotalDays}g {rem.Hours}s)";
-                    }
-                }
-                sb.AppendLine($"• {ev.Title} — {info}");
-            }
-            return new("answer", sb.ToString().Trim(), "War Thunder etkinlik araçları", "Aether Canlı Veri", snap.Events[0].Url);
-        }
-        catch
-        {
-            return new("open_url", "https://warthunder.com/en/news", "War Thunder haberleri açılıyor", "Yerel Kural");
-        }
     }
 
     public static async Task<List<BrowserAgentCommand>> InterpretChainedCommandsAsync(string input)
@@ -295,16 +211,6 @@ public static class BrowserAgentRouter
             return new("launch_app", "uri:spotify:", "Spotify uygulaması açılıyor", "Windows Sistem");
         if (MatchesAny(lower, "discord uygulaması aç"))
             return new("launch_app", "uri:discord://", "Discord uygulaması açılıyor", "Windows Sistem");
-
-        if ((lower.Contains("war thunder") || lower.Contains("gaijin")) &&
-            (lower.Contains("indirim") || lower.Contains("kampanya") || lower.Contains("sale")))
-        {
-            if (lower.Contains("mağaza") || lower.Contains("store") || lower.Contains("sitesini aç"))
-                return new("open_url", "https://store.gaijin.net/catalog.php?category=WarThunder", "War Thunder Mağazası açılıyor", "Yerel Kural");
-            return await AnswerWarThunderSalesAsync();
-        }
-        if (lower.Contains("war thunder") && (lower.Contains("etkinlik") || lower.Contains("event") || lower.Contains("araç")))
-            return await AnswerWarThunderEventsAsync();
 
         bool wantsRandom = Regex.IsMatch(lower, @"\b(rastgele|rasgele|random|herhangi bir|karışık)\b");
         bool wantsShorts = Regex.IsMatch(lower, @"\b(short|shorts)\b");

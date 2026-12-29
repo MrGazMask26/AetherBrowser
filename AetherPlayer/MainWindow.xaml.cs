@@ -927,6 +927,18 @@ public partial class MainWindow : Window
         {
             ShowOsd("⚠ " + res.Error);
             ShowControlsTemporarily();
+            if (!string.IsNullOrWhiteSpace(res.FallbackWebUrl))
+            {
+                var openWeb = MessageBox.Show(
+                    res.Error + "\n\nResmi Spotify Web Oynatıcısında açmak ister misiniz?",
+                    "Aether Pulse — DRM Korumalı Podcast",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (openWeb == MessageBoxResult.Yes)
+                {
+                    try { Process.Start(new ProcessStartInfo(res.FallbackWebUrl) { UseShellExecute = true }); } catch { }
+                }
+            }
             return;
         }
 
@@ -5955,25 +5967,39 @@ public partial class MainWindow : Window
     {
         var dlg = new Window
         {
-            Title = "🌐 URL / Yayın veya Oynatma Listesi Aç — Aether Pulse",
+            Title = "🌐 Yayın, Radyo & Podcast Merkezi — Aether Pulse",
             Owner = this,
             Topmost = IsTopmostMode,
-            Width = 510,
-            Height = 228,
+            Width = 580,
+            Height = 420,
             WindowStartupLocation = (_isWindowShade || _isSidebarMode || _isMiniPiP) ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Background = new SolidColorBrush(Color.FromRgb(14, 14, 20)),
             Foreground = Brushes.White
         };
         dlg.Loaded += (_, _) => { Win11Dwm.ApplyDarkRounded(dlg); ClampDialogToMonitor(dlg); };
-        var sp = new StackPanel { Margin = new Thickness(18) };
-        sp.Children.Add(new TextBlock
+
+        string? chosenUrl = null;
+        string? chosenTitle = null;
+        bool asPlaylist = false;
+
+        var tabs = new TabControl
         {
-            Text = "Açık veya erişim yetkin olan YouTube, Twitch/Kick, HLS (.m3u8), radyo ya da medya bağlantısını gir:",
+            Margin = new Thickness(14),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Foreground = Brushes.White
+        };
+
+        // ── TAB 1: URL / STREAM ──
+        var urlPanel = new StackPanel { Margin = new Thickness(6, 12, 6, 6) };
+        urlPanel.Children.Add(new TextBlock
+        {
+            Text = "YouTube, Twitch/Kick, HLS (.m3u8), radyo sitesi (kafaradyo.com, canliradyodinle.fm...), Spotify/Apple Podcast veya doğrudan medya bağlantısını gir:",
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(0, 0, 0, 10)
         });
         var tb = new TextBox
         {
@@ -5981,7 +6007,7 @@ public partial class MainWindow : Window
             Foreground = Brushes.White,
             CaretBrush = Brushes.White,
             BorderBrush = new SolidColorBrush(Color.FromArgb(60, 192, 132, 252)),
-            Padding = new Thickness(10, 7, 10, 7),
+            Padding = new Thickness(10, 8, 10, 8),
             FontSize = 12.5
         };
         try
@@ -5991,7 +6017,7 @@ public partial class MainWindow : Window
                 tb.Text = copied;
         }
         catch { }
-        sp.Children.Add(tb);
+        urlPanel.Children.Add(tb);
 
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
         var pasteBtn = new Button
@@ -6018,7 +6044,7 @@ public partial class MainWindow : Window
         };
         var pullListBtn = new Button
         {
-            Content = "☰ Liste Olarak Çek",
+            Content = "☰ Liste / Bölümleri Çek",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Margin = new Thickness(0, 0, 8, 0),
             Padding = new Thickness(13, 6, 13, 6)
@@ -6030,9 +6056,6 @@ public partial class MainWindow : Window
             Background = new SolidColorBrush(Color.FromArgb(80, 139, 92, 246)),
             Padding = new Thickness(16, 6, 16, 6)
         };
-
-        string? chosenUrl = null;
-        bool asPlaylist = false;
         playBtn.Click += (_, _) => { chosenUrl = tb.Text.Trim(); asPlaylist = false; dlg.Close(); };
         pullListBtn.Click += (_, _) => { chosenUrl = tb.Text.Trim(); asPlaylist = true; dlg.Close(); };
         tb.KeyDown += (_, ke) =>
@@ -6040,12 +6063,156 @@ public partial class MainWindow : Window
             if (ke.Key == Key.Enter) { ke.Handled = true; chosenUrl = tb.Text.Trim(); asPlaylist = false; dlg.Close(); }
             else if (ke.Key == Key.Escape) { ke.Handled = true; dlg.Close(); }
         };
-        dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
         btnRow.Children.Add(pasteBtn);
         btnRow.Children.Add(pullListBtn);
         btnRow.Children.Add(playBtn);
-        sp.Children.Add(btnRow);
-        dlg.Content = sp;
+        urlPanel.Children.Add(btnRow);
+
+        urlPanel.Children.Add(new TextBlock
+        {
+            Text = "💡 İpucu: Radyo sitelerinden otomatik akış çekilir; URL bilmiyorsan 'Canlı Radyo Ara' veya 'Podcast Ara' sekmesini kullan.",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(Color.FromRgb(120, 134, 156)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 18, 0, 0)
+        });
+        tabs.Items.Add(new TabItem { Header = "🌐 URL / Yayın", Content = urlPanel });
+
+        // ── TAB 2: LIVE RADIO DIRECTORY SEARCH ──
+        var radioDock = new DockPanel { Margin = new Thickness(6, 10, 6, 6) };
+        var radioTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var radioSearchBtn = new Button
+        {
+            Content = "🔎 Ara",
+            Style = (Style)Application.Current.Resources["PillBtn"],
+            Background = new SolidColorBrush(Color.FromArgb(80, 139, 92, 246)),
+            Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        DockPanel.SetDock(radioSearchBtn, Dock.Right);
+        var radioBox = new TextBox
+        {
+            Background = new SolidColorBrush(Color.FromRgb(24, 24, 36)),
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 192, 132, 252)),
+            Padding = new Thickness(10, 6, 10, 6),
+            FontSize = 12.5,
+            Text = "Kafa Radyo"
+        };
+        radioTop.Children.Add(radioSearchBtn);
+        radioTop.Children.Add(radioBox);
+        DockPanel.SetDock(radioTop, Dock.Top);
+
+        var radioStatus = new TextBlock { Text = "İstasyon adı yazıp Ara'ya bas (örn: Kafa Radyo, PowerTürk, TRT FM, Alem FM)", FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 6) };
+        DockPanel.SetDock(radioStatus, Dock.Top);
+
+        var radioList = new ListBox
+        {
+            Background = new SolidColorBrush(Color.FromRgb(20, 20, 30)),
+            Foreground = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            FontSize = 12
+        };
+        var radioResults = new List<RadioStationSearchItem>();
+        async Task DoRadioSearchAsync()
+        {
+            var q = radioBox.Text.Trim();
+            if (q.Length < 2) return;
+            radioStatus.Text = $"📻 '{q}' aranıyor...";
+            radioList.Items.Clear();
+            radioResults = await StreamResolverService.SearchRadioStationsAsync(q, 20);
+            if (radioResults.Count == 0) { radioStatus.Text = "İstasyon bulunamadı."; return; }
+            radioStatus.Text = $"{radioResults.Count} canlı radyo bulundu — çalmak için çift tıkla:";
+            foreach (var st in radioResults)
+                radioList.Items.Add($"📻 {st.Name}  {(string.IsNullOrEmpty(st.Country) ? "" : $"[{st.Country}]")}  {(st.Bitrate > 0 ? $"• {st.Bitrate} kbps" : "")}");
+        }
+        radioSearchBtn.Click += async (_, _) => await DoRadioSearchAsync();
+        radioBox.KeyDown += async (_, ke) => { if (ke.Key == Key.Enter) { ke.Handled = true; await DoRadioSearchAsync(); } };
+        radioList.MouseDoubleClick += (_, _) =>
+        {
+            if (radioList.SelectedIndex >= 0 && radioList.SelectedIndex < radioResults.Count)
+            {
+                var st = radioResults[radioList.SelectedIndex];
+                chosenUrl = st.StreamUrl;
+                chosenTitle = st.Name;
+                asPlaylist = false;
+                dlg.Close();
+            }
+        };
+        radioDock.Children.Add(radioTop);
+        radioDock.Children.Add(radioStatus);
+        radioDock.Children.Add(radioList);
+        tabs.Items.Add(new TabItem { Header = "📻 Canlı Radyo Ara", Content = radioDock });
+
+        // ── TAB 3: OPEN PODCAST SEARCH ──
+        var podDock = new DockPanel { Margin = new Thickness(6, 10, 6, 6) };
+        var podTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var podSearchBtn = new Button
+        {
+            Content = "🔎 Ara",
+            Style = (Style)Application.Current.Resources["PillBtn"],
+            Background = new SolidColorBrush(Color.FromArgb(80, 139, 92, 246)),
+            Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        DockPanel.SetDock(podSearchBtn, Dock.Right);
+        var podBox = new TextBox
+        {
+            Background = new SolidColorBrush(Color.FromRgb(24, 24, 36)),
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 192, 132, 252)),
+            Padding = new Thickness(10, 6, 10, 6),
+            FontSize = 12.5
+        };
+        podTop.Children.Add(podSearchBtn);
+        podTop.Children.Add(podBox);
+        DockPanel.SetDock(podTop, Dock.Top);
+
+        var podStatus = new TextBlock { Text = "Podcast adı yazıp Ara'ya bas — çift tıklayınca tüm bölümler listeye çekilir:", FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 6) };
+        DockPanel.SetDock(podStatus, Dock.Top);
+
+        var podList = new ListBox
+        {
+            Background = new SolidColorBrush(Color.FromRgb(20, 20, 30)),
+            Foreground = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            FontSize = 12
+        };
+        var podResults = new List<PodcastSearchItem>();
+        async Task DoPodSearchAsync()
+        {
+            var q = podBox.Text.Trim();
+            if (q.Length < 2) return;
+            podStatus.Text = $"🎙 '{q}' aranıyor...";
+            podList.Items.Clear();
+            podResults = await StreamResolverService.SearchPodcastsAsync(q, 15);
+            if (podResults.Count == 0) { podStatus.Text = "Açık RSS podcast bulunamadı."; return; }
+            podStatus.Text = $"{podResults.Count} podcast bulundu — bölümleri çekmek için çift tıkla:";
+            foreach (var p in podResults)
+                podList.Items.Add($"🎙 {p.Name}  {(string.IsNullOrEmpty(p.Artist) ? "" : $"— {p.Artist}")}");
+        }
+        podSearchBtn.Click += async (_, _) => await DoPodSearchAsync();
+        podBox.KeyDown += async (_, ke) => { if (ke.Key == Key.Enter) { ke.Handled = true; await DoPodSearchAsync(); } };
+        podList.MouseDoubleClick += (_, _) =>
+        {
+            if (podList.SelectedIndex >= 0 && podList.SelectedIndex < podResults.Count)
+            {
+                var p = podResults[podList.SelectedIndex];
+                chosenUrl = p.FeedUrl;
+                chosenTitle = p.Name;
+                asPlaylist = true;
+                dlg.Close();
+            }
+        };
+        podDock.Children.Add(podTop);
+        podDock.Children.Add(podStatus);
+        podDock.Children.Add(podList);
+        tabs.Items.Add(new TabItem { Header = "🎙 Podcast Ara", Content = podDock });
+
+        dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
+        dlg.Content = tabs;
         dlg.ShowDialog();
 
         if (string.IsNullOrWhiteSpace(chosenUrl)) return;
@@ -6055,7 +6222,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            _ = OpenStreamUrlAsync(chosenUrl);
+            _ = OpenStreamUrlAsync(chosenUrl, overrideTitle: chosenTitle);
         }
     }
 

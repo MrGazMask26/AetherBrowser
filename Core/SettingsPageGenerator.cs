@@ -131,13 +131,15 @@ public static class SettingsPageGenerator
             newTabShowPomodoro = d.NewTabShowPomodoro,
             newTabShowTodo = d.NewTabShowTodo,
             newTabShowQuote = d.NewTabShowQuote,
-            newTabShowWarThunderSales = d.NewTabShowWarThunderSales,
-            newTabShowWarThunderEvents = d.NewTabShowWarThunderEvents,
-            newTabShowWarThunderProfile = d.NewTabShowWarThunderProfile,
-            warThunderNickname = d.WarThunderNickname,
-            warThunderWishlist = d.WarThunderWishlist,
             newTabTileSize = d.NewTabTileSize,
             newTabCardOpacity = d.NewTabCardOpacity,
+            nativePageBgMode = d.NativePageBgMode,
+            nativePageBgColor1 = d.NativePageBgColor1,
+            nativePageBgColor2 = d.NativePageBgColor2,
+            nativePageBgColor3 = d.NativePageBgColor3,
+            nativePageGradientAngle = d.NativePageGradientAngle,
+            nativePageSurfaceColor = d.NativePageSurfaceColor,
+            nativePageCardOpacity = d.NativePageCardOpacity,
             startupMode = d.StartupMode,
             homeUrl = d.HomeUrl,
             searchEngine = d.SearchEngine,
@@ -202,6 +204,12 @@ public static class SettingsPageGenerator
             hasSyncPassphrase = !string.IsNullOrWhiteSpace(d.SyncPassphraseProtected),
             uiLanguage = d.UiLanguage,
             currentReleaseId = GitHubUpdateService.GetInstalledAppVersion(),
+            pulseVersion = GitHubUpdateService.GetInstalledPulseVersion() ?? "",
+            hasYtDlp = MediaToolsManager.FindTool("yt-dlp.exe") != null,
+            hasFfmpeg = MediaToolsManager.FindTool("ffmpeg.exe") != null,
+            hasDotNet9 = GitHubUpdateService.IsDotNet9DesktopInstalled(),
+            folioEnabled = !File.Exists(Path.Combine(AppContext.BaseDirectory, "components.json")) ||
+                           !File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "components.json")).Contains("\"bookReader\": false", StringComparison.OrdinalIgnoreCase),
             releaseHistory = WhatsNewPageGenerator.ReleaseHistory.Select(r => new { version = r.Version, date = r.Date, title = r.Title, tag = r.Tag, highlights = r.Highlights }).ToList(),
             patchHistory = WhatsNewPageGenerator.PatchHistory.Select(p => new { version = p.Version, date = p.Date, category = p.Category, summary = p.Summary }).ToList(),
             plannedRoadmap = WhatsNewPageGenerator.PlannedRoadmap,
@@ -216,6 +224,9 @@ public static class SettingsPageGenerator
             webPanels = d.WebPanels.Select(x => new { name = x.Name, icon = x.Icon, url = x.Url, mobile = x.MobileMode }).ToList(),
         });
 
+        var nativeBgCss = SettingsService.BuildNativePageCssBackground(d, t);
+        var nativeSurfaceCss = SettingsService.BuildNativePageSurfaceCss(d, t);
+        var nativeCardCss = SettingsService.HexToRgba(!string.IsNullOrWhiteSpace(d.NativePageSurfaceColor) ? d.NativePageSurfaceColor : t.Card, Math.Clamp(d.NativePageCardOpacity, 40, 100) / 100.0);
         var html = $$"""
 <!DOCTYPE html>
 <html lang="{{LocalizationService.CurrentCode}}" dir="{{(LocalizationService.IsRtlLanguage() ? "rtl" : "ltr")}}">
@@ -225,10 +236,11 @@ public static class SettingsPageGenerator
 <style>
   :root {
     color-scheme: dark;
-    --bg: #17171a;
-    --surface: #1d1e23;
-    --card: #222329;
-    --border: rgba(255,255,255,.08);
+    --bg: {{t.Bg}};
+    --native-bg: {{nativeBgCss}};
+    --surface: {{nativeSurfaceCss}};
+    --card: {{nativeCardCss}};
+    --border: rgba(255,255,255,.09);
     --acc1: {{acc1}};
     --acc2: {{t.Accent2}};
     --accBright: {{accBright}};
@@ -238,7 +250,8 @@ public static class SettingsPageGenerator
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    background: var(--bg);
+    background: var(--native-bg);
+    background-attachment: fixed;
     color: var(--text);
     font-family: var(--font);
     min-height: 100vh;
@@ -395,6 +408,7 @@ public static class SettingsPageGenerator
   /* ── Clean Matte Brave Settings Cards ── */
   .card {
     background: var(--surface);
+    backdrop-filter: blur(14px);
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 18px 20px;
@@ -784,6 +798,43 @@ public static class SettingsPageGenerator
       </div>
 
       <div class="card">
+        <h3>Native Sekme Teması &amp; Gradient (Ayarlar, Yenilikler, Yeni Sekme)</h3>
+        <div class="row">
+          <div class="row-info"><b>Arka Plan Modu</b><span>Ayarlar ve tüm dahili aether:// sekmeleri için düz renk, doğrusal/radyal gradient veya aurora mesh seç</span></div>
+          <div class="seg-row" id="nativeBgModeSeg"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Gradient &amp; Yüzey Renkleri</b><span>Renk 1 / 2 / 3 ve kart yüzey rengini canlı olarak ayarla</span></div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);">R1 <input type="color" id="npColor1" oninput="updateNativeThemeLive()" onchange="commitNativeTheme('nativePageBgColor1', this.value)"/></label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);">R2 <input type="color" id="npColor2" oninput="updateNativeThemeLive()" onchange="commitNativeTheme('nativePageBgColor2', this.value)"/></label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);">R3 <input type="color" id="npColor3" oninput="updateNativeThemeLive()" onchange="commitNativeTheme('nativePageBgColor3', this.value)"/></label>
+            <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);">Kart <input type="color" id="npSurf" oninput="updateNativeThemeLive()" onchange="commitNativeTheme('nativePageSurfaceColor', this.value)"/></label>
+            <button class="action-btn" onclick="resetNativeThemeColors()">↺ Sıfırla</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Gradient Açısı &amp; Kart Opaklığı</b><span>Doğrusal gradient yönü (0°–360°) ve cam kart şeffaflığı</span></div>
+          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);">Açı: <b id="npAngleLbl" style="color:var(--text);">135°</b>
+              <input type="range" id="npAngle" min="0" max="360" step="5" value="135" oninput="updateNativeThemeLive()" onchange="commitNativeTheme('nativePageGradientAngle', parseInt(this.value,10))"/>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);">Opaklık: <b id="npOpLbl" style="color:var(--text);">88%</b>
+              <input type="range" id="npOpacity" min="40" max="100" step="2" value="88" oninput="updateNativeThemeLive()" onchange="commitNativeTheme('nativePageCardOpacity', parseInt(this.value,10))"/>
+            </label>
+          </div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Hazır Gradient Ön Ayarları</b><span>Tek tıkla tüm native sekmelere modern gradient uygula</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;" id="nativeGradientPresets"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Fabrika Ayarlarına Sıfırla</b><span>Tüm tarayıcı ayarlarını, temaları ve kişisel tercihleri temiz kurulum varsayılanlarına döndür</span></div>
+          <button class="action-btn" style="border-color:rgba(248,113,113,.45);color:#fca5a5;" onclick="if(confirm('Tüm tarayıcı ayarları temiz fabrika varsayılanlarına sıfırlansın mı?')) send('factory_reset_settings')">↺ Fabrika Ayarlarına Sıfırla</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3>Kendi Temanı Yarat &amp; Zamanlanmış Gündüz/Gece Teması</h3>
         <div class="row">
           <div class="row-info"><b>Özel Tema Oluştur &amp; Kaydet</b><span>Kendi arka plan, yüzey ve vurgu renklerinle benzersiz tema oluştur</span></div>
@@ -1042,32 +1093,6 @@ public static class SettingsPageGenerator
         <div class="row">
           <div class="row-info"><b>💡 Günün Sözü</b><span>Her gün otomatik değişen ilham sözü</span></div>
           <div id="tgQuote" class="toggle" onclick="toggleBool('newTabShowQuote', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>🎖 War Thunder Mağaza İndirim Takibi</b><span>Gaijin.Net Store indirimli paketleri &amp; resmi duyuruları günlük kontrol et</span></div>
-          <div id="tgWtSales" class="toggle" onclick="toggleBool('newTabShowWarThunderSales', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>🏆 War Thunder Etkinlik Araçları Takibi</b><span>Aktif etkinlik araçlarını, kaçıncı günde olduklarını, başlangıç/bitiş tarihlerini ve kalan süreyi göster</span></div>
-          <div id="tgWtEvents" class="toggle" onclick="toggleBool('newTabShowWarThunderEvents', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>👤 War Thunder Hesap &amp; Canlı Oyun Takibi</b><span>Oyuncu profil istatistiklerin + oyun açıkken localhost:8111 canlı telemetri</span></div>
-          <div id="tgWtProf" class="toggle" onclick="toggleBool('newTabShowWarThunderProfile', this)"></div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>🎮 War Thunder Kullanıcı Adı (Nickname)</b><span>Şifre gerekmez — yalnızca oyun içi kullanıcı adını yaz</span></div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input id="wtNickInput" type="text" placeholder="Oyun içi nick..." style="width:200px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;" />
-            <button class="action-btn primary" onclick="send('set_wt_nickname', { value: document.getElementById('wtNickInput').value })">Kaydet</button>
-          </div>
-        </div>
-        <div class="row">
-          <div class="row-info"><b>⭐ War Thunder İndirim Alarm Kelimeleri</b><span>Virgülle ayır (ör. F-4S, Leopard, TURMS, Premium) — eşleşen paketler en üstte parlar</span></div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input id="wtWishInput" type="text" placeholder="F-4S, Leopard, TURMS, Premium" style="width:220px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;" />
-            <button class="action-btn primary" onclick="send('set_field', { key: 'warThunderWishlist', value: document.getElementById('wtWishInput').value })">Kaydet</button>
-          </div>
         </div>
         <div class="row">
           <div class="row-info"><b>Kısayol Kartı Boyutu</b><span>Speed Dial simge boyutu</span></div>
@@ -1563,6 +1588,52 @@ public static class SettingsPageGenerator
       </div>
 
       <div class="card">
+        <h3>Aether Ekosistem — Güncelleme &amp; Bileşen Merkezi</h3>
+        <div class="row">
+          <div class="row-info">
+            <b>◈ Aether Browser</b>
+            <span id="ucBrowserStatus">v{{GitHubUpdateService.GetInstalledAppVersion()}} — Ana tarayıcı (GitHub Releases otomatik güncelleyici)</span>
+          </div>
+          <button class="action-btn primary" onclick="saveAndCheckGitHubUpdate()">↻ Güncelleme Kontrol Et</button>
+        </div>
+        <div class="row">
+          <div class="row-info">
+            <b>▤ Aether Folio (Kitap / Manga / PDF Okuyucu)</b>
+            <span id="ucFolioStatus">Durum kontrol ediliyor...</span>
+          </div>
+          <button class="action-btn" id="ucFolioBtn" onclick="send('toggle_folio_component')">Aç / Kapat</button>
+        </div>
+        <div class="row">
+          <div class="row-info">
+            <b>▶ Aether Pulse (Medya, Radyo &amp; Podcast Oynatıcı)</b>
+            <span id="ucPulseStatus">Durum kontrol ediliyor...</span>
+          </div>
+          <button class="action-btn primary" id="ucPulseBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_pulse')">⬇ Kur / Güncelle</button>
+        </div>
+        <div class="row">
+          <div class="row-info">
+            <b>⬇ yt-dlp (Medya Merkezi İndirme Motoru)</b>
+            <span id="ucYtDlpStatus">Durum kontrol ediliyor...</span>
+          </div>
+          <button class="action-btn" id="ucYtDlpBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_ytdlp')">⬇ Kur / Güncelle</button>
+        </div>
+        <div class="row">
+          <div class="row-info">
+            <b>🎬 FFmpeg &amp; FFprobe (Birleştirme &amp; Dönüştürücü)</b>
+            <span id="ucFfmpegStatus">Durum kontrol ediliyor...</span>
+          </div>
+          <button class="action-btn" id="ucFfmpegBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_ffmpeg')">⬇ Kur / Güncelle</button>
+        </div>
+        <div class="row">
+          <div class="row-info">
+            <b>⚙ .NET 9 Desktop Runtime</b>
+            <span id="ucDotNetStatus">Durum kontrol ediliyor...</span>
+          </div>
+          <button class="action-btn" id="ucDotNetBtn" onclick="send('install_dotnet9')">⬇ İndir &amp; Kur</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3>GitHub Otomatik Güncelleme &amp; Veri Yönetimi</h3>
         <div class="row">
           <div class="row-info">
@@ -1802,7 +1873,7 @@ public static class SettingsPageGenerator
     ['tgShowHome', 'showHomeBtn'], ['tgShowShields', 'showShieldsBtn'], ['tgShowMediaCtrl', 'showMediaCtrlBtn'],
     ['tgShowVol', 'showVolumeBtn'], ['tgShowMediaPanel', 'showMediaPanelBtn'],
     ['tgClock', 'newTabShowClock'], ['tgStats', 'newTabShowStats'],
-    ['tgPomo', 'newTabShowPomodoro'], ['tgTodo', 'newTabShowTodo'], ['tgQuote', 'newTabShowQuote'], ['tgWtSales', 'newTabShowWarThunderSales'], ['tgWtEvents', 'newTabShowWarThunderEvents'], ['tgWtProf', 'newTabShowWarThunderProfile'],
+    ['tgPomo', 'newTabShowPomodoro'], ['tgTodo', 'newTabShowTodo'], ['tgQuote', 'newTabShowQuote'],
     ['tgAdBlock', 'shieldsAdBlock'], ['tgPopups', 'shieldsPopups'], ['tgAggPopups', 'shieldsAggressivePopups'], ['tgHttps', 'shieldsHttpsOnly'],
     ['tgCookieBanner', 'cookieBannerBlocker'], ['tgSponsorBlock', 'sponsorBlockEnabled'], ['tgStripTrack', 'stripTrackingParams'],
     ['tgAntiFp', 'antiFingerprint'], ['tgPhishing', 'shieldsPhishingGuard'], ['tgWebRtc', 'blockWebRtcLeak'],
@@ -1882,10 +1953,6 @@ public static class SettingsPageGenerator
 
   const customMinEl = document.getElementById('customSleepMinInput');
   if (customMinEl) customMinEl.value = STATE.autoSleepMinutes || 0;
-  const wtWishEl = document.getElementById('wtWishInput');
-  if (wtWishEl) wtWishEl.value = STATE.warThunderWishlist || '';
-  const wtNickEl = document.getElementById('wtNickInput');
-  if (wtNickEl) wtNickEl.value = STATE.warThunderNickname || '';
 
   function applyCustomSleepMin() {
     const v = Math.max(0, Math.min(240, parseInt(document.getElementById('customSleepMinInput').value || '0', 10)));
@@ -1938,6 +2005,194 @@ public static class SettingsPageGenerator
 
   renderSleepPresets();
   renderNeverSleep();
+
+  // ── Native Page Theme & Gradient Studio ──
+  function hexToRgbaJs(hex, alpha) {
+    const h = (hex || '').replace('#', '').trim();
+    if (h.length !== 6) return `rgba(24,26,34,${alpha})`;
+    const r = parseInt(h.slice(0,2), 16), g = parseInt(h.slice(2,4), 16), b = parseInt(h.slice(4,6), 16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+  function updateNativeThemeLive() {
+    const mode = STATE.nativePageBgMode || 'theme';
+    const c1 = document.getElementById('npColor1')?.value || STATE.nativePageBgColor1 || '#0E1014';
+    const c2 = document.getElementById('npColor2')?.value || STATE.nativePageBgColor2 || '#1B1530';
+    const c3 = document.getElementById('npColor3')?.value || STATE.nativePageBgColor3 || '#0D2233';
+    const ang = parseInt(document.getElementById('npAngle')?.value || STATE.nativePageGradientAngle || 135, 10);
+    const op = parseInt(document.getElementById('npOpacity')?.value || STATE.nativePageCardOpacity || 88, 10);
+    const surf = document.getElementById('npSurf')?.value || STATE.nativePageSurfaceColor || '#15181E';
+    const angLbl = document.getElementById('npAngleLbl'); if (angLbl) angLbl.textContent = ang + '°';
+    const opLbl = document.getElementById('npOpLbl'); if (opLbl) opLbl.textContent = op + '%';
+    let bg = 'var(--bg)';
+    if (mode === 'solid') bg = c1;
+    else if (mode === 'linear') bg = `linear-gradient(${ang}deg, ${c1} 0%, ${c2} 52%, ${c3} 100%)`;
+    else if (mode === 'radial') bg = `radial-gradient(circle at 22% 18%, ${c2} 0%, ${c1} 58%, ${c3} 100%)`;
+    else if (mode === 'mesh') bg = `radial-gradient(circle at 14% 16%, ${c2}cc 0%, transparent 48%), radial-gradient(circle at 86% 20%, ${c3}b8 0%, transparent 50%), radial-gradient(circle at 50% 88%, ${c2}99 0%, transparent 55%), ${c1}`;
+    document.documentElement.style.setProperty('--native-bg', bg);
+    if (mode !== 'theme' || STATE.nativePageSurfaceColor) {
+      document.documentElement.style.setProperty('--surface', hexToRgbaJs(surf, op / 100));
+    }
+  }
+  function commitNativeTheme(key, value) {
+    STATE[key] = value;
+    send('set_field', { key, value });
+    updateNativeThemeLive();
+  }
+  function resetNativeThemeColors() {
+    STATE.nativePageBgMode = 'theme';
+    STATE.nativePageSurfaceColor = '';
+    STATE.nativePageCardOpacity = 88;
+    send('set_field', { key: 'nativePageBgMode', value: 'theme' });
+    send('set_field', { key: 'nativePageSurfaceColor', value: '' });
+    send('set_field', { key: 'nativePageCardOpacity', value: 88 });
+    initNativeThemeControls();
+
+  // ── Update & Component Center Status Renderer ──
+  function renderUpdateCenterComponents() {
+    const fSt = document.getElementById('ucFolioStatus');
+    const fBtn = document.getElementById('ucFolioBtn');
+    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '⚪ Devre dışı';
+    if (fBtn) fBtn.textContent = STATE.folioEnabled ? 'Devre Dışı Bırak' : '✓ Aktifleştir';
+
+    const pSt = document.getElementById('ucPulseStatus');
+    const pBtn = document.getElementById('ucPulseBtn');
+    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '⚪ Kurulu değil — tek tıkla kurabilirsin';
+    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '⬇ Kur';
+
+    const ySt = document.getElementById('ucYtDlpStatus');
+    const yBtn = document.getElementById('ucYtDlpBtn');
+    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
+    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '⬇ Kur';
+
+    const ffSt = document.getElementById('ucFfmpegStatus');
+    const ffBtn = document.getElementById('ucFfmpegBtn');
+    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
+    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '⬇ Kur';
+
+    const dnSt = document.getElementById('ucDotNetStatus');
+    const dnBtn = document.getElementById('ucDotNetBtn');
+    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '⚠ Eksik — kurulum önerilir';
+    if (dnBtn) dnBtn.style.display = STATE.hasDotNet9 ? 'none' : '';
+  }
+  renderUpdateCenterComponents();
+    updateNativeThemeLive();
+  }
+  function initNativeThemeControls() {
+    const modeHost = document.getElementById('nativeBgModeSeg');
+    if (modeHost) {
+      modeHost.innerHTML = '';
+      [['theme', 'Tema Varsayılanı'], ['solid', 'Düz Renk'], ['linear', 'Doğrusal Gradient'], ['radial', 'Radyal'], ['mesh', 'Aurora Mesh']].forEach(([val, lbl]) => {
+        const b = document.createElement('button');
+        b.className = 'seg-btn' + ((STATE.nativePageBgMode || 'theme') === val ? ' active' : '');
+        b.textContent = lbl;
+        b.onclick = () => { STATE.nativePageBgMode = val; send('set_field', { key: 'nativePageBgMode', value: val }); initNativeThemeControls(); updateNativeThemeLive(); };
+        modeHost.appendChild(b);
+      });
+    }
+    const setV = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
+    setV('npColor1', STATE.nativePageBgColor1 || '#0E1014');
+    setV('npColor2', STATE.nativePageBgColor2 || '#1B1530');
+    setV('npColor3', STATE.nativePageBgColor3 || '#0D2233');
+    setV('npSurf', STATE.nativePageSurfaceColor || '#15181E');
+    setV('npAngle', String(STATE.nativePageGradientAngle ?? 135));
+    setV('npOpacity', String(STATE.nativePageCardOpacity ?? 88));
+    const angLbl = document.getElementById('npAngleLbl'); if (angLbl) angLbl.textContent = (STATE.nativePageGradientAngle ?? 135) + '°';
+    const opLbl = document.getElementById('npOpLbl'); if (opLbl) opLbl.textContent = (STATE.nativePageCardOpacity ?? 88) + '%';
+
+    const presetHost = document.getElementById('nativeGradientPresets');
+    if (presetHost) {
+      presetHost.innerHTML = '';
+      [
+        { name: 'Midnight Violet', mode: 'linear', c1: '#0b0916', c2: '#1f1238', c3: '#0e1b33', ang: 135, surf: '#151226' },
+        { name: 'Deep Ocean', mode: 'mesh', c1: '#07111a', c2: '#0f2d46', c3: '#113a42', ang: 145, surf: '#0c1c2a' },
+        { name: 'Sunset Ember', mode: 'linear', c1: '#140c14', c2: '#2d1424', c3: '#3b1d14', ang: 130, surf: '#1c121a' },
+        { name: 'Emerald Mist', mode: 'radial', c1: '#081211', c2: '#0f332c', c3: '#0a1f2e', ang: 120, surf: '#0d1d1c' },
+        { name: 'Obsidian Rose', mode: 'mesh', c1: '#0f0b12', c2: '#33142c', c3: '#1b1433', ang: 135, surf: '#18111f' },
+        { name: 'Cyber Aurora', mode: 'mesh', c1: '#070a12', c2: '#25154a', c3: '#0b3545', ang: 150, surf: '#101524' },
+      ].forEach(p => {
+        const b = document.createElement('button');
+        b.className = 'seg-btn';
+        b.style.background = `linear-gradient(${p.ang}deg, ${p.c1}, ${p.c2}, ${p.c3})`;
+        b.textContent = p.name;
+        b.onclick = () => {
+          STATE.nativePageBgMode = p.mode;
+          STATE.nativePageBgColor1 = p.c1;
+          STATE.nativePageBgColor2 = p.c2;
+          STATE.nativePageBgColor3 = p.c3;
+          STATE.nativePageGradientAngle = p.ang;
+          STATE.nativePageSurfaceColor = p.surf;
+          send('set_field', { key: 'nativePageBgMode', value: p.mode });
+          send('set_field', { key: 'nativePageBgColor1', value: p.c1 });
+          send('set_field', { key: 'nativePageBgColor2', value: p.c2 });
+          send('set_field', { key: 'nativePageBgColor3', value: p.c3 });
+          send('set_field', { key: 'nativePageGradientAngle', value: p.ang });
+          send('set_field', { key: 'nativePageSurfaceColor', value: p.surf });
+          initNativeThemeControls();
+
+  // ── Update & Component Center Status Renderer ──
+  function renderUpdateCenterComponents() {
+    const fSt = document.getElementById('ucFolioStatus');
+    const fBtn = document.getElementById('ucFolioBtn');
+    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '⚪ Devre dışı';
+    if (fBtn) fBtn.textContent = STATE.folioEnabled ? 'Devre Dışı Bırak' : '✓ Aktifleştir';
+
+    const pSt = document.getElementById('ucPulseStatus');
+    const pBtn = document.getElementById('ucPulseBtn');
+    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '⚪ Kurulu değil — tek tıkla kurabilirsin';
+    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '⬇ Kur';
+
+    const ySt = document.getElementById('ucYtDlpStatus');
+    const yBtn = document.getElementById('ucYtDlpBtn');
+    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
+    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '⬇ Kur';
+
+    const ffSt = document.getElementById('ucFfmpegStatus');
+    const ffBtn = document.getElementById('ucFfmpegBtn');
+    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
+    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '⬇ Kur';
+
+    const dnSt = document.getElementById('ucDotNetStatus');
+    const dnBtn = document.getElementById('ucDotNetBtn');
+    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '⚠ Eksik — kurulum önerilir';
+    if (dnBtn) dnBtn.style.display = STATE.hasDotNet9 ? 'none' : '';
+  }
+  renderUpdateCenterComponents();
+          updateNativeThemeLive();
+        };
+        presetHost.appendChild(b);
+      });
+    }
+  }
+  initNativeThemeControls();
+
+  // ── Update & Component Center Status Renderer ──
+  function renderUpdateCenterComponents() {
+    const fSt = document.getElementById('ucFolioStatus');
+    const fBtn = document.getElementById('ucFolioBtn');
+    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '⚪ Devre dışı';
+    if (fBtn) fBtn.textContent = STATE.folioEnabled ? 'Devre Dışı Bırak' : '✓ Aktifleştir';
+
+    const pSt = document.getElementById('ucPulseStatus');
+    const pBtn = document.getElementById('ucPulseBtn');
+    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '⚪ Kurulu değil — tek tıkla kurabilirsin';
+    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '⬇ Kur';
+
+    const ySt = document.getElementById('ucYtDlpStatus');
+    const yBtn = document.getElementById('ucYtDlpBtn');
+    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
+    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '⬇ Kur';
+
+    const ffSt = document.getElementById('ucFfmpegStatus');
+    const ffBtn = document.getElementById('ucFfmpegBtn');
+    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
+    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '⬇ Kur';
+
+    const dnSt = document.getElementById('ucDotNetStatus');
+    const dnBtn = document.getElementById('ucDotNetBtn');
+    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '⚠ Eksik — kurulum önerilir';
+    if (dnBtn) dnBtn.style.display = STATE.hasDotNet9 ? 'none' : '';
+  }
+  renderUpdateCenterComponents();
 
   const crBox = document.getElementById('customRulesBox');
   if (crBox) crBox.value = STATE.customShieldRules || '';

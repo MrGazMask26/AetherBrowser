@@ -152,17 +152,10 @@ public partial class MainWindow : Window
                 _ = Dispatcher.BeginInvoke(() => { foreach (var tabItem in _tabs.ToList()) _ = tabItem.RefreshContentFilterScriptAsync(); });
         });
 
-        // Single combined startup War Thunder background refresh -> at most ONE RefreshOpenNewTabs() (zero flicker!)
+        // Single combined startup background refresh -> at most ONE RefreshOpenNewTabs() (zero flicker!)
         _ = Task.Run(async () =>
         {
             var tasks = new List<Task<bool>>();
-            if (App.Settings.Data.NewTabShowWarThunderSales && WarThunderSaleService.IsStale(WarThunderSaleService.LoadCached(App.Settings.ProfileDir)))
-                tasks.Add(Task.Run(async () => (await WarThunderSaleService.RefreshAsync(App.Settings.ProfileDir, force: false)).CheckedUtc != DateTime.MinValue));
-            if (App.Settings.Data.NewTabShowWarThunderEvents && WarThunderEventService.IsStale(WarThunderEventService.LoadCached(App.Settings.ProfileDir)))
-                tasks.Add(Task.Run(async () => (await WarThunderEventService.RefreshAsync(App.Settings.ProfileDir, force: false)).CheckedUtc != DateTime.MinValue));
-            if (App.Settings.Data.NewTabShowWarThunderProfile && !string.IsNullOrWhiteSpace(App.Settings.Data.WarThunderNickname) &&
-                WarThunderProfileService.IsStale(WarThunderProfileService.LoadCached(App.Settings.ProfileDir), App.Settings.Data.WarThunderNickname))
-                tasks.Add(Task.Run(async () => (await WarThunderProfileService.RefreshAsync(App.Settings.ProfileDir, App.Settings.Data.WarThunderNickname, force: false)).CheckedUtc != DateTime.MinValue));
             if (App.Settings.Data.NewTabShowFreeGames && FreeGamesService.GetCached().Count == 0)
                 tasks.Add(Task.Run(async () => (await FreeGamesService.RefreshAsync(force: false)).Count > 0));
             if (tasks.Count == 0) return;
@@ -4924,8 +4917,58 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "frame_capture": await CaptureActiveVideoFrameAsync(); break;
+                case "viewport_screenshot": await OpenScreenshotStudioAsync(fullPage: false); break;
                 case "full_screenshot": FullPageScreenshot_Click(this, new RoutedEventArgs()); break;
                 case "snip": await OpenSnipAnnotateAsync(); break;
+                case "open_private":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                        new MainWindow(isPrivate: true, initialUrl: payload).Show();
+                    break;
+                case "open_in_pulse":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        var pExe = FindAetherPlayerExe();
+                        if (!string.IsNullOrEmpty(pExe))
+                        {
+                            try { Process.Start(new ProcessStartInfo(pExe, $"\"{payload}\"") { WorkingDirectory = Path.GetDirectoryName(pExe) ?? "", UseShellExecute = true }); } catch { }
+                            ShowQuickToast("▶ Aether Pulse ile açılıyor...");
+                        }
+                        else ShowQuickToast("Aether Pulse kurulu değil (Setup ile kurabilirsin).");
+                    }
+                    break;
+                case "download_in_mc":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        MediaCenterPane.Visibility = Visibility.Visible;
+                        ManualVideoUrlBox.Text = payload;
+                        MediaTabs.SelectedIndex = 0;
+                        ShowQuickToast("⬇ Bağlantı Medya Merkezi'ne aktarıldı.");
+                    }
+                    break;
+                case "copy_image_data":
+                    if (!string.IsNullOrWhiteSpace(payload))
+                    {
+                        try
+                        {
+                            using var hc = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                            var bytes = await hc.GetByteArrayAsync(payload);
+                            using var ms = new MemoryStream(bytes);
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.StreamSource = ms;
+                            bmp.EndInit();
+                            bmp.Freeze();
+                            Clipboard.SetImage(bmp);
+                            ShowQuickToast("📋 Görsel panoya kopyalandı.");
+                        }
+                        catch
+                        {
+                            try { Clipboard.SetText(payload); } catch { }
+                            ShowQuickToast("🔗 Görsel bağlantısı panoya kopyalandı.");
+                        }
+                    }
+                    break;
                 case "site_profile": OpenSiteProfileForActiveTab(); break;
                 case "force_dark": ToggleForceDarkForActiveSite(); break;
                 case "clipboard_history": OpenClipboardHistory(); break;
@@ -5754,6 +5797,7 @@ public partial class MainWindow : Window
             VideoSubsCheck.IsChecked = d.AutoDownloadSubtitles;
             ManhwaCbzCheck.IsChecked = d.ManhwaPackCbz;
             ManhwaDelRawCheck.IsChecked = d.ManhwaDeleteRaw;
+            RefreshMediaToolsStatusUi();
 
             for (int i = 0; i < MediaFragmentsCombo.Items.Count; i++)
             {
@@ -6329,16 +6373,63 @@ public partial class MainWindow : Window
         if (isAudioOnly) VideoSubsCheck.IsChecked = false;
     }
 
+    private void RefreshMediaToolsStatusUi()
+    {
+        if (MediaToolsStatusLbl == null || MediaToolsInstallBtn == null) return;
+        var st = MediaToolsManager.GetStatus();
+        MediaToolsStatusLbl.Text = st.Summary;
+        MediaToolsStatusLbl.Foreground = new SolidColorBrush(st.AllReady ? Color.FromRgb(52, 211, 153) : Color.FromRgb(251, 191, 36));
+        MediaToolsInstallBtn.Content = st.AllReady ? "↻ Güncelle" : "⬇ Araçları Kur";
+    }
+
+    private async void InstallMediaTools_Click(object sender, RoutedEventArgs e)
+    {
+        if (MediaToolsInstallBtn == null || MediaToolsStatusLbl == null) return;
+        bool force = MediaToolsManager.GetStatus().AllReady;
+        MediaToolsInstallBtn.IsEnabled = false;
+        try
+        {
+            var st = await MediaToolsManager.EnsureAllToolsAsync(
+                msg => Dispatcher.BeginInvoke(() => MediaToolsStatusLbl.Text = msg),
+                forceUpdate: force);
+            RefreshMediaToolsStatusUi();
+            ShowQuickToast(st.AllReady ? "✓ Medya Merkezi araçları (yt-dlp & FFmpeg) hazır!" : "⚠ Bazı araçlar indirilemedi.");
+        }
+        finally
+        {
+            MediaToolsInstallBtn.IsEnabled = true;
+        }
+    }
+
+    private void ConvertLocalMedia_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Dönüştürülecek Medya Dosyasını Seç",
+            Filter = "Medya Dosyaları|*.mp4;*.mkv;*.webm;*.mov;*.avi;*.ts;*.mp3;*.m4a;*.wav;*.flac;*.ogg;*.opus|Tüm Dosyalar|*.*"
+        };
+        if (dlg.ShowDialog() != true) return;
+        var fmt = (MediaFormatCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "mp3";
+        _downloads.StartLocalMediaConvert(dlg.FileName, fmt);
+        MediaTabs.SelectedIndex = 4;
+        ShowQuickToast($"🔄 FFmpeg dönüştürme başlatıldı → {fmt.ToUpperInvariant()}");
+    }
+
     private void DownloadPageVideoAudio_Click(object sender, RoutedEventArgs e)
     {
         var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
         var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
         if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
-        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: true, quality: "best", downloadSubs: false);
+        var selectedFmt = (MediaFormatCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "mp3";
+        var audioFmt = selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav" ? selectedFmt : "mp3";
+        var clip = (VideoClipRangeBox?.Text ?? "").Trim();
+        bool allowPl = VideoPlaylistCheck?.IsChecked == true;
+        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: true, quality: "best", downloadSubs: false,
+            containerFormat: audioFmt, clipRange: clip, allowPlaylist: allowPl);
         if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
         MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("INFO", "Sadece ses (MP3) indirmesi başlatıldı.");
+        AppendMediaLog("INFO", $"Sadece ses ({audioFmt.ToUpperInvariant()}) indirmesi başlatıldı.");
     }
 
     private void DownloadPageVideo_Click(object sender, RoutedEventArgs e)
@@ -6348,12 +6439,17 @@ public partial class MainWindow : Window
         if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
         var quality = (VideoQualityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? App.Settings.Data.DefaultVideoQuality;
-        bool isAudioOnly = quality == "audio_mp3";
+        var selectedFmt = (MediaFormatCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "mp4";
+        bool isAudioOnly = quality == "audio_mp3" || selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav";
         bool subs = !isAudioOnly && VideoSubsCheck.IsChecked == true;
-        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: isAudioOnly, quality: isAudioOnly ? "best" : quality, downloadSubs: subs);
+        var clip = (VideoClipRangeBox?.Text ?? "").Trim();
+        bool allowPl = VideoPlaylistCheck?.IsChecked == true;
+        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: isAudioOnly, quality: isAudioOnly ? "best" : quality, downloadSubs: subs,
+            containerFormat: isAudioOnly ? (selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav" ? selectedFmt : "mp3") : selectedFmt,
+            clipRange: clip, allowPlaylist: allowPl);
         if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
         MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("INFO", isAudioOnly ? "Sadece ses (MP3) indirmesi başlatıldı." : $"Video indirmesi başlatıldı ({quality}).");
+        AppendMediaLog("INFO", isAudioOnly ? $"Sadece ses ({selectedFmt.ToUpperInvariant()}) indirmesi başlatıldı." : $"Medya indirmesi başlatıldı ({quality} • {selectedFmt.ToUpperInvariant()}).");
     }
 
     private async void DownloadPageMp3_Click(object sender, RoutedEventArgs e)
@@ -7116,6 +7212,15 @@ public partial class MainWindow : Window
         AddNewTab(settingsUri, switchTo: true);
     }
 
+    private void RefreshOpenSettingsTabs()
+    {
+        foreach (var t in _tabs.ToList())
+        {
+            if (t.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
+                _ = RefreshSettingsTabPreservingStateAsync(t);
+        }
+    }
+
     private async Task RefreshSettingsTabPreservingStateAsync(BrowserTab? targetTab, string? extraQuery = null)
     {
         var t = targetTab ?? ActiveTab;
@@ -7242,9 +7347,6 @@ public partial class MainWindow : Window
                     case "newTabShowMediaControl": d.NewTabShowMediaControl = val.GetBoolean(); break;
                     case "newTabShowTodo": d.NewTabShowTodo = val.GetBoolean(); break;
                     case "newTabShowQuote": d.NewTabShowQuote = val.GetBoolean(); break;
-                    case "newTabShowWarThunderSales": d.NewTabShowWarThunderSales = val.GetBoolean(); break;
-                    case "newTabShowWarThunderEvents": d.NewTabShowWarThunderEvents = val.GetBoolean(); break;
-                    case "newTabShowWarThunderProfile": d.NewTabShowWarThunderProfile = val.GetBoolean(); break;
                     case "newTabShowFreeGames":
                         d.NewTabShowFreeGames = val.GetBoolean();
                         if (d.NewTabShowFreeGames && FreeGamesService.GetCached().Count == 0)
@@ -7253,16 +7355,18 @@ public partial class MainWindow : Window
                     case "newTabShowGitHubRepos":
                         d.NewTabShowGitHubRepos = val.GetBoolean();
                         break;
-                    case "newTabShowWarThunderSaleCalendar":
-                        d.NewTabShowWarThunderSaleCalendar = val.GetBoolean();
-                        break;
                     case "gitHubReposUsername":
                         d.GitHubReposUsername = (val.GetString() ?? "").Trim().TrimStart('@');
                         break;
-                    case "warThunderNickname": d.WarThunderNickname = (val.GetString() ?? "").Trim(); break;
-                    case "warThunderWishlist": d.WarThunderWishlist = (val.GetString() ?? "").Trim(); break;
                     case "newTabTileSize": d.NewTabTileSize = val.GetInt32(); break;
                     case "newTabCardOpacity": d.NewTabCardOpacity = val.GetInt32(); break;
+                    case "nativePageBgMode": d.NativePageBgMode = val.GetString() ?? "theme"; break;
+                    case "nativePageBgColor1": d.NativePageBgColor1 = val.GetString() ?? "#0E1014"; break;
+                    case "nativePageBgColor2": d.NativePageBgColor2 = val.GetString() ?? "#1B1530"; break;
+                    case "nativePageBgColor3": d.NativePageBgColor3 = val.GetString() ?? "#0D2233"; break;
+                    case "nativePageGradientAngle": d.NativePageGradientAngle = Math.Clamp(val.GetInt32(), 0, 360); break;
+                    case "nativePageSurfaceColor": d.NativePageSurfaceColor = val.GetString() ?? ""; break;
+                    case "nativePageCardOpacity": d.NativePageCardOpacity = Math.Clamp(val.GetInt32(), 40, 100); break;
                     case "startupMode": d.StartupMode = val.GetString() ?? "restore"; break;
                     case "homeUrl": d.HomeUrl = val.GetString() ?? "https://www.google.com"; break;
                     case "searchEngine": d.SearchEngine = val.GetString() ?? "Google"; break;
@@ -7363,10 +7467,10 @@ public partial class MainWindow : Window
                         d.SuspendOnMinimize = val.GetBoolean();
                         break;
                     case "gpuPreference":
-                        d.GpuPreference = val.GetString() ?? "low_power";
+                        d.GpuPreference = val.GetString() ?? "auto";
                         Win11Dwm.ApplyWindowsGpuPreference(d.GpuPreference);
                         ShowQuickToast(d.GpuPreference == "low_power"
-                            ? "Dahili GPU (Intel Iris Xe) atandı — yeniden başlatınca tam devreye girer"
+                            ? "Dahili GPU (Güç Tasarrufu) atandı — yeniden başlatınca tam devreye girer"
                             : (d.GpuPreference == "no_gpu"
                                 ? "Sıfır GPU modu seçildi — yeniden başlatınca devreye girer"
                                 : "Ekran kartı tercihi Otomatik (Windows) yapıldı"));
@@ -7374,7 +7478,7 @@ public partial class MainWindow : Window
                 }
                 App.Settings.Save();
                 if (key.StartsWith("newTab", StringComparison.OrdinalIgnoreCase) ||
-                    key.StartsWith("warThunder", StringComparison.OrdinalIgnoreCase) ||
+                    key.StartsWith("nativePage", StringComparison.OrdinalIgnoreCase) ||
                     key.StartsWith("wallpaper", StringComparison.OrdinalIgnoreCase) ||
                     key is "theme" or "customAccent" or "customBrandTitle" or "gitHubReposUsername")
                 {
@@ -7531,29 +7635,69 @@ public partial class MainWindow : Window
                 var (ok, summary) = await LockAlertService.SendFailedAttemptAlertAsync(App.Settings, 3, isTest: true);
                 MessageBox.Show(summary, ok ? "✅ Test Uyarısı Gönderildi" : "⚠ Test Uyarısı Durumu");
             }
-            else if (action == "refresh_wt_sales")
+            else if (action == "factory_reset_settings")
             {
-                await WarThunderSaleService.RefreshAsync(App.Settings.ProfileDir, force: true);
-                RefreshOpenNewTabs();
+                App.Settings.ResetToFactoryDefaults();
+                App.ApplyTheme(App.Settings.Data.Theme);
+                App.Settings.WriteSpeedDialHtml();
+                foreach (var w in App.OpenWindows)
+                {
+                    w.ApplyEffectiveThemeForActiveTab(force: true);
+                    w.RebuildBookmarksBar();
+                    w.RebuildWebPanelSwitcher();
+                    w.RefreshOpenNewTabs();
+                }
+                ShowQuickToast("↺ Tüm tarayıcı ayarları fabrika varsayılanlarına sıfırlandı.");
             }
-            else if (action == "refresh_wt_events")
+            else if (action == "install_update_pulse")
             {
-                await WarThunderEventService.RefreshAsync(App.Settings.ProfileDir, force: true);
-                RefreshOpenNewTabs();
+                ShowQuickToast("⬇ Aether Pulse indiriliyor / güncelleniyor...");
+                var (ok, msg) = await GitHubUpdateService.InstallOrUpdatePulseAsync(App.Settings.Data.GitHubUpdateRepo, s => Dispatcher.BeginInvoke(() => ShowQuickToast(s)));
+                ApplyInstalledComponentVisibility();
+                ShowQuickToast(ok ? $"✓ {msg}" : $"⚠ {msg}", 3800);
+                RefreshOpenSettingsTabs();
             }
-            else if (action == "refresh_wt_profile")
+            else if (action == "install_update_ytdlp")
             {
-                await WarThunderProfileService.RefreshAsync(App.Settings.ProfileDir, App.Settings.Data.WarThunderNickname, force: true);
-                RefreshOpenNewTabs();
+                ShowQuickToast("⬇ yt-dlp indiriliyor / güncelleniyor...");
+                var path = await MediaToolsManager.EnsureYtDlpAsync(s => Dispatcher.BeginInvoke(() => ShowQuickToast(s)), forceUpdate: true);
+                RefreshMediaToolsStatusUi();
+                ShowQuickToast(path != null ? "✓ yt-dlp kuruldu / güncellendi." : "⚠ yt-dlp indirilemedi.", 3200);
+                RefreshOpenSettingsTabs();
             }
-            else if (action == "set_wt_nickname")
+            else if (action == "install_update_ffmpeg")
             {
-                var nick = root.TryGetProperty("value", out var vp) ? (vp.GetString() ?? "").Trim() : "";
-                App.Settings.Data.WarThunderNickname = nick;
-                App.Settings.Save();
-                if (!string.IsNullOrEmpty(nick))
-                    await WarThunderProfileService.RefreshAsync(App.Settings.ProfileDir, nick, force: true);
-                RefreshOpenNewTabs();
+                ShowQuickToast("⬇ FFmpeg & FFprobe indiriliyor (~80 MB)...");
+                var path = await MediaToolsManager.EnsureFfmpegAsync(s => Dispatcher.BeginInvoke(() => ShowQuickToast(s)), forceUpdate: true);
+                RefreshMediaToolsStatusUi();
+                ShowQuickToast(path != null ? "✓ FFmpeg & FFprobe kuruldu / güncellendi." : "⚠ FFmpeg indirilemedi.", 3200);
+                RefreshOpenSettingsTabs();
+            }
+            else if (action == "toggle_folio_component")
+            {
+                try
+                {
+                    var cfgPath = Path.Combine(AppContext.BaseDirectory, "components.json");
+                    bool folioOn = true;
+                    bool pulseOn = true;
+                    if (File.Exists(cfgPath))
+                    {
+                        using var cdoc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+                        if (cdoc.RootElement.TryGetProperty("bookReader", out var br) && br.ValueKind == JsonValueKind.False) folioOn = false;
+                        if (cdoc.RootElement.TryGetProperty("mediaPlayer", out var mp) && mp.ValueKind == JsonValueKind.False) pulseOn = false;
+                    }
+                    folioOn = !folioOn;
+                    File.WriteAllText(cfgPath, $"{{\n  \"bookReader\": {(folioOn ? "true" : "false")},\n  \"mediaPlayer\": {(pulseOn ? "true" : "false")}\n}}");
+                    if (SidebarBookReaderBtn != null) SidebarBookReaderBtn.Visibility = folioOn ? Visibility.Visible : Visibility.Collapsed;
+                    ShowQuickToast(folioOn ? "✓ Aether Folio aktifleştirildi." : "Aether Folio devre dışı bırakıldı.");
+                    RefreshOpenSettingsTabs();
+                }
+                catch (Exception ex) { ShowQuickToast("⚠ Bileşen ayarı güncellenemedi: " + ex.Message); }
+            }
+            else if (action == "install_dotnet9")
+            {
+                try { Process.Start(new ProcessStartInfo("https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe") { UseShellExecute = true }); } catch { }
+                ShowQuickToast("⬇ .NET 9 Desktop Runtime indirici açıldı.");
             }
             else if (action == "sd_add")
             {
@@ -8511,7 +8655,7 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("📦", "Chrome/Brave İçe Aktar & E2EE Yedekle", "Yer imi aktar + şifreli .aetherbackup", "action", OpenImportAndBackup));
         items.Add(new PaletteItem("📡", "RSS / Atom Haber & Manga Takipçisi", "Canlı akış okuyucu", "action", () => OpenRss_Click(this, new RoutedEventArgs())));
         items.Add(new PaletteItem("✦", "Aether AI Stüdyosu (ChatGPT / Gemini / Claude / DeepSeek)", "Online AI servisleri ve sayfa özeti", "action", () => OpenAi_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("📸", LocalizationService.T("ss.title") + " (Full-Page)", "Tam sayfa ekran görüntüsü, kırp ve çiz (Ctrl+Shift+S)", "action", () => _ = OpenScreenshotStudioAsync(fullPage: true)));
+        items.Add(new PaletteItem("📸", LocalizationService.T("ss.title") + " (Görünür Alan)", "Ekran görüntüsü al, kırp ve çiz (Ctrl+Shift+S)", "action", () => _ = OpenScreenshotStudioAsync(fullPage: false)));
         items.Add(new PaletteItem("✦", LocalizationService.T("boost.title"), "Aktif site için kalıcı özel CSS (Ctrl+Shift+B)", "action", () => { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); }));
         items.Add(new PaletteItem("🛡", LocalizationService.T("perm.title"), "Kamera, mikrofon, konum ve parmak izi koruması", "action", OpenSitePermissionsManager));
         items.Add(new PaletteItem("⚡", LocalizationService.T("kw.title"), "yt / gh / w / tr adres çubuğu arama kısayolları", "action", () => new SearchKeywordsWindow { Owner = this }.ShowDialog()));
@@ -9525,7 +9669,7 @@ public partial class MainWindow : Window
             if (key == Key.Y) { Translate_Click(this, dummyArgs); return true; }
             if (key == Key.L) { LockBrowser(); return true; }
             if (key == Key.O) { OpenAi_Click(this, dummyArgs); return true; }
-            if (key == Key.S) { _ = OpenScreenshotStudioAsync(fullPage: true); return true; }
+            if (key == Key.S) { _ = OpenScreenshotStudioAsync(fullPage: false); return true; }
             if (key == Key.G) { ActiveTab?.ToggleVideoControlOverlay(); return true; }
             if (key == Key.V) { OpenClipboardHistory(); return true; }
             if (key == Key.F) { _ = CaptureActiveVideoFrameAsync(); return true; }
@@ -9932,7 +10076,7 @@ public partial class MainWindow : Window
                 case "settings": OpenSettingsTab(); return true;
                 case "toggle_sidebar": SidebarToggleBtn_Click(sender, e); return true;
                 case "sleep_bg_tabs": SleepAllBackgroundTabs(); return true;
-                case "screenshot": _ = OpenScreenshotStudioAsync(fullPage: true); return true;
+                case "screenshot": _ = OpenScreenshotStudioAsync(fullPage: false); return true;
                 case "ai_studio": OpenAi_Click(this, new RoutedEventArgs()); return true;
                 case "video_controls": ActiveTab?.ToggleVideoControlOverlay(); return true;
                 case "site_boost": if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); return true;

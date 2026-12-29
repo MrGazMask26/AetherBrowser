@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.37.0";
+    public const string CurrentReleaseId = "2.38.1";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.37.0", "2026-12-29", "Aether Ekosistem v2.37.0 — Pro Özelleştirme Stüdyoları, AppBar WindowShade, OPDS, Bionic & RSS", "Güncel",
+        new("2.38.1", "2026-12-29", "Aether Ekosistem v2.38.1 — Native Gradient Stüdyosu, Yeni Medya Merkezi, Aether Pulse Radyo & Birleşik Güncelleme Merkezi", "Güncel",
+        [
+            "Temiz & Özgür Aether Browser: Kişisel özellikler (War Thunder vb.) kaldırıldı, fabrika varsayılanları sıfırlandı, Ayarlar ve tüm native aether:// sekmeleri için canlı gradient/renk tema stüdyosu, YouTube uyumlu görünür alan ekran görüntüsü ve genişletilmiş sağ tık menüsü (CSS/Overlay görsel açma, panoya görsel kopyalama, Pulse & Medya Merkezi gönderimi) eklendi.",
+            "Yeni Nesil Medya Merkezi: Tek tıkla yt-dlp & FFmpeg kurulum/güncelleme, MP4/MKV/WEBM/MP3/M4A/FLAC/OPUS/WAV format seçici, zaman aralığı klip kesme, tüm çalma listesi indirme ve yerel FFmpeg medya dönüştürücü eklendi.",
+            "Aether Pulse v1.4.5 & Bileşen Bazlı Setup/Güncelleme Merkezi: kafaradyo.com ve canliradyodinle.fm gibi radyo siteleri için çok katmanlı akış çıkarıcı + 3 sekmeli Yayın/Radyo/Podcast Merkezi, Spotify oEmbed + RSS bölüm eşleştirici ve Setup ile Ayarlar Güncelleme Merkezi'nde her bileşeni ayrı ayrı kurup güncelleme desteği geldi."
+        ]),
+        new("2.37.0", "2026-12-29", "Aether Ekosistem v2.37.0 — Pro Özelleştirme Stüdyoları, AppBar WindowShade, OPDS, Bionic & RSS", "Önceki",
         [
             "Aether Browser Pro: Sayfa bağlantılı Markdown Hızlı Notlar & reklamsız RSS/Atom Akışı Okuyucu, Arc tarzı Arşivlenen Sekmeler çekmecesi (pasif sekmeleri tek tıkla arşivle/geri getir) ve Vivaldi tarzı Hazır Komut Zincirleri (Makrolar) eklendi (Ctrl+K).",
             "Aether Folio Pro: 3 sekmeli yeni Aa Stüdyosu (8 tema, 6 dairesel canlı vurgu rengi, 8 font, paragraf/kenar boşluğu, girinti, kalınlık, sayfa çerçevesi), Okuma Cetveli, Bionic Okuma, Özel Kitaplık Rafları (+ Raf), dahili OPDS Katalog tarayıcı (Standard Ebooks / Gutenberg / Calibre) ve .md / .fb2 desteği eklendi.",
@@ -791,6 +797,8 @@ public static class WhatsNewPageGenerator
         var verOptionsHtml = string.Join("", ReleaseHistory.Select(r =>
             $"<option value='{r.Version}'{(r.Version == rel.Version ? " selected" : "")}>v{r.Version} — {System.Net.WebUtility.HtmlEncode(r.Date)}</option>"));
 
+        var nativeBgCss = SettingsService.BuildNativePageCssBackground(d, t,
+            fallback: $"radial-gradient(circle at 20% 20%, {acc1}26, transparent 48%), radial-gradient(circle at 80% 80%, {t.Accent2}22, transparent 50%), {t.Bg}");
         var html = $$"""
 <!DOCTYPE html>
 <html lang="{{langCode}}" dir="{{htmlDir}}">
@@ -812,9 +820,8 @@ public static class WhatsNewPageGenerator
   * { box-sizing: border-box; user-select: none; }
   html, body {
     margin: 0; width: 100%; height: 100%; overflow: hidden;
-    background: radial-gradient(circle at 20% 20%, {{acc1}}26, transparent 48%),
-                radial-gradient(circle at 80% 80%, {{t.Accent2}}22, transparent 50%),
-                var(--bg);
+    background: {{nativeBgCss}};
+    background-attachment: fixed;
     color: var(--text);
     font-family: "{{d.FontFamily}}", "Segoe UI", system-ui, sans-serif;
     display: flex; flex-direction: column;

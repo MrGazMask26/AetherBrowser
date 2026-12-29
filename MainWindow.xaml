@@ -519,6 +519,15 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Standalone Media Tools Status Bar (yt-dlp + FFmpeg auto-bootstrap) -->
+                    <Border DockPanel.Dock="Top" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="8,5" Margin="0,0,0,6">
+                        <DockPanel>
+                            <Button x:Name="MediaToolsInstallBtn" DockPanel.Dock="Right" Content="⬇ Araçları Kur" Style="{StaticResource PillButton}" Padding="8,2" FontSize="10.5" Click="InstallMediaTools_Click"
+                                    ToolTip="yt-dlp ve FFmpeg araçlarını otomatik indir veya güncelle"/>
+                            <TextBlock x:Name="MediaToolsStatusLbl" Text="Medya araçları kontrol ediliyor..." Foreground="#94A3B8" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Border>
+
                     <!-- 5-Category Segmented Pill TabControl (100% Full Height — Log moved to dedicated Diagnostics Log Center) -->
                     <TabControl x:Name="MediaTabs" Background="Transparent" BorderThickness="0" Foreground="#E2E8F0">
                         <TabControl.Resources>
@@ -596,34 +605,54 @@
                                                 <TextBlock x:Name="VideoProbeInfoLbl" Foreground="#38BDF8" FontSize="11" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
-                                        <DockPanel Margin="0,0,0,8">
+                                        <DockPanel Margin="0,0,0,6">
                                             <TextBlock Text="Kalite:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5" Margin="0,0,6,0"/>
-                                            <ComboBox x:Name="VideoQualityCombo" Width="148" SelectedIndex="0" Margin="0,0,10,0" SelectionChanged="VideoQualityCombo_SelectionChanged">
+                                            <ComboBox x:Name="VideoQualityCombo" Width="120" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="VideoQualityCombo_SelectionChanged">
                                                 <ComboBoxItem Content="En İyi (Max)" Tag="best"/>
                                                 <ComboBoxItem Content="4K (2160p)" Tag="2160"/>
+                                                <ComboBoxItem Content="2K (1440p)" Tag="1440"/>
                                                 <ComboBoxItem Content="1080p HD" Tag="1080"/>
                                                 <ComboBoxItem Content="720p HD" Tag="720"/>
                                                 <ComboBoxItem Content="480p" Tag="480"/>
                                                 <ComboBoxItem Content="360p" Tag="360"/>
-                                                <ComboBoxItem Content="♪ Sadece Ses (MP3)" Tag="audio_mp3"/>
+                                                <ComboBoxItem Content="♪ Sadece Ses" Tag="audio_mp3"/>
                                             </ComboBox>
-                                            <CheckBox x:Name="VideoSubsCheck" Content="Altyazı (.srt)" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11.5"/>
+                                            <TextBlock Text="Format:" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="11.5" Margin="0,0,5,0"/>
+                                            <ComboBox x:Name="MediaFormatCombo" Width="82" SelectedIndex="0">
+                                                <ComboBoxItem Content="MP4" Tag="mp4"/>
+                                                <ComboBoxItem Content="MKV" Tag="mkv"/>
+                                                <ComboBoxItem Content="WEBM" Tag="webm"/>
+                                                <ComboBoxItem Content="MP3" Tag="mp3"/>
+                                                <ComboBoxItem Content="M4A" Tag="m4a"/>
+                                                <ComboBoxItem Content="FLAC" Tag="flac"/>
+                                                <ComboBoxItem Content="OPUS" Tag="opus"/>
+                                                <ComboBoxItem Content="WAV" Tag="wav"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,0,0,6">
+                                            <CheckBox x:Name="VideoSubsCheck" Content="Altyazı" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11" Margin="0,0,10,0"/>
+                                            <CheckBox x:Name="VideoPlaylistCheck" Content="Tüm Liste" Foreground="#CBD5E1" VerticalAlignment="Center" FontSize="11" Margin="0,0,10,0" ToolTip="Çalma listesi / kanal bağlantısındaki tüm videoları indir"/>
+                                            <TextBox x:Name="VideoClipRangeBox" Padding="5,3" FontSize="10.5"
+                                                     Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
+                                                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                                     ToolTip="Klip kesme aralığı (isteğe bağlı, örn: 00:15-01:45)"/>
                                         </DockPanel>
                                         <TextBox x:Name="ManualVideoUrlBox" Margin="0,0,0,6" Padding="7,5" FontSize="11.5"
                                                  Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
                                                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                                                 ToolTip="İsteğe bağlı: Farklı bir video linki yapıştır (boş bırakırsan aktif sekme indirilir)"/>
-                                        <Grid>
+                                                 ToolTip="İsteğe bağlı: Farklı bir video/playlist/akış linki yapıştır (boş bırakırsan aktif sekme indirilir)"/>
+                                        <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="6"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <Button Grid.Column="0" Content="↓ Video İndir" Style="{StaticResource PillButton}" Click="DownloadPageVideo_Click" Padding="10,6"
-                                                    ToolTip="Aktif sekme veya yapıştırılan linki seçili kalitede indir"/>
-                                            <Button Grid.Column="2" Content="♪ Sadece Ses (MP3)" Style="{StaticResource PillButton}" Click="DownloadPageVideoAudio_Click" Padding="10,6"
-                                                    ToolTip="Görüntü olmadan yalnızca yüksek kalite MP3 ses indir"/>
+                                            <Button Grid.Column="0" Content="↓ Medyayı İndir" Style="{StaticResource PillButton}" Click="DownloadPageVideo_Click" Padding="10,6"
+                                                    ToolTip="Aktif sekme veya yapıştırılan linki seçili kalite/formatta indir"/>
+                                            <Button Grid.Column="2" Content="♪ Sadece Ses" Style="{StaticResource PillButton}" Click="DownloadPageVideoAudio_Click" Padding="10,6"
+                                                    ToolTip="Görüntü olmadan seçili ses formatında (MP3/FLAC/M4A/WAV) indir"/>
                                         </Grid>
+                                        <Button Content="🔄 Yerel Dosya Dönüştür (FFmpeg: MP4/MP3/FLAC/GIF...)" Style="{StaticResource PillButton}" Padding="8,5" FontSize="11" Click="ConvertLocalMedia_Click"/>
                                     </StackPanel>
                                 </Border>
                                 <Button Content="Video Klasörünü Aç" Style="{StaticResource PillButton}" Click="OpenVideosFolder_Click"/>

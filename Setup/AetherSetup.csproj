@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>AetherBrowserSetup</AssemblyName>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <ApplicationIcon>..\Assets\aether_browser.ico</ApplicationIcon>
+    <Version>2.38.1</Version>
+    <Product>Aether Ecosystem Setup</Product>
+    <Company>Aether</Company>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(AetherAppZip)')">
+    <EmbeddedResource Include="$(AetherAppZip)" LogicalName="AetherApp.zip" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(AetherPulseZip)')">
+    <EmbeddedResource Include="$(AetherPulseZip)" LogicalName="AetherPulse.zip" />
+  </ItemGroup>
+</Project>

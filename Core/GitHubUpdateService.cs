@@ -19,7 +19,8 @@ public sealed record GitHubReleaseInfo(
     string HtmlUrl,
     string? SetupDownloadUrl,
     string? SetupFileName,
-    string? AppZipDownloadUrl = null);
+    string? AppZipDownloadUrl = null,
+    string? PulseZipDownloadUrl = null);
 
 public sealed record GitHubUpdateCheckResult(
     string Status,
@@ -31,7 +32,8 @@ public sealed record StagedUpdateInfo(
     string TagVersion,
     string VerifiedFileVersion,
     string StageDir,
-    long VerifiedUtcTicks);
+    long VerifiedUtcTicks,
+    string? PulseStageDir = null);
 
 /// <summary>
 /// Professional Chrome/Brave-style GitHub Releases In-Place Auto-Updater:
@@ -126,6 +128,7 @@ public static class GitHubUpdateService
         string? setupUrl = null;
         string? setupName = null;
         string? appZipUrl = null;
+        string? pulseZipUrl = null;
         if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
         {
             foreach (var a in assets.EnumerateArray())
@@ -139,6 +142,12 @@ public static class GitHubUpdateService
                 {
                     appZipUrl = dl;
                 }
+                else if (an.Equals("AetherPulse.zip", StringComparison.OrdinalIgnoreCase) ||
+                         (an.Contains("Pulse", StringComparison.OrdinalIgnoreCase) && an.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) ||
+                         (an.Contains("Player", StringComparison.OrdinalIgnoreCase) && an.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
+                {
+                    pulseZipUrl = dl;
+                }
                 else if (an.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
                          !an.Contains("Player", StringComparison.OrdinalIgnoreCase) &&
                          setupUrl == null)
@@ -148,7 +157,7 @@ public static class GitHubUpdateService
                 }
             }
         }
-        return new GitHubReleaseInfo(tag, name, htmlUrl, setupUrl, setupName, appZipUrl);
+        return new GitHubReleaseInfo(tag, name, htmlUrl, setupUrl, setupName, appZipUrl, pulseZipUrl);
     }
 
     public static async Task<GitHubUpdateCheckResult> CheckLatestReleaseDetailedAsync(string repoInput, bool bypassETag = false)
@@ -430,11 +439,41 @@ public static class GitHubUpdateService
                 return (false, null, "Güncelleme paketindeki dosyalar doğrulanamadı.");
             }
 
+            // Also stage embedded AetherPulse.zip if present in the unified Setup.exe!
+            string? pulseStageDir = null;
+            if (!isDirectZip)
+            {
+                try
+                {
+                    using var pulseStream = TryExtractEmbeddedZipStream(packagePath, "AetherPulse.zip");
+                    if (pulseStream != null)
+                    {
+                        var pDir = stageDir + "_pulse";
+                        if (Directory.Exists(pDir)) Directory.Delete(pDir, recursive: true);
+                        Directory.CreateDirectory(pDir);
+                        using var pZip = new ZipArchive(pulseStream, ZipArchiveMode.Read, leaveOpen: false);
+                        string pRoot = Path.GetFullPath(pDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                        foreach (var entry in pZip.Entries)
+                        {
+                            if (string.IsNullOrEmpty(entry.Name)) continue;
+                            string dp = Path.GetFullPath(Path.Combine(pDir, entry.FullName));
+                            if (!dp.StartsWith(pRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                            Directory.CreateDirectory(Path.GetDirectoryName(dp)!);
+                            entry.ExtractToFile(dp, overwrite: true);
+                        }
+                        if (File.Exists(Path.Combine(pDir, "AetherPlayer.exe")))
+                            pulseStageDir = pDir;
+                    }
+                }
+                catch { }
+            }
+
             var staged = new StagedUpdateInfo(
                 tagVersion,
                 verifiedVer,
                 stageDir,
-                DateTime.UtcNow.Ticks);
+                DateTime.UtcNow.Ticks,
+                pulseStageDir);
 
             File.WriteAllText(ReadyManifestPath, JsonSerializer.Serialize(staged, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
             return (true, staged, "");
@@ -447,44 +486,49 @@ public static class GitHubUpdateService
     }
 
     /// <summary>
-    /// Reads the embedded "AetherApp.zip" .NET manifest resource directly from a Setup.exe PE file
+    /// Reads an embedded .NET manifest ZIP resource directly from a Setup.exe PE file
     /// without loading or executing the binary.
     /// </summary>
-    public static MemoryStream ExtractEmbeddedAppZipStream(string setupExePath)
+    public static MemoryStream? TryExtractEmbeddedZipStream(string setupExePath, string resourceName)
     {
         using var fs = File.OpenRead(setupExePath);
         using var pe = new PEReader(fs);
         if (!pe.HasMetadata || pe.PEHeaders.CorHeader == null)
-            throw new InvalidDataException("Setup dosyası geçerli .NET metaverisi içermiyor.");
+            return null;
 
         var mr = pe.GetMetadataReader();
         var resDir = pe.PEHeaders.CorHeader.ResourcesDirectory;
         if (resDir.Size <= 0)
-            throw new InvalidDataException("Setup dosyasında gömülü kaynak bölümü bulunamadı.");
+            return null;
 
         var section = pe.GetSectionData(resDir.RelativeVirtualAddress);
         foreach (var handle in mr.ManifestResources)
         {
             var res = mr.GetManifestResource(handle);
             var name = mr.GetString(res.Name);
-            if (!string.Equals(name, "AetherApp.zip", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(name, resourceName, StringComparison.OrdinalIgnoreCase))
                 continue;
 
             int offset = checked((int)res.Offset);
             var reader = section.GetReader(offset, section.Length - offset);
             int length = reader.ReadInt32();
             if (length < 1024 || offset + 4 + length > section.Length)
-                throw new InvalidDataException("Gömülü AetherApp.zip boyutu geçersiz.");
+                return null;
 
             byte[] zipBytes = reader.ReadBytes(length);
-            // Verify ZIP local file header magic "PK\x03\x04"
             if (zipBytes.Length < 4 || zipBytes[0] != 0x50 || zipBytes[1] != 0x4B)
-                throw new InvalidDataException("Gömülü kaynak geçerli bir ZIP arşivi değil.");
+                return null;
 
             return new MemoryStream(zipBytes, writable: false);
         }
 
-        throw new InvalidDataException("Setup paketinde gömülü AetherApp.zip bulunamadı.");
+        return null;
+    }
+
+    public static MemoryStream ExtractEmbeddedAppZipStream(string setupExePath)
+    {
+        return TryExtractEmbeddedZipStream(setupExePath, "AetherApp.zip")
+            ?? throw new InvalidDataException("Setup paketinde gömülü AetherApp.zip bulunamadı.");
     }
 
     private static bool ValidateStagedDirectory(string stageDir, string installedVer, out string verifiedVer)
@@ -578,9 +622,22 @@ public static class GitHubUpdateService
             sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
             sb.AppendLine("if errorlevel 8 goto rollback");
 
-            // 4. Success: remove renamed old binaries (ignore if zombie still maps them), update registry & relaunch!
+            // 4. Success: remove renamed old binaries (ignore if zombie still maps them), update Pulse if staged, update registry & relaunch!
             sb.AppendLine($"del /F /Q \"%DEST%\\Aether.exe.old_{pid}\" >NUL 2>&1");
             sb.AppendLine($"del /F /Q \"%DEST%\\Aether.dll.old_{pid}\" >NUL 2>&1");
+            if (!string.IsNullOrWhiteSpace(staged.PulseStageDir) && Directory.Exists(staged.PulseStageDir))
+            {
+                var pulseDest = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
+                // Only update Aether Pulse if the user actually chose to install it!
+                if (File.Exists(Path.Combine(pulseDest, "AetherPlayer.exe")))
+                {
+                    sb.AppendLine($"set \"PULSE_STAGE={staged.PulseStageDir.TrimEnd('\\', '/')}\"");
+                    sb.AppendLine($"set \"PULSE_DEST={pulseDest}\"");
+                    sb.AppendLine("taskkill /IM AetherPlayer.exe /F >NUL 2>&1");
+                    sb.AppendLine("robocopy \"%PULSE_STAGE%\" \"%PULSE_DEST%\" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
+                }
+                sb.AppendLine($"rmdir /S /Q \"{staged.PulseStageDir.TrimEnd('\\', '/')}\" >NUL 2>&1");
+            }
             sb.AppendLine($"reg add \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AetherBrowser\" /v DisplayVersion /t REG_SZ /d \"{cleanVer}\" /f >NUL 2>&1");
             sb.AppendLine($"del /F /Q \"{ReadyManifestPath}\" >NUL 2>&1");
             sb.AppendLine("rmdir /S /Q \"%STAGE%\" >NUL 2>&1");
@@ -613,6 +670,122 @@ public static class GitHubUpdateService
         catch
         {
             return false;
+        }
+    }
+
+    public static string? GetInstalledPulseVersion()
+    {
+        try
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var exe = Path.Combine(local, "AetherPlayer", "AetherPlayer.exe");
+            if (!File.Exists(exe)) return null;
+            var fvi = FileVersionInfo.GetVersionInfo(exe);
+            var v = !string.IsNullOrWhiteSpace(fvi.ProductVersion) ? fvi.ProductVersion : fvi.FileVersion;
+            return string.IsNullOrWhiteSpace(v) ? "1.4.5" : v.Split('+')[0];
+        }
+        catch { return null; }
+    }
+
+    public static bool IsDotNet9DesktopInstalled()
+    {
+        try
+        {
+            var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var dir = Path.Combine(pf, "dotnet", "shared", "Microsoft.WindowsDesktop.App");
+            return Directory.Exists(dir) && Directory.GetDirectories(dir, "9.*").Length > 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Downloads and installs/updates Aether Pulse individually from GitHub Releases (checks releases/latest for AetherPulse.zip,
+    /// then falls back to releases/tags/player-latest).
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> InstallOrUpdatePulseAsync(string repoInput, Action<string>? onStatus = null)
+    {
+        var slug = NormalizeRepoSlug(repoInput);
+        if (string.IsNullOrEmpty(slug))
+            return (false, "Geçerli bir GitHub deposu ayarlı değil.");
+
+        try
+        {
+            onStatus?.Invoke("Aether Pulse sürümü kontrol ediliyor...");
+            string? pulseZipUrl = null;
+
+            // 1. Check latest unified release for AetherPulse.zip
+            var latest = await CheckLatestReleaseDetailedAsync(slug, bypassETag: true);
+            if (!string.IsNullOrWhiteSpace(latest.Release?.PulseZipDownloadUrl))
+                pulseZipUrl = latest.Release!.PulseZipDownloadUrl;
+
+            // 2. Fallback to player-latest tag
+            if (string.IsNullOrWhiteSpace(pulseZipUrl))
+            {
+                using var resp = await Http.GetAsync($"https://api.github.com/repos/{slug}/releases/tags/player-latest");
+                if (resp.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                    var parsed = ParseReleaseElement(doc.RootElement);
+                    if (!string.IsNullOrWhiteSpace(parsed?.PulseZipDownloadUrl))
+                        pulseZipUrl = parsed!.PulseZipDownloadUrl;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(pulseZipUrl))
+                return (false, "GitHub Release içinde AetherPulse.zip bulunamadı.");
+
+            Directory.CreateDirectory(UpdaterRootDir);
+            var tmpZip = Path.Combine(UpdaterRootDir, "pulse_dl.zip.tmp");
+            var pulseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
+
+            onStatus?.Invoke("⬇ Aether Pulse indiriliyor...");
+            using (var dl = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromMinutes(6) })
+            {
+                dl.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"AetherBrowser-Updater/{GetInstalledAppVersion()}");
+                using var resp = await dl.GetAsync(pulseZipUrl, HttpCompletionOption.ResponseHeadersRead);
+                resp.EnsureSuccessStatusCode();
+                await using var net = await resp.Content.ReadAsStreamAsync();
+                await using var fs = File.Create(tmpZip);
+                await net.CopyToAsync(fs);
+            }
+
+            onStatus?.Invoke("📦 Aether Pulse kuruluyor...");
+            foreach (var p in Process.GetProcessesByName("AetherPlayer")) { try { p.Kill(); p.WaitForExit(2000); } catch { } }
+            Directory.CreateDirectory(pulseDir);
+            string fullRoot = Path.GetFullPath(pulseDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using (var zip = ZipFile.OpenRead(tmpZip))
+            {
+                foreach (var entry in zip.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    string dest = Path.GetFullPath(Path.Combine(pulseDir, entry.FullName));
+                    if (!dest.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    entry.ExtractToFile(dest, overwrite: true);
+                }
+            }
+            try { File.Delete(tmpZip); } catch { }
+
+            // Ensure components.json marks mediaPlayer = true
+            try
+            {
+                var cfgPath = Path.Combine(AppContext.BaseDirectory, "components.json");
+                bool folioOn = true;
+                if (File.Exists(cfgPath))
+                {
+                    using var cdoc = JsonDocument.Parse(File.ReadAllText(cfgPath));
+                    if (cdoc.RootElement.TryGetProperty("bookReader", out var br) && br.ValueKind == JsonValueKind.False)
+                        folioOn = false;
+                }
+                File.WriteAllText(cfgPath, $"{{\n  \"bookReader\": {(folioOn ? "true" : "false")},\n  \"mediaPlayer\": true\n}}", Encoding.UTF8);
+            }
+            catch { }
+
+            return (true, $"Aether Pulse kuruldu / güncellendi (v{GetInstalledPulseVersion() ?? "1.4.5"}).");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Aether Pulse kurulum hatası: {ex.Message}");
         }
     }
 

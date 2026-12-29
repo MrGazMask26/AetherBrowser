@@ -90,7 +90,40 @@ public static class PlayerUpdateService
                 return (newerCached, cached, true, newerCached ? $"Yeni Aether Pulse sürümü hazır: {cached.VersionTag}" : $"Aether Pulse güncel (v{curVer})");
             }
             if (resp.StatusCode == HttpStatusCode.NotFound)
+            {
+                // Fallback: check unified latest release for AetherPulse.zip
+                using var latestResp = await Http.GetAsync($"https://api.github.com/repos/{RepoSlug}/releases/latest");
+                if (!latestResp.IsSuccessStatusCode)
+                    return (false, null, false, $"Aether Pulse güncel (v{curVer})");
+                var lJson = await latestResp.Content.ReadAsStringAsync();
+                using var lDoc = JsonDocument.Parse(lJson);
+                var lRoot = lDoc.RootElement;
+                string? lZip = null;
+                if (lRoot.TryGetProperty("assets", out var lAssets) && lAssets.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var a in lAssets.EnumerateArray())
+                    {
+                        var an = a.TryGetProperty("name", out var anp) ? (anp.GetString() ?? "") : "";
+                        var dl = a.TryGetProperty("browser_download_url", out var dlp) ? (dlp.GetString() ?? "") : "";
+                        if ((an.Equals("AetherPulse.zip", StringComparison.OrdinalIgnoreCase) ||
+                             (an.Contains("Pulse", StringComparison.OrdinalIgnoreCase) && an.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))) &&
+                            !string.IsNullOrEmpty(dl))
+                        { lZip = dl; break; }
+                    }
+                }
+                var lBody = lRoot.TryGetProperty("body", out var lbp) ? (lbp.GetString() ?? "") : "";
+                var lTitle = lRoot.TryGetProperty("name", out var lnp) ? (lnp.GetString() ?? "") : "";
+                var lHtml = lRoot.TryGetProperty("html_url", out var lhp) ? (lhp.GetString() ?? "") : "";
+                var lvm = Regex.Match(lBody + " " + lTitle, @"Aether\s+Pulse\s+v?(\d+\.\d+\.\d+)", RegexOptions.IgnoreCase);
+                var lVer = lvm.Success ? "v" + lvm.Groups[1].Value : "";
+                if (!string.IsNullOrEmpty(lZip) && !string.IsNullOrEmpty(lVer))
+                {
+                    var lInfo = new PlayerReleaseInfo(lVer, lTitle, lZip, lHtml);
+                    bool lNewer = IsNewerVersion(lVer, curVer);
+                    return (lNewer, lInfo, false, lNewer ? $"Yeni Aether Pulse sürümü hazır: {lVer}" : $"Aether Pulse güncel (v{curVer})");
+                }
                 return (false, null, false, $"Aether Pulse güncel (v{curVer})");
+            }
             if (!resp.IsSuccessStatusCode)
                 return (false, null, false, $"Güncelleme kontrol edilemedi ({(int)resp.StatusCode})");
 
