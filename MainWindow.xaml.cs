@@ -1217,7 +1217,17 @@ public partial class MainWindow : Window
         else RebuildTabStrips();
         ScheduleSessionSave();
     }
-    private void OnTabWebViewFocused(BrowserTab _) => UnfocusUrlBar();
+    private long _newTabFocusGuardUntilTick;
+    private void OnTabWebViewFocused(BrowserTab tab)
+    {
+        // Ignore spurious Win32 HWND GotFocus fired by WebView2 right as a newly opened New Tab initializes
+        if (tab == ActiveTab && GetInternalPageKind(tab.CurrentUrl) == "newtab" && Environment.TickCount64 < _newTabFocusGuardUntilTick)
+        {
+            Dispatcher.BeginInvoke(() => FocusAddressBar(), DispatcherPriority.Input);
+            return;
+        }
+        UnfocusUrlBar();
+    }
     private void OnTabAdBlocked(BrowserTab _, string blockedUrl)
     {
         App.Settings.Data.TotalAdsBlocked++;
@@ -3149,7 +3159,7 @@ public partial class MainWindow : Window
             UpdateShieldsButton();
             CheckFocusBlockerForTab(tab);
             UpdateIdmVideoBadge();
-            if (!url.EndsWith("newtab.html")) UnfocusUrlBar();
+            if (GetInternalPageKind(url) != "newtab") UnfocusUrlBar();
         }
         RebuildTabStrips();
         ScheduleSessionSave();
@@ -3336,9 +3346,24 @@ public partial class MainWindow : Window
         if (switchedTab)
         {
             if (isNewTab)
-                Dispatcher.BeginInvoke(() => { UrlBox.Focus(); UrlBox.SelectAll(); });
+            {
+                _newTabFocusGuardUntilTick = Environment.TickCount64 + 650;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (ActiveTab == tab && GetInternalPageKind(tab.CurrentUrl) == "newtab")
+                        FocusAddressBar();
+                }, DispatcherPriority.Input);
+                _ = Task.Delay(140).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+                {
+                    if (IsActive && ActiveTab == tab && GetInternalPageKind(tab.CurrentUrl) == "newtab" && !UrlBox.IsKeyboardFocusWithin)
+                        FocusAddressBar();
+                }, DispatcherPriority.Input));
+            }
             else
+            {
+                _newTabFocusGuardUntilTick = 0;
                 UnfocusUrlBar();
+            }
         }
     }
 
@@ -8456,9 +8481,16 @@ public partial class MainWindow : Window
                 {
                     tab.ResumeTab();
                     tab.SyncViewportBounds();
-                    tab.WebView?.Focus();
-                    if (tab.SafeCore != null)
-                        _ = tab.SafeCore.ExecuteScriptAsync("try{window.dispatchEvent(new Event('focus'));}catch(e){}");
+                    if (GetInternalPageKind(tab.CurrentUrl) == "newtab")
+                    {
+                        FocusAddressBar();
+                    }
+                    else
+                    {
+                        tab.WebView?.Focus();
+                        if (tab.SafeCore != null)
+                            _ = tab.SafeCore.ExecuteScriptAsync("try{window.dispatchEvent(new Event('focus'));}catch(e){}");
+                    }
                 }
             }
             catch { }
