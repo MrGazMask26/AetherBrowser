@@ -332,58 +332,142 @@ public partial class MainWindow : Window
         }
     }
 
+    private long _suppressSyncUntilTick;
+    private long _lastHeartbeatTick;
+
+    private void SuppressSyncForMs(int ms)
+    {
+        long target = Environment.TickCount64 + ms;
+        if (target > _suppressSyncUntilTick) _suppressSyncUntilTick = target;
+    }
+
     private void WireWatchTogetherEvents()
     {
         _watchTogether.OnStatusChanged += status => Dispatcher.BeginInvoke(() =>
         {
-            SyncBadgeText.Text = "👥 " + status;
+            var rolePrefix = _watchTogether.IsHost ? "👑 HOST • " : (_watchTogether.IsActive ? "👁 İZLEYİCİ • " : "👥 ");
+            SyncBadgeText.Text = rolePrefix + status;
             SyncBadge.Visibility = _watchTogether.IsActive ? Visibility.Visible : Visibility.Collapsed;
         });
         _watchTogether.OnPeerConnected += () => Dispatcher.BeginInvoke(() =>
         {
             if (_watchTogether.IsHost && _mp != null && _hasLoadedMedia)
-                BroadcastSyncIfActive("welcome", explicitPlaying: _mp.IsPlaying);
+                BroadcastSyncIfActive("welcome", explicitPlaying: _mp.IsPlaying, forceTimeMs: Math.Max(0, _mp.Time));
+        });
+        _watchTogether.OnSyncRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (_watchTogether.IsHost && _mp != null && _hasLoadedMedia)
+                BroadcastSyncIfActive("sync", explicitPlaying: _mp.IsPlaying, forceTimeMs: Math.Max(0, _mp.Time));
         });
         _watchTogether.OnRemoteSync += pkt => Dispatcher.BeginInvoke(() =>
         {
-            if (_mp == null) return;
+            // Strict Host-only authority: Host NEVER applies remote playback controls from Clients
+            if (_mp == null || _watchTogether.IsHost) return;
+            bool isSilentHeartbeat = string.Equals(pkt.Type, "heartbeat", StringComparison.OrdinalIgnoreCase);
+            SuppressSyncForMs(1200);
             _suppressSyncBroadcast = true;
             try
             {
                 if (!string.IsNullOrWhiteSpace(pkt.StreamUrl) &&
+                    (pkt.StreamUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                     pkt.StreamUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
                     !string.Equals(_currentMediaSource, pkt.StreamUrl, StringComparison.OrdinalIgnoreCase))
                 {
-                    _ = OpenStreamUrlAsync(pkt.StreamUrl);
+                    SuppressSyncForMs(3000);
+                    _pendingStartMs = Math.Max(0, pkt.TimeMs);
+                    _ = OpenStreamUrlAsync(pkt.StreamUrl, overrideTitle: pkt.MediaTitle, addToPlaylistIfMissing: false);
+                    ShowOsd($"👁 Host medyası açılıyor: {pkt.MediaTitle ?? "WatchTogether"}");
+                    return;
                 }
-                if (_hasLoadedMedia && Math.Abs(_mp.Time - pkt.TimeMs) > 800)
-                    _mp.Time = pkt.TimeMs;
-                if (pkt.Rate > 0.2 && Math.Abs(_playbackSpeed - pkt.Rate) > 0.05)
+                bool changed = false;
+                long targetMs = pkt.IsPlaying ? pkt.TimeMs + 160 : pkt.TimeMs;
+                long driftMs = targetMs - _mp.Time;
+                long absDrift = Math.Abs(driftMs);
+                double baseRate = pkt.Rate > 0.2 ? pkt.Rate : 1.0;
+
+                if (_hasLoadedMedia && pkt.TimeMs >= 0)
                 {
-                    _playbackSpeed = pkt.Rate;
-                    _mp.SetRate((float)_playbackSpeed);
-                    SpeedBtn.Content = $"{_playbackSpeed:0.##}x";
+                    if (absDrift > 1400 || (!isSilentHeartbeat && absDrift > 650))
+                    {
+                        _mp.Time = Math.Max(0, targetMs);
+                        _playbackSpeed = baseRate;
+                        _mp.SetRate((float)_playbackSpeed);
+                        SpeedBtn.Content = $"{_playbackSpeed:0.##}x";
+                        changed = true;
+                    }
+                    else if (pkt.IsPlaying && _mp.IsPlaying && absDrift >= 220)
+                    {
+                        // Smooth micro-speed catch-up without jarring rebuffer!
+                        float nudge = driftMs > 0 ? 0.06f : -0.06f;
+                        _mp.SetRate(Math.Clamp((float)baseRate + nudge, 0.5f, 2.5f));
+                    }
+                    else if (Math.Abs(_mp.Rate - (float)baseRate) > 0.01f)
+                    {
+                        _playbackSpeed = baseRate;
+                        _mp.SetRate((float)_playbackSpeed);
+                        SpeedBtn.Content = $"{_playbackSpeed:0.##}x";
+                    }
                 }
                 if (pkt.IsPlaying && !_mp.IsPlaying)
                 {
                     _mp.Play();
                     _mp.Mute = _isMuted;
+                    changed = true;
                 }
                 else if (!pkt.IsPlaying && _mp.IsPlaying)
                 {
                     _mp.Pause();
+                    _mp.SetRate((float)baseRate);
+                    changed = true;
                 }
-                ShowOsd($"👥 Senkronize edildi ({FormatTime(pkt.TimeMs)})");
+                if (!isSilentHeartbeat && changed)
+                    ShowOsd($"👁 Host ile senkronize ({FormatTime(pkt.TimeMs)})");
             }
             finally { _suppressSyncBroadcast = false; }
         });
     }
 
-    private void BroadcastSyncIfActive(string type, bool? explicitPlaying = null)
+    private bool IsWatchTogetherClientLocked(bool notify = true)
     {
-        if (_suppressSyncBroadcast || !_watchTogether.IsActive || _mp == null) return;
+        if (_watchTogether.IsActive && !_watchTogether.IsHost)
+        {
+            if (notify) ShowOsd("🔒 Medya kontrolü Host cihazında (İzleyici Modu)");
+            return true;
+        }
+        return false;
+    }
+
+    private void BroadcastSyncIfActive(string type, bool? explicitPlaying = null, long? forceTimeMs = null)
+    {
+        // Strict Host-only authority: ONLY Host broadcasts playback state!
+        if (!_watchTogether.IsActive || !_watchTogether.IsHost || _mp == null) return;
+        bool isMediaChange = type is "media" or "welcome" or "sync" or "heartbeat";
+        if (!isMediaChange && (_suppressSyncBroadcast || Environment.TickCount64 < _suppressSyncUntilTick)) return;
+
         bool isPlaying = explicitPlaying ?? _mp.IsPlaying;
-        string? streamUrl = _isCurrentStream ? _currentMediaSource : null;
-        _watchTogether.Broadcast(new SyncPacket(type, Math.Max(0, _mp.Time), isPlaying, _playbackSpeed, streamUrl));
+        long timeMs = forceTimeMs ?? Math.Max(0, _mp.Time);
+        string? streamUrl = null;
+        string? mediaTitle = _currentDisplayTitle;
+
+        if (_isCurrentStream)
+        {
+            if (!string.IsNullOrWhiteSpace(_lastResolvedMediaUrl) &&
+                (_lastResolvedMediaUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                 _lastResolvedMediaUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                streamUrl = _lastResolvedMediaUrl;
+            else if (!string.IsNullOrWhiteSpace(_currentMediaSource) &&
+                (_currentMediaSource.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                 _currentMediaSource.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                streamUrl = _currentMediaSource;
+        }
+        else if (!string.IsNullOrWhiteSpace(_currentFilePath) && File.Exists(_currentFilePath))
+        {
+            streamUrl = _watchTogether.SetHostedLocalMedia(_currentFilePath);
+        }
+
+        if (type != "heartbeat")
+            PulseLogger.Info("WatchTogether", $"Host Broadcast type={type} playing={isPlaying} timeMs={timeMs} url={(streamUrl != null ? "YES" : "NO")}");
+        _watchTogether.Broadcast(new SyncPacket(type, timeMs, isPlaying, _playbackSpeed, streamUrl, mediaTitle, _watchTogether.LocalSenderId));
     }
 
     private void LoadPulseBrandIcons()
@@ -816,6 +900,11 @@ public partial class MainWindow : Window
         Interlocked.Increment(ref _playbackOpId);
         _mp.Play(_currentMedia);
         _mp.SetRate((float)_playbackSpeed);
+        if (_watchTogether.IsActive && _watchTogether.IsHost)
+        {
+            SuppressSyncForMs(1800);
+            BroadcastSyncIfActive("media", explicitPlaying: true, forceTimeMs: 0);
+        }
         if (WindowState != WindowState.Minimized)
         {
             Win11Dwm.ForceBlackHwndTree(this);
@@ -897,7 +986,8 @@ public partial class MainWindow : Window
         _currentMedia?.Dispose();
         // CRITICAL: Use FromType.FromLocation so %-encoded YouTube/HLS signatures are NEVER mangled by Uri!
         _currentMedia = new Media(_libVlc, res.MediaUrl, FromType.FromLocation);
-        _currentMedia.AddOption(":network-caching=1200");
+        bool isLanSync = res.MediaUrl.Contains(":47821/media", StringComparison.OrdinalIgnoreCase);
+        _currentMedia.AddOption(isLanSync ? ":network-caching=180" : ":network-caching=900");
         _currentMedia.AddOption(":http-reconnect=true");
         if (!string.IsNullOrWhiteSpace(res.AudioSlaveUrl))
             _currentMedia.AddOption($":input-slave={res.AudioSlaveUrl}");
@@ -920,6 +1010,11 @@ public partial class MainWindow : Window
         Interlocked.Increment(ref _playbackOpId);
         _mp.Play(_currentMedia);
         _mp.SetRate((float)_playbackSpeed);
+        if (_watchTogether.IsActive && _watchTogether.IsHost)
+        {
+            SuppressSyncForMs(1800);
+            BroadcastSyncIfActive("media", explicitPlaying: true, forceTimeMs: 0);
+        }
         if (WindowState != WindowState.Minimized)
         {
             Win11Dwm.ForceBlackHwndTree(this);
@@ -1777,6 +1872,17 @@ public partial class MainWindow : Window
             }
             SleepBadgeText.Text = $"⏰ {(int)rem.TotalMinutes:00}:{rem.Seconds:00}";
             SleepBadge.Visibility = Visibility.Visible;
+        }
+
+        // Periodic WatchTogether Host low-latency drift-correction heartbeat (every 1.5s while peers connected)
+        if (_watchTogether.IsActive && _watchTogether.IsHost && _watchTogether.ConnectedPeersCount > 0 && _hasLoadedMedia)
+        {
+            long nowHb = Environment.TickCount64;
+            if (nowHb - _lastHeartbeatTick >= 1500)
+            {
+                _lastHeartbeatTick = nowHb;
+                BroadcastSyncIfActive("heartbeat", explicitPlaying: _mp.IsPlaying, forceTimeMs: Math.Max(0, cur));
+            }
         }
 
         // Periodic SQLite resume save off the UI thread every 8 seconds
@@ -2905,6 +3011,7 @@ public partial class MainWindow : Window
     private void TogglePlayPause(bool allowOpenDialogIfEmpty = false)
     {
         if (_mp == null) return;
+        if (IsWatchTogetherClientLocked()) return;
         if (!_hasLoadedMedia)
         {
             if (allowOpenDialogIfEmpty)
@@ -2932,6 +3039,7 @@ public partial class MainWindow : Window
     private void SeekRelativeMs(long deltaMs)
     {
         if (_mp == null || _mp.Length <= 0) return;
+        if (IsWatchTogetherClientLocked()) return;
         long maxSafe = Math.Max(0, _mp.Length - 500);
         long next = Math.Clamp(_mp.Time + deltaMs, 0, maxSafe);
         _mp.Time = next;
@@ -5827,8 +5935,17 @@ public partial class MainWindow : Window
 
     private void WatchTogetherBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_watchWin != null && _watchWin.IsVisible) { _watchWin.Topmost = IsTopmostMode; _watchWin.Activate(); EnsureOverlayAboveVideo(); return; }
-        _watchWin = new WatchTogetherWindow(this, _watchTogether);
+        if (_watchWin != null && _watchWin.IsVisible)
+        {
+            _watchWin.Close();
+            return;
+        }
+        _watchWin = new WatchTogetherWindow(this, _watchTogether, onForceSync: () =>
+        {
+            if (_watchTogether.IsHost && !string.IsNullOrWhiteSpace(_currentFilePath))
+                _watchTogether.SetHostedLocalMedia(_currentFilePath);
+            BroadcastSyncIfActive("sync", explicitPlaying: _mp?.IsPlaying);
+        });
         AttachToolWindowLifecycle(_watchWin, () => _watchWin = null);
         _watchWin.Show();
         EnsureOverlayAboveVideo();

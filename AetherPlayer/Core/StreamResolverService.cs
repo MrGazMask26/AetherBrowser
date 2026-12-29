@@ -67,6 +67,10 @@ public static class StreamResolverService
         if (uri.Scheme is not ("http" or "https" or "rtsp" or "rtmp" or "mms"))
             return new(false, "", null, "", false, "Yalnızca HTTP/HTTPS medya bağlantıları ve desteklenen RTSP/RTMP radyo akışları açılabilir.");
 
+        // 0. WatchTogether LAN HTTP Range Stream (:47821/media) -> play directly in LibVLC with zero delay!
+        if (url.Contains(":47821/media", StringComparison.OrdinalIgnoreCase))
+            return new(true, url, null, "WatchTogether Yayını", false, "");
+
         // 1. Direct media / HLS / RTSP / RTMP streams play natively in LibVLC without yt-dlp
         var pathLower = uri.AbsolutePath.ToLowerInvariant();
         if (DirectMediaExts.Any(ext => pathLower.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
@@ -77,7 +81,18 @@ public static class StreamResolverService
             return new(true, url, null, string.IsNullOrWhiteSpace(name) ? uri.Host : name, isAudio, "");
         }
 
-        // 1a. Apple Podcasts page -> resolve official RSS feedUrl via iTunes Lookup API
+        // 1a. Spotify Podcast link -> look up the podcast's official public RSS feed via iTunes Search (zero DRM bypass!)
+        if (uri.Host.Contains("open.spotify.com", StringComparison.OrdinalIgnoreCase) &&
+            (pathLower.Contains("/show/") || pathLower.Contains("/episode/")))
+        {
+            onStatus?.Invoke("🎙 Spotify podcastinin açık RSS beslemesi aranıyor...");
+            var spRes = await ResolveSpotifyPublicPodcastAsync(url);
+            if (spRes != null) return spRes;
+            return new(false, "", null, "", true,
+                "Bu podcast yalnızca Spotify'a özel (DRM korumalı) ve herkese açık RSS beslemesi bulunmuyor; yalnızca resmi Spotify uygulamasında dinlenebilir.");
+        }
+
+        // 1a-2. Apple Podcasts page -> resolve official RSS feedUrl via iTunes Lookup API
         if (uri.Host.Contains("podcasts.apple.com", StringComparison.OrdinalIgnoreCase))
         {
             onStatus?.Invoke("🎙 Apple Podcasts RSS beslemesi bulunuyor...");
@@ -88,20 +103,29 @@ public static class StreamResolverService
                 if (feed.Count > 0)
                 {
                     var ep = feed[0];
-                    return new(true, ep.Source, null, ep.Title, IsAudioUrl(ep.Source) || true, "");
+                    return new(true, ep.Source, null, ep.Title, true, "");
                 }
             }
         }
 
-        // 1b. Extensionless open streams: Icecast/Shoutcast radio, HLS/DASH manifests, podcast RSS feeds
+        // 1b. Extensionless open streams: Icecast/Shoutcast radio, HLS/DASH manifests, podcast RSS feeds, and web radio pages
         if ((uri.Scheme is "http" or "https") && !IsKnownPlatform(uri))
         {
-            onStatus?.Invoke("🔎 Bağlantı türü algılanıyor...");
+            onStatus?.Invoke("🔎 Bağlantı türü ve canlı yayın akışı taranıyor...");
             var probe = await ProbeAsync(uri);
             if (probe.Status is 404 or 410)
                 return new(false, "", null, "", false, FriendlyHttp(probe.Status));
 
             var ct = probe.ContentType;
+            if (ct.StartsWith("audio/") || ct.StartsWith("video/") || ct.Contains("mpegurl") || ct.Contains("dash+xml")
+                || ct == "application/ogg" || ct == "audio/x-scpls" || !string.IsNullOrEmpty(probe.IcyName))
+            {
+                var title = !string.IsNullOrWhiteSpace(probe.IcyName) ? probe.IcyName! : uri.Host;
+                PulseLogger.Info("Resolver", $"Open stream detected ({ct}) {uri.Host}");
+                return new(true, url, null, title, ct.StartsWith("audio/") || !string.IsNullOrEmpty(probe.IcyName), "");
+            }
+
+            // Try Podcast RSS / Atom feed first
             bool looksLikeFeed = IsFeedType(ct)
                 || pathLower.EndsWith(".rss") || pathLower.EndsWith(".xml")
                 || pathLower.Contains("/feed") || pathLower.Contains("rss")
@@ -126,12 +150,25 @@ public static class StreamResolverService
                     return new(true, ep.Source, null, ep.Title, true, "");
                 }
             }
-            if (ct.StartsWith("audio/") || ct.StartsWith("video/") || ct.Contains("mpegurl") || ct.Contains("dash+xml")
-                || ct == "application/ogg" || ct == "audio/x-scpls" || !string.IsNullOrEmpty(probe.IcyName))
+
+            // Try extracting embedded live radio/HLS/MP3/AAC streams directly from HTML/iframe (e.g. kafaradyo.com)
+            var embedded = await TryExtractEmbeddedStreamFromHtmlAsync(url);
+            if (embedded != null)
             {
-                var title = !string.IsNullOrWhiteSpace(probe.IcyName) ? probe.IcyName! : uri.Host;
-                PulseLogger.Info("Resolver", $"Open stream detected ({ct}) {uri.Host}");
-                return new(true, url, null, title, ct.StartsWith("audio/") || !string.IsNullOrEmpty(probe.IcyName), "");
+                PulseLogger.Info("Resolver", $"Embedded web stream extracted: {embedded.MediaUrl}");
+                return embedded;
+            }
+
+            // Open Radio-Browser Directory fallback for radio pages (e.g. canliradyodinle.fm/kafa-radyo-dinle.html)
+            if (LooksLikeRadioUrl(uri))
+            {
+                onStatus?.Invoke("📻 Radyo dizininden canlı akış aranıyor...");
+                var radioRes = await TryResolveRadioDirectoryAsync(uri, null);
+                if (radioRes != null)
+                {
+                    PulseLogger.Info("Resolver", $"Radio-Browser resolved: {radioRes.Title} -> {radioRes.MediaUrl}");
+                    return radioRes;
+                }
             }
         }
 
@@ -346,6 +383,148 @@ public static class StreamResolverService
             catch (Exception) { break; }
         }
         return new(0, "", null);
+    }
+
+    private static bool LooksLikeRadioUrl(Uri u)
+    {
+        var full = (u.Host + u.AbsolutePath).ToLowerInvariant();
+        return full.Contains("radyo") || full.Contains("radio") || full.Contains(".fm") || full.Contains("dinle");
+    }
+
+    private static async Task<ResolvedStreamResult?> ResolveSpotifyPublicPodcastAsync(string spotifyUrl)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var html = await Http.GetStringAsync(spotifyUrl, cts.Token);
+            var titleMatch = System.Text.RegularExpressions.Regex.Match(
+                html,
+                @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']|<title>([^<]+)</title>",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!titleMatch.Success) return null;
+            var rawTitle = System.Net.WebUtility.HtmlDecode(
+                !string.IsNullOrEmpty(titleMatch.Groups[1].Value) ? titleMatch.Groups[1].Value : titleMatch.Groups[2].Value).Trim();
+            rawTitle = System.Text.RegularExpressions.Regex.Replace(rawTitle, @"\s*[\|\-]\s*Podcast on Spotify.*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            if (string.IsNullOrWhiteSpace(rawTitle)) return null;
+
+            var itunesJson = await Http.GetStringAsync(
+                $"https://itunes.apple.com/search?term={Uri.EscapeDataString(rawTitle)}&media=podcast&entity=podcast&limit=5", cts.Token);
+            using var doc = System.Text.Json.JsonDocument.Parse(itunesJson);
+            if (doc.RootElement.TryGetProperty("results", out var arr))
+            {
+                foreach (var item in arr.EnumerateArray())
+                {
+                    var feedUrl = item.TryGetProperty("feedUrl", out var fu) ? fu.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(feedUrl)) continue;
+                    var eps = await LoadPodcastAsync(feedUrl);
+                    if (eps.Count > 0)
+                        return new(true, eps[0].Source, null, eps[0].Title, true, "");
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static async Task<ResolvedStreamResult?> TryExtractEmbeddedStreamFromHtmlAsync(string pageUrl, int depth = 0)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var resp = await Http.GetAsync(pageUrl, HttpCompletionOption.ResponseContentRead, cts.Token);
+            if (!resp.IsSuccessStatusCode) return null;
+            var raw = await resp.Content.ReadAsStringAsync(cts.Token);
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+
+            var pageTitle = ExtractHtmlTitle(raw);
+            var clean = raw.Replace("\\/", "/");
+
+            // Scan for direct HLS (.m3u8), DASH (.mpd), MP3/AAC/OGG/OPUS, or known radio stream endpoints
+            var rx = new System.Text.RegularExpressions.Regex(
+                @"https?://[^\s""'<>\\]+?(?:\.m3u8|\.mpd|\.mp3|\.aac|\.ogg|\.opus|\.pls|;stream\.mp3)(?:\?[^\s""'<>\\]*)?",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            foreach (System.Text.RegularExpressions.Match m in rx.Matches(clean))
+            {
+                var cand = m.Value.TrimEnd('\\', '"', '\'', ')', ',', ';');
+                if (cand.Contains(".js", StringComparison.OrdinalIgnoreCase) || cand.Contains(".css", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                bool isAudio = !cand.Contains(".mp4", StringComparison.OrdinalIgnoreCase) &&
+                               (LooksLikeRadioUrl(new Uri(pageUrl)) || IsAudioUrl(cand) || cand.Contains("radyo", StringComparison.OrdinalIgnoreCase) || cand.Contains("radio", StringComparison.OrdinalIgnoreCase));
+                var title = !string.IsNullOrWhiteSpace(pageTitle) ? pageTitle : new Uri(pageUrl).Host;
+                return new(true, cand, null, title, isAudio, "");
+            }
+
+            // Follow embedded player <iframe> (1 level max)
+            if (depth == 0)
+            {
+                var iframeRx = new System.Text.RegularExpressions.Regex(@"<iframe[^>]+src=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                int followed = 0;
+                foreach (System.Text.RegularExpressions.Match im in iframeRx.Matches(raw))
+                {
+                    if (followed >= 2) break;
+                    var src = System.Net.WebUtility.HtmlDecode(im.Groups[1].Value).Trim();
+                    if (string.IsNullOrEmpty(src) || src.Contains("google", StringComparison.OrdinalIgnoreCase) || src.Contains("facebook", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (Uri.TryCreate(new Uri(pageUrl), src, out var absIframe) && (absIframe.Scheme == "http" || absIframe.Scheme == "https"))
+                    {
+                        followed++;
+                        var inner = await TryExtractEmbeddedStreamFromHtmlAsync(absIframe.AbsoluteUri, depth + 1);
+                        if (inner != null) return inner;
+                    }
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static async Task<ResolvedStreamResult?> TryResolveRadioDirectoryAsync(Uri uri, string? pageTitle)
+    {
+        try
+        {
+            // Derive clean radio station name from URL slug (e.g. /kafa-radyo-dinle.html -> "kafa radyo") or host
+            var slug = Path.GetFileNameWithoutExtension(uri.AbsolutePath.Trim('/'));
+            if (string.IsNullOrWhiteSpace(slug))
+            {
+                var host = uri.Host.Replace("www.", "", StringComparison.OrdinalIgnoreCase);
+                slug = host.Split('.')[0];
+            }
+            var query = !string.IsNullOrWhiteSpace(pageTitle) ? pageTitle : slug;
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"[-_]+", " ");
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\b(dinle|canli|canlı|online|live|stream|fm|com|net|org)\b", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            query = System.Text.RegularExpressions.Regex.Replace(query, @"\s{2,}", " ").Trim();
+            if (query.Length < 3) return null;
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var apiUrl = $"https://de1.api.radio-browser.info/json/stations/byname/{Uri.EscapeDataString(query)}?limit=5&order=clickcount&reverse=true";
+            var json = await Http.GetStringAsync(apiUrl, cts.Token);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var st in doc.RootElement.EnumerateArray())
+                {
+                    int ok = st.TryGetProperty("lastcheckok", out var okEl) ? okEl.GetInt32() : 1;
+                    var u = st.TryGetProperty("url_resolved", out var ur) ? ur.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(u)) u = st.TryGetProperty("url", out var u2) ? u2.GetString() : null;
+                    var name = st.TryGetProperty("name", out var nm) ? nm.GetString() : query;
+                    if (ok == 1 && !string.IsNullOrWhiteSpace(u) && u.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                        return new(true, u.Trim(), null, string.IsNullOrWhiteSpace(name) ? query : name!.Trim(), true, "");
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static string ExtractHtmlTitle(string html)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(
+            html,
+            @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']|<title[^>]*>([^<]+)</title>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success) return "";
+        var raw = !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value;
+        return System.Net.WebUtility.HtmlDecode(raw).Trim();
     }
 
     private static async Task<string?> ResolveApplePodcastRssAsync(string appleUrl)

@@ -6,22 +6,25 @@ using AetherPlayer.Core;
 namespace AetherPlayer.UI;
 
 /// <summary>
-/// WatchTogether (LAN / Direct IP Room Sync) control window.
+/// WatchTogether (PC ↔ Mobile / LAN Room Sync + Wi-Fi Media Streaming) control window.
 /// </summary>
 public sealed class WatchTogetherWindow : Window
 {
     private readonly WatchTogetherService _service;
+    private readonly Action? _onForceSync;
     private readonly TextBox _addrBox;
     private readonly TextBlock _statusText;
+    private readonly Action<string> _statusHandler;
 
-    public WatchTogetherWindow(Window owner, WatchTogetherService service)
+    public WatchTogetherWindow(Window owner, WatchTogetherService service, Action? onForceSync = null)
     {
         Owner = owner;
         _service = service;
+        _onForceSync = onForceSync;
 
         Title = "👥 Birlikte İzle (WatchTogether) — Aether Pulse";
-        Width = 460;
-        Height = 290;
+        Width = 480;
+        Height = 335;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.FromRgb(12, 12, 18));
         Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249));
@@ -33,7 +36,7 @@ public sealed class WatchTogetherWindow : Window
         var root = new StackPanel { Margin = new Thickness(20) };
         root.Children.Add(new TextBlock
         {
-            Text = "👥 Birlikte İzle (Oda Senkronizasyonu)",
+            Text = "👥 Birlikte İzle (PC ↔ Poco X8 / LAN Senkron)",
             FontSize = 15.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)),
@@ -41,7 +44,7 @@ public sealed class WatchTogetherWindow : Window
         });
         root.Children.Add(new TextBlock
         {
-            Text = "Aynı videoyu izleyen arkadaşınla Oynat, Duraklat, Sarma ve Hız ayarlarını anlık senkronize et.",
+            Text = "Oda kurduğunda PC'de çalan yerel video/müzik Wi-Fi üzerinden telefona otomatik aktarılır; Oynat, Duraklat, Sar ve Hız anlık senkronize olur.",
             FontSize = 11.5,
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
             TextWrapping = TextWrapping.Wrap,
@@ -50,10 +53,10 @@ public sealed class WatchTogetherWindow : Window
 
         var hostBtn = new Button
         {
-            Content = "🎬 Oda Kur (Host — Port 47820)",
+            Content = "🎬 Oda Kur (Host — Port 47820 + Wi-Fi Medya Yayını)",
             Style = (Style)Application.Current.Resources["PillBtn"],
-            Background = new SolidColorBrush(Color.FromArgb(64, 139, 92, 246)),
-            Padding = new Thickness(14, 8, 14, 8),
+            Background = new SolidColorBrush(Color.FromArgb(72, 139, 92, 246)),
+            Padding = new Thickness(14, 9, 14, 9),
             Margin = new Thickness(0, 0, 0, 12)
         };
         hostBtn.Click += (_, _) =>
@@ -65,9 +68,10 @@ public sealed class WatchTogetherWindow : Window
                 bool copied = false;
                 try { Clipboard.SetText(addr); copied = true; } catch { }
                 _statusText!.Text = copied
-                    ? $"✓ Oda kuruldu ({addr}) — adres panoya kopyalandı!"
-                    : $"✓ Oda kuruldu ({addr})";
+                    ? $"✓ Oda aktif ({addr}) — panoya kopyalandı!"
+                    : $"✓ Oda aktif ({addr})";
                 _statusText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                _onForceSync?.Invoke();
             }
             catch (Exception ex)
             {
@@ -80,7 +84,7 @@ public sealed class WatchTogetherWindow : Window
         var joinRow = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
         _addrBox = new TextBox
         {
-            Text = "192.168.1.10:47820",
+            Text = _service.IsActive ? _service.StatusText.Replace("Oda Aktif: ", "").Replace("Odaya Bağlı: ", "").Split(' ')[0] : "192.168.1.10:47820",
             Background = new SolidColorBrush(Color.FromRgb(24, 24, 36)),
             Foreground = Brushes.White,
             CaretBrush = Brushes.White,
@@ -110,19 +114,36 @@ public sealed class WatchTogetherWindow : Window
         joinRow.Children.Add(_addrBox);
         root.Children.Add(joinRow);
 
-        var stopRow = new DockPanel();
         _statusText = new TextBlock
         {
             Text = "Durum: " + _service.StatusText,
-            FontSize = 11.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-            VerticalAlignment = VerticalAlignment.Center
+            FontSize = 12,
+            Foreground = _service.IsActive
+                ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                : new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 14)
         };
+        root.Children.Add(_statusText);
+
+        var bottomRow = new DockPanel();
+        var closeBtn = new Button
+        {
+            Content = "✕ Kapat",
+            Style = (Style)Application.Current.Resources["PillBtn"],
+            Padding = new Thickness(14, 7, 14, 7),
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        closeBtn.Click += (_, _) => Close();
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        bottomRow.Children.Add(closeBtn);
+
         var stopBtn = new Button
         {
             Content = "⏹ Bağlantıyı Kes",
             Style = (Style)Application.Current.Resources["PillBtn"],
-            Margin = new Thickness(8, 0, 0, 0)
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(6, 0, 0, 0)
         };
         stopBtn.Click += (_, _) =>
         {
@@ -131,9 +152,36 @@ public sealed class WatchTogetherWindow : Window
             _statusText.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
         };
         DockPanel.SetDock(stopBtn, Dock.Right);
-        stopRow.Children.Add(stopBtn);
-        stopRow.Children.Add(_statusText);
-        root.Children.Add(stopRow);
+        bottomRow.Children.Add(stopBtn);
+
+        var syncNowBtn = new Button
+        {
+            Content = "↻ Şimdi Senkronla",
+            Style = (Style)Application.Current.Resources["PillBtn"],
+            Padding = new Thickness(12, 7, 12, 7)
+        };
+        syncNowBtn.Click += (_, _) =>
+        {
+            if (!_service.IsActive)
+            {
+                _statusText.Text = "Önce bir oda kurun veya odaya katılın.";
+                return;
+            }
+            _onForceSync?.Invoke();
+            _statusText.Text = "✓ Senkron paketi tüm izleyicilere gönderildi.";
+        };
+        bottomRow.Children.Add(syncNowBtn);
+        root.Children.Add(bottomRow);
+
+        _statusHandler = st => Dispatcher.BeginInvoke(() =>
+        {
+            _statusText.Text = "Durum: " + st;
+            _statusText.Foreground = _service.IsActive
+                ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
+                : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+        });
+        _service.OnStatusChanged += _statusHandler;
+        Closed += (_, _) => _service.OnStatusChanged -= _statusHandler;
 
         Content = root;
     }
