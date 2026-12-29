@@ -187,7 +187,7 @@ public class AiAssistantWindow : Window
         DockPanel.SetDock(newChatMainBtn, Dock.Top);
         _apiSidebarHost.Children.Add(newChatMainBtn);
 
-        var exportBtn = MakeSubtleBtn("📤 Markdown Dışa Aktar");
+        var exportBtn = MakeSubtleBtn("↑ Markdown Dışa Aktar");
         exportBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
         exportBtn.Margin = new Thickness(0, 8, 0, 0);
         exportBtn.Click += (_, _) => ExportActiveSessionMarkdown();
@@ -287,10 +287,10 @@ public class AiAssistantWindow : Window
 
         _personaCombo = new ComboBox { Width = 104, Height = 28, FontSize = 11.5, Margin = new Thickness(0, 0, 5, 0), ToolTip = "Asistan Kişiliği" };
         _personaCombo.Items.Add("✦ Genel");
-        _personaCombo.Items.Add("💻 Kodlama");
-        _personaCombo.Items.Add("🔎 Araştırma");
-        _personaCombo.Items.Add("🌐 Çevirmen");
-        _personaCombo.Items.Add("⚡ Kısa & Net");
+        _personaCombo.Items.Add("▭ Kodlama");
+        _personaCombo.Items.Add("⌕ Araştırma");
+        _personaCombo.Items.Add("◎ Çevirmen");
+        _personaCombo.Items.Add("◈ Kısa & Net");
         _personaCombo.SelectedIndex = (App.Settings.Data.AiPersona ?? "default").ToLowerInvariant() switch
         {
             "coder" => 1,
@@ -316,7 +316,7 @@ public class AiAssistantWindow : Window
         _setupBtn.Margin = new Thickness(0, 0, 5, 0);
         _setupBtn.Click += async (_, _) => await HandleSetupButtonClickAsync();
 
-        var tuningBtn = MakeSubtleBtn("⚙");
+        var tuningBtn = MakeSubtleBtn("⌘");
         tuningBtn.Width = 28;
         tuningBtn.Padding = new Thickness(0);
         tuningBtn.ToolTip = "AI Parametreleri (Sıcaklık & Özel Sistem Komutu)";
@@ -755,12 +755,12 @@ public class AiAssistantWindow : Window
             };
             quickRow.Children.Add(b);
         }
-        AddQuickAction("📄 Sayfayı Özetle", "Bu sayfayı net ve anlaşılır maddeler halinde özetle.");
+        AddQuickAction("▫ Sayfayı Özetle", "Bu sayfayı net ve anlaşılır maddeler halinde özetle.");
         AddQuickAction("✦ Ana Noktalar", "Bu sayfadaki en önemli 5 çıkarımı ve kritik bilgiyi çıkar.");
-        AddQuickAction("🌐 Türkçeye Çevir", "Bu sayfadaki ana içeriği doğal ve akıcı bir Türkçeye çevir.");
-        AddQuickAction("💻 Açıkla / Analiz Et", "Bu sayfadaki teknik veya karmaşık konuları sade bir dille açıkla.");
+        AddQuickAction("◎ Türkçeye Çevir", "Bu sayfadaki ana içeriği doğal ve akıcı bir Türkçeye çevir.");
+        AddQuickAction("▭ Açıkla / Analiz Et", "Bu sayfadaki teknik veya karmaşık konuları sade bir dille açıkla.");
 
-        var attachBtn = MakeSubtleBtn("📎 Dosya Ekle");
+        var attachBtn = MakeSubtleBtn("↗ Dosya Ekle");
         attachBtn.Height = 24; attachBtn.FontSize = 11; attachBtn.Padding = new Thickness(8, 0, 8, 0); attachBtn.Margin = new Thickness(0, 0, 5, 3);
         attachBtn.Click += (_, _) => AttachLocalFile();
         quickRow.Children.Add(attachBtn);
@@ -930,7 +930,7 @@ public class AiAssistantWindow : Window
             if (txt.Length > 12000) txt = txt[..12000] + "\n... (kısaltıldı)";
             _attachedFileName = System.IO.Path.GetFileName(dlg.FileName);
             _attachedFileContent = $"[Dosya: {_attachedFileName}]\n{txt}";
-            _attachPillText.Text = $"📎 {_attachedFileName} ({txt.Length:N0} karakter)";
+            _attachPillText.Text = $"↗ {_attachedFileName} ({txt.Length:N0} karakter)";
             _attachPill.Visibility = Visibility.Visible;
         }
         catch (Exception ex) { MessageBox.Show(this, $"Dosya okunamadı: {ex.Message}", "Hata"); }
@@ -1404,7 +1404,7 @@ public class AiAssistantWindow : Window
             hdr.Children.Add(new TextBlock { Text = lang, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)), Margin = new Thickness(10, 5, 0, 5), VerticalAlignment = VerticalAlignment.Center });
             var copyCodeBtn = new Button
             {
-                Content = "📋 Kodu Kopyala", Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                Content = "▤ Kodu Kopyala", Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
                 BorderThickness = new Thickness(0), FontSize = 10.5, Padding = new Thickness(8, 4, 10, 4), Cursor = Cursors.Hand
             };
             var capturedCode = code;
@@ -1571,7 +1571,7 @@ public class AiAssistantWindow : Window
                             if (firstTok) { aiBody.Text = chunk; firstTok = false; }
                             else aiBody.AppendText(chunk);
                             double sec = Math.Max(0.1, sw.Elapsed.TotalSeconds);
-                            _speedBadge.Text = $"⚡ {tokenCount / sec:0.0} tok/s";
+                            _speedBadge.Text = $"◈ {tokenCount / sec:0.0} tok/s";
                             _chatScroll.ScrollToEnd();
                         });
                     }
@@ -1581,7 +1581,7 @@ public class AiAssistantWindow : Window
             sw.Stop();
             if (!ok)
             {
-                aiBody.Text = $"⚠ {err}\n\nİpucu: API anahtarı olmadan devam etmek için üstten '🌐 Online AI (API'siz)' sekmesine geçebilirsiniz.";
+                aiBody.Text = $"! {err}\n\nİpucu: API anahtarı olmadan devam etmek için üstten '◎ Online AI (API'siz)' sekmesine geçebilirsiniz.";
                 return;
             }
 

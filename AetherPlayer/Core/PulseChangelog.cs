@@ -66,7 +66,7 @@ public static class PulseChangelog
         ]),
         new("1.3.8", "2026-12-28", "Yeni Mini Oynatıcı & Kenar Çubuğu Modu",
         [
-            new("TASARIM", "Mini Oynatıcı (P / 📌) sıfır çakışmalı yatay cam müzik kartına kavuştu; albüm kapaklarındaki siyah şerit ImageBrush (UniformToFill) ile kökten kaldırıldı."),
+            new("TASARIM", "Mini Oynatıcı (P / •) sıfır çakışmalı yatay cam müzik kartına kavuştu; albüm kapaklarındaki siyah şerit ImageBrush (UniformToFill) ile kökten kaldırıldı."),
             new("YENİ", "Kenar Çubuğu Modu (Alt+S / ◧): Ekranın sağ veya sol kenarına tam boy sabitlenen, yerleşik oynatma listeli ve ⋯ tam araçlar menülü çalışma modu.")
         ]),
         new("1.3.7", "2026-12-28", "İzole Kullanıcı Verisi & Kısayol/Fare Anahtarları",

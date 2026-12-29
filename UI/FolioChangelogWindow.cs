@@ -60,11 +60,11 @@ public sealed class FolioChangelogWindow : Window
         var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(btns, Dock.Right);
 
-        _checkBtn = MakeBtn("🔄 Güncelleme Kontrol Et", "#2B2522", "#4A403A", "#EFE9E0");
+        _checkBtn = MakeBtn("↻ Güncelleme Kontrol Et", "#2B2522", "#4A403A", "#EFE9E0");
         _checkBtn.Margin = new Thickness(0, 0, 6, 0);
         _checkBtn.Click += async (_, _) => await RunCheckAsync();
 
-        _applyBtn = MakeBtn(hasStaged ? $"⬆ Şimdi Güncelle ({stagedTag})" : "⬆ Şimdi Güncelle", "#1D332B", "#34D399", "#D1FAE5");
+        _applyBtn = MakeBtn(hasStaged ? $"↑ Şimdi Güncelle ({stagedTag})" : "↑ Şimdi Güncelle", "#1D332B", "#34D399", "#D1FAE5");
         _applyBtn.Visibility = hasStaged ? Visibility.Visible : Visibility.Collapsed;
         _applyBtn.Click += (_, _) => { Close(); _onApply(); };
 
@@ -98,7 +98,7 @@ public sealed class FolioChangelogWindow : Window
         // Footer
         var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(footer, Dock.Bottom);
-        var logBtn = MakeBtn("📋 Tanı Günlüğü (folio.log)", "#231F1D", "#3D3631", "#D6CFC6");
+        var logBtn = MakeBtn("▤ Tanı Günlüğü (folio.log)", "#231F1D", "#3D3631", "#D6CFC6");
         logBtn.Click += (_, _) => FolioLogger.OpenLogFile();
         DockPanel.SetDock(logBtn, Dock.Left);
         footer.Children.Add(logBtn);
@@ -222,7 +222,7 @@ public sealed class FolioChangelogWindow : Window
     private async Task RunCheckAsync()
     {
         _checkBtn.IsEnabled = false;
-        _statusText.Text = "🔄 GitHub Releases kontrol ediliyor...";
+        _statusText.Text = "↻ GitHub Releases kontrol ediliyor...";
         _statusText.Foreground = MakeBrush("#E89B75");
         try
         {

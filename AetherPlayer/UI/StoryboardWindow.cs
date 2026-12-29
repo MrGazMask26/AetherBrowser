@@ -33,7 +33,7 @@ public sealed class StoryboardWindow : Window
         _durationMs = durationMs;
         _onSeekMs = onSeekMs;
 
-        Title = $"🎞 Sahne Önizleme Izgarası — {title}";
+        Title = $"▤ Sahne Önizleme Izgarası — {title}";
         Owner = owner;
         Width = 860;
         Height = 610;
@@ -52,7 +52,7 @@ public sealed class StoryboardWindow : Window
         var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         _statusTb = new TextBlock
         {
-            Text = "🎞 16 sahne karesi oluşturuluyor...",
+            Text = "▤ 16 sahne karesi oluşturuluyor...",
             FontSize = 12.5,
             Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)),
             VerticalAlignment = VerticalAlignment.Center
@@ -61,7 +61,7 @@ public sealed class StoryboardWindow : Window
 
         var exportBtn = new Button
         {
-            Content = "💾 PNG Özet Kartı Kaydet",
+            Content = "↓ PNG Özet Kartı Kaydet",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Padding = new Thickness(12, 5, 12, 5),
             HorizontalAlignment = HorizontalAlignment.Right
@@ -88,7 +88,7 @@ public sealed class StoryboardWindow : Window
     {
         if (string.IsNullOrEmpty(_ffmpegPath) || !File.Exists(_filePath) || _durationMs <= 1000)
         {
-            _statusTb.Text = "⚠ Sahne ızgarası için yerel video dosyası ve ffmpeg gerekir.";
+            _statusTb.Text = "! Sahne ızgarası için yerel video dosyası ve ffmpeg gerekir.";
             return;
         }
 
@@ -144,7 +144,7 @@ public sealed class StoryboardWindow : Window
                 Close();
             };
             _grid.Children.Add(card);
-            _statusTb.Text = $"🎞 Sahne ızgarası ({_grid.Children.Count} / {count}) — atlamak için kareye tıkla";
+            _statusTb.Text = $"▤ Sahne ızgarası ({_grid.Children.Count} / {count}) — atlamak için kareye tıkla";
         }
 
         _statusTb.Text = $"✓ {_grid.Children.Count} sahne hazır — doğrudan atlamak için herhangi bir kareye tıkla";
@@ -205,7 +205,7 @@ public sealed class StoryboardWindow : Window
             enc.Save(fs);
             _statusTb.Text = $"✓ Özet kartı kaydedildi: {Path.GetFileName(outFile)}";
         }
-        catch (Exception ex) { _statusTb.Text = $"⚠ Kaydedilemedi: {ex.Message}"; }
+        catch (Exception ex) { _statusTb.Text = $"! Kaydedilemedi: {ex.Message}"; }
     }
 
     private static string FormatTime(long ms)

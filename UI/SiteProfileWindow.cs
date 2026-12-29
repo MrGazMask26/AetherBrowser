@@ -122,7 +122,7 @@ public class SiteProfileWindow : Window
         // 5. Per-Site Cookies & Storage Inspector (Standard Browser Site Data Control)
         var cookieInfoLbl = new TextBlock
         {
-            Text = "🍪 Çerezler kontrol ediliyor...",
+            Text = "◌ Çerezler kontrol ediliyor...",
             FontSize = 11.5,
             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
             VerticalAlignment = VerticalAlignment.Center
@@ -149,7 +149,7 @@ public class SiteProfileWindow : Window
             }
             catch (Exception ex)
             {
-                cookieInfoLbl.Text = $"⚠ Temizlenemedi: {ex.Message}";
+                cookieInfoLbl.Text = $"! Temizlenemedi: {ex.Message}";
                 cookieInfoLbl.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
             }
             finally
@@ -176,7 +176,7 @@ public class SiteProfileWindow : Window
         Loaded += async (_, _) =>
         {
             int count = await _tab.GetCookieCountForUrlAsync(_tab.CurrentUrl);
-            cookieInfoLbl.Text = $"🍪 Bu sitede {count} aktif çerez bulunuyor";
+            cookieInfoLbl.Text = $"◌ Bu sitede {count} aktif çerez bulunuyor";
         };
 
         // Buttons

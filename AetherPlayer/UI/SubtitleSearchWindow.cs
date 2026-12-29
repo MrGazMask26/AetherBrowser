@@ -31,7 +31,7 @@ public sealed class SubtitleSearchWindow : Window
         Owner = owner;
         _onAttachSubtitle = onAttachSubtitle;
 
-        Title = "🌐 Online Altyazı Ara — Aether Pulse";
+        Title = "◎ Online Altyazı Ara — Aether Pulse";
         Width = 560;
         Height = 460;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -68,7 +68,7 @@ public sealed class SubtitleSearchWindow : Window
 
         var searchBtn = new Button
         {
-            Content = "🔍 Ara",
+            Content = "⌕ Ara",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Padding = new Thickness(14, 7, 14, 7)
         };
@@ -98,7 +98,7 @@ public sealed class SubtitleSearchWindow : Window
         };
         var openWebBtn = new Button
         {
-            Content = "🌐 OpenSubtitles'da Aç",
+            Content = "◎ OpenSubtitles'da Aç",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Margin = new Thickness(8, 0, 0, 0)
         };
@@ -160,7 +160,7 @@ public sealed class SubtitleSearchWindow : Window
                 if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(dl)) continue;
                 _resultsList.Items.Add(new ListBoxItem
                 {
-                    Content = $"💬  {name}",
+                    Content = $"◇  {name}",
                     Tag = new SubResult(name, dl, lang),
                     Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
                     Padding = new Thickness(8, 6, 8, 6)

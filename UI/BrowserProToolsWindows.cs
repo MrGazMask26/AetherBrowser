@@ -66,7 +66,7 @@ public sealed class ArchivedTabsWindow : Window
         _restoreUrl = restoreUrl;
         _archiveInactiveNow = archiveInactiveNow;
 
-        Title = "📦 Arşivlenen Sekmeler — Aether Browser";
+        Title = "⬡ Arşivlenen Sekmeler — Aether Browser";
         Owner = owner;
         Width = 620;
         Height = 500;
@@ -78,7 +78,7 @@ public sealed class ArchivedTabsWindow : Window
         var outer = new DockPanel { Margin = new Thickness(14) };
         var top = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
 
-        var sweepBtn = MakeBtn("📦 Pasif Sekmeleri Şimdi Arşivle", () =>
+        var sweepBtn = MakeBtn("⬡ Pasif Sekmeleri Şimdi Arşivle", () =>
         {
             int count = _archiveInactiveNow();
             RefreshList();
@@ -89,7 +89,7 @@ public sealed class ArchivedTabsWindow : Window
         sweepBtn.Margin = new Thickness(0, 0, 8, 0);
         top.Children.Add(sweepBtn);
 
-        var clearBtn = MakeBtn("🧹 Arşivi Temizle", () =>
+        var clearBtn = MakeBtn("◌ Arşivi Temizle", () =>
         {
             BrowserProArchiveStore.Save([]);
             RefreshList();
@@ -139,7 +139,7 @@ public sealed class ArchivedTabsWindow : Window
         foreach (var it in items)
         {
             var sp = new StackPanel { Margin = new Thickness(4, 3, 4, 3) };
-            sp.Children.Add(new TextBlock { Text = $"📦 {(string.IsNullOrWhiteSpace(it.Title) ? it.Url : it.Title)}", FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White });
+            sp.Children.Add(new TextBlock { Text = $"⬡ {(string.IsNullOrWhiteSpace(it.Title) ? it.Url : it.Title)}", FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White });
             sp.Children.Add(new TextBlock { Text = $"{it.Url}  •  {it.ArchivedUtc.ToLocalTime():dd.MM HH:mm}", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), TextTrimming = TextTrimming.CharacterEllipsis });
             _list.Items.Add(new ListBoxItem { Content = sp, Tag = it });
         }
@@ -167,15 +167,15 @@ public sealed class CommandChainsWindow : Window
 {
     public static readonly IReadOnlyList<CommandChainDef> BuiltInChains =
     [
-        new("🎯 Derin Odak Modu", "Arka plan sekmelerini uyutur, Kompakt Modu açar ve sayfayı %110 yakınlaştırır.", ["sleep_others", "compact_on", "zoom_110"]),
-        new("🧹 Temiz Çalışma Alanı", "Arka plan sekmelerini uyutur ve pasif sekmeleri arşive taşır.", ["sleep_others", "archive_inactive"]),
-        new("📖 Hızlı Okuma & Not", "Okuyucu Modunu açar ve yanına Hızlı Notlar penceresini getirir.", ["reader_mode", "open_notes"]),
-        new("🔄 Normal Görünüme Dön", "Kompakt Modu kapatır ve yakınlaştırmayı %100'e sıfırlar.", ["compact_off", "zoom_100"])
+        new("◎ Derin Odak Modu", "Arka plan sekmelerini uyutur, Kompakt Modu açar ve sayfayı %110 yakınlaştırır.", ["sleep_others", "compact_on", "zoom_110"]),
+        new("◌ Temiz Çalışma Alanı", "Arka plan sekmelerini uyutur ve pasif sekmeleri arşive taşır.", ["sleep_others", "archive_inactive"]),
+        new("▤ Hızlı Okuma & Not", "Okuyucu Modunu açar ve yanına Hızlı Notlar penceresini getirir.", ["reader_mode", "open_notes"]),
+        new("↻ Normal Görünüme Dön", "Kompakt Modu kapatır ve yakınlaştırmayı %100'e sıfırlar.", ["compact_off", "zoom_100"])
     ];
 
     public CommandChainsWindow(Window owner, Action<CommandChainDef> onRunChain)
     {
-        Title = "⚡ Komut Zincirleri (Makrolar) — Aether Browser";
+        Title = "◈ Komut Zincirleri (Makrolar) — Aether Browser";
         Owner = owner;
         Width = 540;
         Height = 420;
@@ -208,7 +208,7 @@ public sealed class CommandChainsWindow : Window
             var row = new DockPanel();
             var runBtn = new Button
             {
-                Content = "▶ Çalıştır",
+                Content = "▸ Çalıştır",
                 Background = new SolidColorBrush(Color.FromArgb(60, 139, 92, 246)),
                 Foreground = Brushes.White,
                 BorderBrush = new SolidColorBrush(Color.FromRgb(139, 92, 246)),

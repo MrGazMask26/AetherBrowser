@@ -39,7 +39,7 @@ public class HistoryWindow : Window
 
         // Header with History / Saved Sessions tabs
         var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var clearBtn = new Button { Content = "🧹 Tümünü Temizle", Style = (Style)Application.Current.Resources["PillButton"] };
+        var clearBtn = new Button { Content = "◌ Tümünü Temizle", Style = (Style)Application.Current.Resources["PillButton"] };
         DockPanel.SetDock(clearBtn, Dock.Right);
         clearBtn.Click += (_, _) =>
         {
@@ -54,7 +54,7 @@ public class HistoryWindow : Window
         var titleTabs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _tabHistoryBtn = new Button
         {
-            Content = "🕘 Tarama Geçmişi",
+            Content = "○ Tarama Geçmişi",
             Style = (Style)Application.Current.Resources["PillButton"],
             FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(12, 6, 12, 6),
@@ -62,7 +62,7 @@ public class HistoryWindow : Window
         };
         _tabSessionsBtn = new Button
         {
-            Content = "🗂 Önceki Oturumlar (Kurtarma)",
+            Content = "▤ Önceki Oturumlar (Kurtarma)",
             Style = (Style)Application.Current.Resources["PillButton"],
             FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(12, 6, 12, 6)
@@ -210,7 +210,7 @@ public class HistoryWindow : Window
             var top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var delBtn = new Button
             {
-                Content = "🗑",
+                Content = "×",
                 ToolTip = "Bu oturum yedeğini sil",
                 Style = (Style)Application.Current.Resources["PillButton"],
                 Padding = new Thickness(8, 4, 8, 4),
@@ -222,7 +222,7 @@ public class HistoryWindow : Window
 
             var restoreBtn = new Button
             {
-                Content = $"🔄 {s.Tabs.Count} Sekmeyi Geri Yükle",
+                Content = $"↻ {s.Tabs.Count} Sekmeyi Geri Yükle",
                 Style = (Style)Application.Current.Resources["PillButton"],
                 Background = (Brush)Application.Current.Resources["Accent1Brush"],
                 Foreground = Brushes.White,
@@ -304,15 +304,15 @@ public class HistoryWindow : Window
                 Padding = new Thickness(8, 5, 8, 5)
             };
             var ctx = new ContextMenu();
-            var mNew = new MenuItem { Header = "🌐 Yeni Sekmede Aç" };
+            var mNew = new MenuItem { Header = "◎ Yeni Sekmede Aç" };
             mNew.Click += (_, _) => { OpenUrlRequested?.Invoke(h.Url, true); Close(); };
             var mCur = new MenuItem { Header = "↗ Aktif Sekmede Aç" };
             mCur.Click += (_, _) => { OpenUrlRequested?.Invoke(h.Url, false); Close(); };
-            var mCopy = new MenuItem { Header = "📋 Adresi Kopyala" };
+            var mCopy = new MenuItem { Header = "▤ Adresi Kopyala" };
             mCopy.Click += (_, _) => Clipboard.SetText(h.Url);
-            var mDel = new MenuItem { Header = "🗑 Bu Kaydı Sil" };
+            var mDel = new MenuItem { Header = "× Bu Kaydı Sil" };
             mDel.Click += (_, _) => { App.History.DeleteEntry(h.Id); RefreshList(); };
-            var mDom = new MenuItem { Header = $"🧹 '{h.Domain}' Geçmişini Sil" };
+            var mDom = new MenuItem { Header = $"◌ '{h.Domain}' Geçmişini Sil" };
             mDom.Click += (_, _) => { App.History.DeleteDomain(h.Domain); RefreshList(); };
             ctx.Items.Add(mNew); ctx.Items.Add(mCur); ctx.Items.Add(new Separator());
             ctx.Items.Add(mCopy); ctx.Items.Add(new Separator());

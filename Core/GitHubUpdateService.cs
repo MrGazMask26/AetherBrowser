@@ -738,7 +738,7 @@ public static class GitHubUpdateService
             var tmpZip = Path.Combine(UpdaterRootDir, "pulse_dl.zip.tmp");
             var pulseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherPlayer");
 
-            onStatus?.Invoke("⬇ Aether Pulse indiriliyor...");
+            onStatus?.Invoke("↓ Aether Pulse indiriliyor...");
             using (var dl = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromMinutes(6) })
             {
                 dl.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"AetherBrowser-Updater/{GetInstalledAppVersion()}");
@@ -749,7 +749,7 @@ public static class GitHubUpdateService
                 await net.CopyToAsync(fs);
             }
 
-            onStatus?.Invoke("📦 Aether Pulse kuruluyor...");
+            onStatus?.Invoke("⬡ Aether Pulse kuruluyor...");
             foreach (var p in Process.GetProcessesByName("AetherPlayer")) { try { p.Kill(); p.WaitForExit(2000); } catch { } }
             Directory.CreateDirectory(pulseDir);
             string fullRoot = Path.GetFullPath(pulseDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;

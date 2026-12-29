@@ -63,7 +63,7 @@ public sealed class PulseChangelogWindow : Window
 
         _checkBtn = new Button
         {
-            Content = "🔄 Güncelleme Kontrol Et",
+            Content = "↻ Güncelleme Kontrol Et",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Padding = new Thickness(12, 6, 12, 6),
             Margin = new Thickness(0, 0, 6, 0)
@@ -72,7 +72,7 @@ public sealed class PulseChangelogWindow : Window
 
         _applyBtn = new Button
         {
-            Content = hasStagedUpdate ? $"⬆ Şimdi Güncelle ({stagedVersion})" : "⬆ Şimdi Güncelle",
+            Content = hasStagedUpdate ? $"↑ Şimdi Güncelle ({stagedVersion})" : "↑ Şimdi Güncelle",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Background = new SolidColorBrush(Color.FromArgb(72, 16, 185, 129)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(160, 52, 211, 153)),
@@ -114,7 +114,7 @@ public sealed class PulseChangelogWindow : Window
         DockPanel.SetDock(footer, Dock.Bottom);
         var logBtn = new Button
         {
-            Content = "📋 Tanı Günlüğünü Aç (pulse.log)",
+            Content = "▤ Tanı Günlüğünü Aç (pulse.log)",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Padding = new Thickness(11, 5, 11, 5)
         };
@@ -246,7 +246,7 @@ public sealed class PulseChangelogWindow : Window
     private async Task RunCheckAsync()
     {
         _checkBtn.IsEnabled = false;
-        _updateStatusText.Text = "🔄 GitHub (player-latest) kontrol ediliyor...";
+        _updateStatusText.Text = "↻ GitHub (player-latest) kontrol ediliyor...";
         _updateStatusText.Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252));
         try
         {
@@ -259,7 +259,7 @@ public sealed class PulseChangelogWindow : Window
         }
         catch (Exception ex)
         {
-            _updateStatusText.Text = $"⚠ Güncelleme kontrol hatası: {ex.Message}";
+            _updateStatusText.Text = $"! Güncelleme kontrol hatası: {ex.Message}";
             _updateStatusText.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
         }
         finally

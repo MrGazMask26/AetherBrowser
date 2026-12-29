@@ -405,20 +405,25 @@ public static class SettingsPageGenerator
     line-height: 1.5;
   }
 
-  /* ── Clean Matte Brave Settings Cards ── */
+  /* ── Refined Editorial Settings Cards ── */
   .card {
     background: var(--surface);
-    backdrop-filter: blur(14px);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 18px 20px;
-    margin-bottom: 16px;
+    backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,.075);
+    box-shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.18);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
+    transition: border-color .16s ease;
   }
+  .card:hover { border-color: rgba(255,255,255,.12); }
   .card h3 {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
-    color: #b4bac6;
-    margin-bottom: 12px;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: #9ba3b4;
+    margin-bottom: 14px;
     padding-bottom: 10px;
     border-bottom: 1px solid rgba(255,255,255,.06);
     display: flex;
@@ -844,7 +849,7 @@ public static class SettingsPageGenerator
             <input type="color" id="ctSurf" value="#191b2a" title="Yüzey"/>
             <input type="color" id="ctAcc" value="#8f95f7" title="Vurgu"/>
             <button class="action-btn primary" onclick="send('create_custom_theme', { name: ctName.value || 'Özel Tema', bg: ctBg.value, surf: ctSurf.value, acc: ctAcc.value })">+ Oluştur</button>
-            <button class="action-btn" onclick="send('export_theme')">📤 .aethertheme</button>
+            <button class="action-btn" onclick="send('export_theme')">↑ .aethertheme</button>
           </div>
         </div>
         <div class="row">
@@ -853,7 +858,7 @@ public static class SettingsPageGenerator
         </div>
         <div class="row">
           <div class="row-info"><b>Çalışma Alanına (Workspace) Özel Tema Bağla</b><span>Oyun'a geçince Opera GX Red, Medya'ya geçince Sakura Velvet yap</span></div>
-          <button class="action-btn" onclick="send('apply_default_ws_themes')">✨ Akıllı Workspace Temalarını Aktifleştir</button>
+          <button class="action-btn" onclick="send('apply_default_ws_themes')">✦ Akıllı Workspace Temalarını Aktifleştir</button>
         </div>
       </div>
 
@@ -892,7 +897,7 @@ public static class SettingsPageGenerator
           <div class="seg-row" id="sidebarPosSeg"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>Karanlık Sayfa Zorlama (Tüm Siteler)</b><span>Açık/beyaz web sayfalarını anında karanlık moda çevir (adres çubuğundaki 🌙 simgesiyle de tek tıkla açıp kapatabilirsin)</span></div>
+          <div class="row-info"><b>Karanlık Sayfa Zorlama (Tüm Siteler)</b><span>Açık/beyaz web sayfalarını anında karanlık moda çevir (adres çubuğundaki ☾ simgesiyle de tek tıkla açıp kapatabilirsin)</span></div>
           <div id="tgForceDarkApp" class="toggle" onclick="toggleBool('forceDarkModeGlobal', this); const o=document.getElementById('tgForceDark'); if(o) o.classList.toggle('on', this.classList.contains('on'));"></div>
         </div>
       </div>
@@ -922,7 +927,7 @@ public static class SettingsPageGenerator
           <div style="display:flex;gap:8px;align-items:center;">
             <input type="text" id="brandTitleInput" style="width:150px;" placeholder="AETHER"/>
             <button class="action-btn primary" onclick="send('set_field', { key: 'customBrandTitle', value: document.getElementById('brandTitleInput').value })">Kaydet</button>
-            <button class="action-btn" onclick="send('pick_custom_logo')">🖼 Logo Seç</button>
+            <button class="action-btn" onclick="send('pick_custom_logo')">▭ Logo Seç</button>
           </div>
         </div>
       </div>
@@ -941,11 +946,11 @@ public static class SettingsPageGenerator
 
       <div class="card">
         <h3>Araç Çubuğu Buton Görünürlüğü</h3>
-        <div class="row"><div class="row-info"><b>🏠 Ana Sayfa Butonu</b></div><div id="tgShowHome" class="toggle" onclick="toggleBool('showHomeBtn', this)"></div></div>
-        <div class="row"><div class="row-info"><b>🛡 uBlock Kalkan Butonu</b></div><div id="tgShowShields" class="toggle" onclick="toggleBool('showShieldsBtn', this)"></div></div>
-        <div class="row"><div class="row-info"><b>⏯ Medya / PiP Butonu</b></div><div id="tgShowMediaCtrl" class="toggle" onclick="toggleBool('showMediaCtrlBtn', this)"></div></div>
-        <div class="row"><div class="row-info"><b>🔊 Ses / Hız / EQ Butonu</b></div><div id="tgShowVol" class="toggle" onclick="toggleBool('showVolumeBtn', this)"></div></div>
-        <div class="row"><div class="row-info"><b>📥 Medya Merkezi Butonu</b></div><div id="tgShowMediaPanel" class="toggle" onclick="toggleBool('showMediaPanelBtn', this)"></div></div>
+        <div class="row"><div class="row-info"><b>⌂ Ana Sayfa Butonu</b></div><div id="tgShowHome" class="toggle" onclick="toggleBool('showHomeBtn', this)"></div></div>
+        <div class="row"><div class="row-info"><b>◈ uBlock Kalkan Butonu</b></div><div id="tgShowShields" class="toggle" onclick="toggleBool('showShieldsBtn', this)"></div></div>
+        <div class="row"><div class="row-info"><b>▸‖ Medya / PiP Butonu</b></div><div id="tgShowMediaCtrl" class="toggle" onclick="toggleBool('showMediaCtrlBtn', this)"></div></div>
+        <div class="row"><div class="row-info"><b>♫ Ses / Hız / EQ Butonu</b></div><div id="tgShowVol" class="toggle" onclick="toggleBool('showVolumeBtn', this)"></div></div>
+        <div class="row"><div class="row-info"><b>↓ Medya Merkezi Butonu</b></div><div id="tgShowMediaPanel" class="toggle" onclick="toggleBool('showMediaPanelBtn', this)"></div></div>
       </div>
     </section>
 
@@ -987,12 +992,12 @@ public static class SettingsPageGenerator
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
           <div>
-            <h3 style="margin:0;">🌌 Aether Wallpaper Studio (Wallpaper Engine Mantığı)</h3>
+            <h3 style="margin:0;">✦ Aether Wallpaper Studio (Wallpaper Engine Mantığı)</h3>
             <div style="color:var(--muted);font-size:11.5px;margin-top:3px;">Video (.mp4/.webm), İnteraktif HTML5/WebGL sahneleri ve Steam Wallpaper Engine atölye duvar kağıtlarını tek kütüphanede yönet. Başka sekmeye geçince otomatik duraklatır (%0 GPU).</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="action-btn primary" onclick="send('add_wallpaper_item')">➕ Video / HTML / Resim Ekle</button>
-            <button class="action-btn" onclick="send('scan_wallpaper_engine')">🎮 Steam Wallpaper Engine'den Tara</button>
+            <button class="action-btn primary" onclick="send('add_wallpaper_item')">+ Video / HTML / Resim Ekle</button>
+            <button class="action-btn" onclick="send('scan_wallpaper_engine')">❖ Steam Wallpaper Engine'den Tara</button>
           </div>
         </div>
         <div id="wpLibraryGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:10px;max-height:280px;overflow-y:auto;margin-bottom:14px;"></div>
@@ -1083,15 +1088,15 @@ public static class SettingsPageGenerator
           <div id="tgTileFav" class="toggle" onclick="toggleBool('newTabUseFavicons', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>🍅 Pomodoro Odak Sayacı Widget'ı</b><span>Yeni sekmede 25 dakikalık odak zamanlayıcı</span></div>
+          <div class="row-info"><b>○ Pomodoro Odak Sayacı Widget'ı</b><span>Yeni sekmede 25 dakikalık odak zamanlayıcı</span></div>
           <div id="tgPomo" class="toggle" onclick="toggleBool('newTabShowPomodoro', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>✅ Hızlı Yapılacaklar (To-Do) Widget'ı</b><span>Yeni sekmede kalıcı görev listesi</span></div>
+          <div class="row-info"><b>✓ Hızlı Yapılacaklar (To-Do) Widget'ı</b><span>Yeni sekmede kalıcı görev listesi</span></div>
           <div id="tgTodo" class="toggle" onclick="toggleBool('newTabShowTodo', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>💡 Günün Sözü</b><span>Her gün otomatik değişen ilham sözü</span></div>
+          <div class="row-info"><b>✧ Günün Sözü</b><span>Her gün otomatik değişen ilham sözü</span></div>
           <div id="tgQuote" class="toggle" onclick="toggleBool('newTabShowQuote', this)"></div>
         </div>
         <div class="row">
@@ -1113,7 +1118,7 @@ public static class SettingsPageGenerator
           <div id="wpManagerList" style="display:flex;flex-direction:column;gap:5px;"></div>
           <div id="wpPresetsBar" style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px;"></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;align-items:center;">
-            <input id="wpSetIcon" type="text" value="🌐" style="width:44px;text-align:center;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 6px;font-size:12px;" />
+            <input id="wpSetIcon" type="text" value="◎" style="width:44px;text-align:center;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 6px;font-size:12px;" />
             <input id="wpSetName" type="text" placeholder="Panel adı..." style="width:120px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:12px;" />
             <input id="wpSetUrl" type="text" placeholder="https://..." style="flex:1;min-width:160px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 9px;font-size:12px;" />
             <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);cursor:pointer;"><input id="wpSetMob" type="checkbox"/> Mobil</label>
@@ -1157,7 +1162,7 @@ public static class SettingsPageGenerator
         <div class="seg-row" id="engineSeg" style="margin-bottom:10px;"></div>
         <div class="row">
           <div class="row-info"><b>Arama Kısayolları (yt, gh, w, tr, maps)</b><span>Adres çubuğunda kısayol + boşluk ile doğrudan site içi arama yapın</span></div>
-          <button class="action-btn" onclick="send('open_search_keywords')">⚡ Kısayolları Yönet</button>
+          <button class="action-btn" onclick="send('open_search_keywords')">◈ Kısayolları Yönet</button>
         </div>
       </div>
 
@@ -1165,7 +1170,7 @@ public static class SettingsPageGenerator
         <h3>Çoklu Profil &amp; Windows Varsayılan Tarayıcı</h3>
         <div class="row">
           <div class="row-info"><b>Tarayıcı Profilleri (İş / Kişisel / Misafir)</b><span>Ayrı yer imi, geçmiş ve ayarlara sahip profiller oluşturun veya geçiş yapın</span></div>
-          <button class="action-btn" onclick="send('open_profile_switcher')">👤 Profilleri Yönet</button>
+          <button class="action-btn" onclick="send('open_profile_switcher')">○ Profilleri Yönet</button>
         </div>
         <div class="row">
           <div class="row-info"><b>Aether v2'yi Varsayılan Tarayıcı Yap</b><span>Windows HTTP/HTTPS bağlantılarını Aether v2 ile açar</span></div>
@@ -1216,7 +1221,7 @@ public static class SettingsPageGenerator
         </div>
         <textarea id="customRulesBox" rows="6" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px;resize:vertical;"></textarea>
         <div style="margin-top:8px;display:flex;justify-content:flex-end;">
-          <button class="action-btn primary" onclick="send('set_field', { key: 'customShieldRules', value: document.getElementById('customRulesBox').value })">💾 İçerik Filtrelerini Kaydet</button>
+          <button class="action-btn primary" onclick="send('set_field', { key: 'customShieldRules', value: document.getElementById('customRulesBox').value })">↓ İçerik Filtrelerini Kaydet</button>
         </div>
       </div>
 
@@ -1233,12 +1238,12 @@ public static class SettingsPageGenerator
 
       <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
         <div>
-          <h3 style="margin-bottom:4px;">🛡 Güvenlik &amp; Gizlilik Skoru</h3>
+          <h3 style="margin-bottom:4px;">◈ Güvenlik &amp; Gizlilik Skoru</h3>
           <div style="color:var(--muted);font-size:12.5px;" id="privacyScoreSub">Aktif kalkanlar, şifreli DNS ve tehdit istihbaratı durumu hesaplanıyor...</div>
         </div>
         <div style="display:flex;align-items:center;gap:10px;">
           <div id="privacyScoreBadge" style="font-size:18px;font-weight:800;padding:8px 16px;border-radius:12px;border:1px solid #10B981;color:#10B981;background:rgba(16,185,129,0.12);">95/100 • S+</div>
-          <button class="action-btn" onclick="send('clear_browsing_data')">🧹 İzleri Şimdi Temizle</button>
+          <button class="action-btn" onclick="send('clear_browsing_data')">◌ İzleri Şimdi Temizle</button>
         </div>
       </div>
 
@@ -1326,11 +1331,11 @@ public static class SettingsPageGenerator
         <div class="row">
           <div class="row-info"><b>Güç Araçları &amp; Stüdyolar</b><span>Eklentiler, Şifre Kasası, UserScript, İçe Aktarma &amp; E2EE Bulut Sync</span></div>
           <div class="seg-row">
-            <button class="action-btn" onclick="send('open_site_permissions')">🛡 Site İzinleri &amp; Parmak İzi</button>
-            <button class="action-btn" onclick="send('open_extensions')">🧩 Eklentiler</button>
-            <button class="action-btn" onclick="send('open_vault')">🔐 Şifre Kasası</button>
-            <button class="action-btn" onclick="send('open_userscripts')">📜 UserScripts</button>
-            <button class="action-btn" onclick="send('open_import_backup')">📦 İçe Aktar / E2EE</button>
+            <button class="action-btn" onclick="send('open_site_permissions')">◈ Site İzinleri &amp; Parmak İzi</button>
+            <button class="action-btn" onclick="send('open_extensions')">⬡ Eklentiler</button>
+            <button class="action-btn" onclick="send('open_vault')">● Şifre Kasası</button>
+            <button class="action-btn" onclick="send('open_userscripts')">▤ UserScripts</button>
+            <button class="action-btn" onclick="send('open_import_backup')">⬡ İçe Aktar / E2EE</button>
             <button class="action-btn primary" onclick="send('open_cloud_sync')">☁ Bulut Sync (E2EE)</button>
           </div>
         </div>
@@ -1345,13 +1350,13 @@ public static class SettingsPageGenerator
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input id="lockPinInput" type="password" placeholder="Yeni PIN (en az 4 karakter)" style="width:190px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;" />
-            <button class="action-btn primary" onclick="saveLockPin()">💾 PIN Kaydet</button>
-            <button class="action-btn" onclick="send('lock_browser')">🔒 Şimdi Kilitle</button>
-            <button id="clearLockPinBtn" class="action-btn" onclick="clearLockPin()" style="color:#fda4af;">🗑 PIN Kaldır</button>
+            <button class="action-btn primary" onclick="saveLockPin()">↓ PIN Kaydet</button>
+            <button class="action-btn" onclick="send('lock_browser')">● Şimdi Kilitle</button>
+            <button id="clearLockPinBtn" class="action-btn" onclick="clearLockPin()" style="color:#fda4af;">× PIN Kaldır</button>
           </div>
         </div>
         <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
-          <div style="font-weight:700;font-size:12.5px;margin-bottom:4px;">🚨 3+ Hatalı Deneme Güvenlik Uyarısı (E-posta / SMS / WhatsApp / Webhook)</div>
+          <div style="font-weight:700;font-size:12.5px;margin-bottom:4px;">! 3+ Hatalı Deneme Güvenlik Uyarısı (E-posta / SMS / WhatsApp / Webhook)</div>
           <div style="color:var(--muted);font-size:11.5px;margin-bottom:10px;">
             Art arda 3 kez yanlış PIN girilirse tarayıcı 30 sn kilitlenir ve aşağıda tanımlı e-posta (SMTP) veya SMS/WhatsApp/Telegram/Discord Webhook adresine anında uyarı gönderilir.
           </div>
@@ -1364,8 +1369,8 @@ public static class SettingsPageGenerator
             <input id="lockAlertSmtpPass" type="password" placeholder="SMTP Uygulama Şifresi (Gmail App Password)" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:12px;" />
           </div>
           <div style="display:flex;gap:8px;justify-content:flex-end;">
-            <button class="action-btn" onclick="send('test_lock_alert')">📨 Test Uyarısı Gönder</button>
-            <button class="action-btn primary" onclick="saveLockAlertConfig()">💾 Uyarı Ayarlarını Kaydet</button>
+            <button class="action-btn" onclick="send('test_lock_alert')">↗ Test Uyarısı Gönder</button>
+            <button class="action-btn primary" onclick="saveLockAlertConfig()">↓ Uyarı Ayarlarını Kaydet</button>
           </div>
         </div>
       </div>
@@ -1374,7 +1379,7 @@ public static class SettingsPageGenerator
         <h3>Tarama Verileri</h3>
         <div class="row">
           <div class="row-info"><b>Tüm Çerez, Önbellek ve Geçmişi Temizle</b><span>WebView2 profil önbelleğini ve geçmiş veritabanını sıfırlar</span></div>
-          <button class="action-btn danger" onclick="send('clear_browsing_data')">🧹 Verileri Temizle</button>
+          <button class="action-btn danger" onclick="send('clear_browsing_data')">◌ Verileri Temizle</button>
         </div>
       </div>
     </section>
@@ -1489,8 +1494,8 @@ public static class SettingsPageGenerator
         <div class="row">
           <div class="row-info"><b>Anlık Sekme Kontrolü</b><span>Korunan (ses çalan / sabitli / beyaz liste) sekmeler dışındaki tüm sekmeleri tek tıkla uyut veya uyandır</span></div>
           <div style="display:flex;gap:8px;">
-            <button class="action-btn primary" onclick="send('sleep_bg_tabs')">💤 Arka Planı Şimdi Uyut</button>
-            <button class="action-btn" onclick="send('wake_all_tabs')">☀ Tümünü Uyandır</button>
+            <button class="action-btn primary" onclick="send('sleep_bg_tabs')">◌ Arka Planı Şimdi Uyut</button>
+            <button class="action-btn" onclick="send('wake_all_tabs')">○ Tümünü Uyandır</button>
           </div>
         </div>
       </div>
@@ -1533,7 +1538,7 @@ public static class SettingsPageGenerator
           <div id="tgSleepWs" class="toggle" onclick="toggleBool('sleepProtectActiveWorkspace', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>Uyuyan Sekmeleri Soluk + 💤 Göster</b><span>Sekme çubuğunda hangi sekmelerin uykuda olduğunu tek bakışta gör</span></div>
+          <div class="row-info"><b>Uyuyan Sekmeleri Soluk + ◌ Göster</b><span>Sekme çubuğunda hangi sekmelerin uykuda olduğunu tek bakışta gör</span></div>
           <div id="tgSleepFade" class="toggle" onclick="toggleBool('sleepFadeVisual', this)"></div>
         </div>
       </div>
@@ -1568,7 +1573,7 @@ public static class SettingsPageGenerator
           <div class="row-info"><b>Yeni Site Ekle</b><span>Bu listedeki alan adları ne olursa olsun otomatik uyku moduna alınmaz (sekme sağ tık menüsünden de eklenebilir)</span></div>
           <div style="display:flex;gap:8px;">
             <input type="text" id="neverSleepInput" placeholder="örn: mail.google.com" style="width:200px;"/>
-            <button class="action-btn primary" onclick="addNeverSleep()">➕ Ekle</button>
+            <button class="action-btn primary" onclick="addNeverSleep()">+ Ekle</button>
           </div>
         </div>
         <div id="neverSleepBox" style="display:flex;flex-wrap:wrap;gap:8px;padding-top:10px;"></div>
@@ -1605,31 +1610,31 @@ public static class SettingsPageGenerator
         </div>
         <div class="row">
           <div class="row-info">
-            <b>▶ Aether Pulse (Medya, Radyo &amp; Podcast Oynatıcı)</b>
+            <b>▸ Aether Pulse (Medya, Radyo &amp; Podcast Oynatıcı)</b>
             <span id="ucPulseStatus">Durum kontrol ediliyor...</span>
           </div>
-          <button class="action-btn primary" id="ucPulseBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_pulse')">⬇ Kur / Güncelle</button>
+          <button class="action-btn primary" id="ucPulseBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_pulse')">↓ Kur / Güncelle</button>
         </div>
         <div class="row">
           <div class="row-info">
-            <b>⬇ yt-dlp (Medya Merkezi İndirme Motoru)</b>
+            <b>↓ yt-dlp (Medya Merkezi İndirme Motoru)</b>
             <span id="ucYtDlpStatus">Durum kontrol ediliyor...</span>
           </div>
-          <button class="action-btn" id="ucYtDlpBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_ytdlp')">⬇ Kur / Güncelle</button>
+          <button class="action-btn" id="ucYtDlpBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_ytdlp')">↓ Kur / Güncelle</button>
         </div>
         <div class="row">
           <div class="row-info">
-            <b>🎬 FFmpeg &amp; FFprobe (Birleştirme &amp; Dönüştürücü)</b>
+            <b>▸ FFmpeg &amp; FFprobe (Birleştirme &amp; Dönüştürücü)</b>
             <span id="ucFfmpegStatus">Durum kontrol ediliyor...</span>
           </div>
-          <button class="action-btn" id="ucFfmpegBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_ffmpeg')">⬇ Kur / Güncelle</button>
+          <button class="action-btn" id="ucFfmpegBtn" onclick="this.disabled=true;this.textContent='⏳ İndiriliyor...';send('install_update_ffmpeg')">↓ Kur / Güncelle</button>
         </div>
         <div class="row">
           <div class="row-info">
-            <b>⚙ .NET 9 Desktop Runtime</b>
+            <b>⌘ .NET 9 Desktop Runtime</b>
             <span id="ucDotNetStatus">Durum kontrol ediliyor...</span>
           </div>
-          <button class="action-btn" id="ucDotNetBtn" onclick="send('install_dotnet9')">⬇ İndir &amp; Kur</button>
+          <button class="action-btn" id="ucDotNetBtn" onclick="send('install_dotnet9')">↓ İndir &amp; Kur</button>
         </div>
       </div>
 
@@ -1663,10 +1668,10 @@ public static class SettingsPageGenerator
             <div id="syncLastLabel" style="font-size:11px;color:var(--muted);margin-top:2px;"></div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-            <button class="action-btn" onclick="send('pick_sync_folder')">📁 Klasör Seç</button>
+            <button class="action-btn" onclick="send('pick_sync_folder')">▤ Klasör Seç</button>
             <button class="action-btn primary" onclick="send('run_folder_sync')">⇅ Şimdi Eşitle</button>
-            <button class="action-btn" onclick="send('export_folder_sync')" title="Mevcut profili şifreleyip klasöre gönder">⬆ Gönder</button>
-            <button class="action-btn" onclick="send('import_folder_sync')" title="Klasördeki şifreli profilden birleştir">⬇ Al</button>
+            <button class="action-btn" onclick="send('export_folder_sync')" title="Mevcut profili şifreleyip klasöre gönder">↑ Gönder</button>
+            <button class="action-btn" onclick="send('import_folder_sync')" title="Klasördeki şifreli profilden birleştir">↓ Al</button>
           </div>
         </div>
         <div class="row">
@@ -1819,7 +1824,7 @@ public static class SettingsPageGenerator
     });
     const pickerWrap = document.createElement('label');
     pickerWrap.style.cssText = 'display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--border);cursor:pointer;font-size:12px;font-weight:600;';
-    pickerWrap.innerHTML = `🎨 Özel Renk <input type="color" value="${STATE.customAccent || '#737ADE'}" style="width:24px;height:24px;border:none;background:none;cursor:pointer;"/>`;
+    pickerWrap.innerHTML = `◈ Özel Renk <input type="color" value="${STATE.customAccent || '#737ADE'}" style="width:24px;height:24px;border:none;background:none;cursor:pointer;"/>`;
     const inp = pickerWrap.querySelector('input');
     inp.oninput = () => {
       STATE.customAccent = inp.value;
@@ -1911,8 +1916,8 @@ public static class SettingsPageGenerator
     const st = document.getElementById('lockPinStatus');
     const clr = document.getElementById('clearLockPinBtn');
     if (st) st.textContent = STATE.hasLockPin
-      ? '✅ PIN ayarlı — Ctrl+Shift+L ile tarayıcıyı tam ekran kilitleyebilirsin.'
-      : '⚪ Henüz PIN belirlenmedi — Aşağıdan yeni bir şifre belirle veya Ctrl+Shift+L kullan.';
+      ? '✓ PIN ayarlı — Ctrl+Shift+L ile tarayıcıyı tam ekran kilitleyebilirsin.'
+      : '○ Henüz PIN belirlenmedi — Aşağıdan yeni bir şifre belirle veya Ctrl+Shift+L kullan.';
     if (clr) clr.style.display = STATE.hasLockPin ? '' : 'none';
     const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
     setVal('lockAlertEmail', STATE.lockAlertEmail || '');
@@ -1972,7 +1977,7 @@ public static class SettingsPageGenerator
     list.forEach(dom => {
       const p = document.createElement('span');
       p.style.cssText = 'display:inline-flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--border);border-radius:16px;padding:4px 10px;font-size:12px;color:var(--text);';
-      p.innerHTML = `🛡 ${dom} <button style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;padding:0 2px;">✕</button>`;
+      p.innerHTML = `◈ ${dom} <button style="background:none;border:none;color:#f87171;cursor:pointer;font-weight:700;padding:0 2px;">✕</button>`;
       p.querySelector('button').onclick = () => {
         STATE.neverSleepDomains = STATE.neverSleepDomains.filter(x => x !== dom);
         send('remove_never_sleep_domain', { value: dom });
@@ -1994,7 +1999,7 @@ public static class SettingsPageGenerator
     const host = document.getElementById('sleepPresetSeg');
     if (!host) return;
     host.innerHTML = '';
-    [['off', 'Kapalı'], ['balanced', '⚖ Dengeli'], ['aggressive', '🔥 Agresif'], ['ultra', '🚀 Ultra']].forEach(([val, lbl]) => {
+    [['off', 'Kapalı'], ['balanced', '⚖ Dengeli'], ['aggressive', '◆ Agresif'], ['ultra', '→ Ultra']].forEach(([val, lbl]) => {
       const b = document.createElement('button');
       b.className = 'seg-btn' + (STATE.sleepMemoryPreset === val ? ' active' : '');
       b.textContent = lbl;
@@ -2051,27 +2056,27 @@ public static class SettingsPageGenerator
   function renderUpdateCenterComponents() {
     const fSt = document.getElementById('ucFolioStatus');
     const fBtn = document.getElementById('ucFolioBtn');
-    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '⚪ Devre dışı';
+    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '○ Devre dışı';
     if (fBtn) fBtn.textContent = STATE.folioEnabled ? 'Devre Dışı Bırak' : '✓ Aktifleştir';
 
     const pSt = document.getElementById('ucPulseStatus');
     const pBtn = document.getElementById('ucPulseBtn');
-    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '⚪ Kurulu değil — tek tıkla kurabilirsin';
-    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '⬇ Kur';
+    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '○ Kurulu değil — tek tıkla kurabilirsin';
+    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '↓ Kur';
 
     const ySt = document.getElementById('ucYtDlpStatus');
     const yBtn = document.getElementById('ucYtDlpBtn');
-    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
-    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '⬇ Kur';
+    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '○ Kurulu değil';
+    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '↓ Kur';
 
     const ffSt = document.getElementById('ucFfmpegStatus');
     const ffBtn = document.getElementById('ucFfmpegBtn');
-    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
-    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '⬇ Kur';
+    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '○ Kurulu değil';
+    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '↓ Kur';
 
     const dnSt = document.getElementById('ucDotNetStatus');
     const dnBtn = document.getElementById('ucDotNetBtn');
-    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '⚠ Eksik — kurulum önerilir';
+    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '! Eksik — kurulum önerilir';
     if (dnBtn) dnBtn.style.display = STATE.hasDotNet9 ? 'none' : '';
   }
   renderUpdateCenterComponents();
@@ -2133,27 +2138,27 @@ public static class SettingsPageGenerator
   function renderUpdateCenterComponents() {
     const fSt = document.getElementById('ucFolioStatus');
     const fBtn = document.getElementById('ucFolioBtn');
-    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '⚪ Devre dışı';
+    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '○ Devre dışı';
     if (fBtn) fBtn.textContent = STATE.folioEnabled ? 'Devre Dışı Bırak' : '✓ Aktifleştir';
 
     const pSt = document.getElementById('ucPulseStatus');
     const pBtn = document.getElementById('ucPulseBtn');
-    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '⚪ Kurulu değil — tek tıkla kurabilirsin';
-    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '⬇ Kur';
+    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '○ Kurulu değil — tek tıkla kurabilirsin';
+    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '↓ Kur';
 
     const ySt = document.getElementById('ucYtDlpStatus');
     const yBtn = document.getElementById('ucYtDlpBtn');
-    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
-    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '⬇ Kur';
+    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '○ Kurulu değil';
+    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '↓ Kur';
 
     const ffSt = document.getElementById('ucFfmpegStatus');
     const ffBtn = document.getElementById('ucFfmpegBtn');
-    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
-    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '⬇ Kur';
+    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '○ Kurulu değil';
+    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '↓ Kur';
 
     const dnSt = document.getElementById('ucDotNetStatus');
     const dnBtn = document.getElementById('ucDotNetBtn');
-    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '⚠ Eksik — kurulum önerilir';
+    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '! Eksik — kurulum önerilir';
     if (dnBtn) dnBtn.style.display = STATE.hasDotNet9 ? 'none' : '';
   }
   renderUpdateCenterComponents();
@@ -2169,27 +2174,27 @@ public static class SettingsPageGenerator
   function renderUpdateCenterComponents() {
     const fSt = document.getElementById('ucFolioStatus');
     const fBtn = document.getElementById('ucFolioBtn');
-    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '⚪ Devre dışı';
+    if (fSt) fSt.textContent = STATE.folioEnabled ? '✓ Aktif (Kenar çubuğunda görünür)' : '○ Devre dışı';
     if (fBtn) fBtn.textContent = STATE.folioEnabled ? 'Devre Dışı Bırak' : '✓ Aktifleştir';
 
     const pSt = document.getElementById('ucPulseStatus');
     const pBtn = document.getElementById('ucPulseBtn');
-    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '⚪ Kurulu değil — tek tıkla kurabilirsin';
-    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '⬇ Kur';
+    if (pSt) pSt.textContent = STATE.pulseVersion ? `✓ Kurulu (v${STATE.pulseVersion})` : '○ Kurulu değil — tek tıkla kurabilirsin';
+    if (pBtn) pBtn.textContent = STATE.pulseVersion ? '↻ Güncelle' : '↓ Kur';
 
     const ySt = document.getElementById('ucYtDlpStatus');
     const yBtn = document.getElementById('ucYtDlpBtn');
-    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
-    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '⬇ Kur';
+    if (ySt) ySt.textContent = STATE.hasYtDlp ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '○ Kurulu değil';
+    if (yBtn) yBtn.textContent = STATE.hasYtDlp ? '↻ Güncelle' : '↓ Kur';
 
     const ffSt = document.getElementById('ucFfmpegStatus');
     const ffBtn = document.getElementById('ucFfmpegBtn');
-    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '⚪ Kurulu değil';
-    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '⬇ Kur';
+    if (ffSt) ffSt.textContent = STATE.hasFfmpeg ? '✓ Kurulu (%LocalAppData%\\AetherV2\\tools)' : '○ Kurulu değil';
+    if (ffBtn) ffBtn.textContent = STATE.hasFfmpeg ? '↻ Güncelle' : '↓ Kur';
 
     const dnSt = document.getElementById('ucDotNetStatus');
     const dnBtn = document.getElementById('ucDotNetBtn');
-    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '⚠ Eksik — kurulum önerilir';
+    if (dnSt) dnSt.textContent = STATE.hasDotNet9 ? '✓ Sistemde kurulu' : '! Eksik — kurulum önerilir';
     if (dnBtn) dnBtn.style.display = STATE.hasDotNet9 ? 'none' : '';
   }
   renderUpdateCenterComponents();
@@ -2396,7 +2401,7 @@ public static class SettingsPageGenerator
     const defCard = document.createElement('div');
     defCard.className = 'theme-card' + (!STATE.activeWallpaperId ? ' active' : '');
     defCard.style.cssText = 'padding:10px;cursor:pointer;';
-    defCard.innerHTML = `<div style="height:64px;border-radius:8px;margin-bottom:6px;background:linear-gradient(135deg,#1e1b4b,#312e81,#0f172a);display:flex;align-items:center;justify-content:center;font-size:22px;">✨</div><div class="theme-name" style="font-size:12px;">Yerleşik Stil</div><div style="font-size:10px;color:var(--muted);">Aşağıdaki animasyon/tema stili</div>`;
+    defCard.innerHTML = `<div style="height:64px;border-radius:8px;margin-bottom:6px;background:linear-gradient(135deg,#1e1b4b,#312e81,#0f172a);display:flex;align-items:center;justify-content:center;font-size:22px;">✦</div><div class="theme-name" style="font-size:12px;">Yerleşik Stil</div><div style="font-size:10px;color:var(--muted);">Aşağıdaki animasyon/tema stili</div>`;
     defCard.onclick = () => { STATE.activeWallpaperId = ''; send('select_wallpaper_item', { value: '' }); renderWallpaperLibrary(); };
     grid.appendChild(defCard);
 
@@ -2404,10 +2409,10 @@ public static class SettingsPageGenerator
       const c = document.createElement('div');
       c.className = 'theme-card' + (STATE.activeWallpaperId === wp.id ? ' active' : '');
       c.style.cssText = 'padding:10px;position:relative;cursor:pointer;';
-      const badge = wp.kind === 'video' ? '🎬 Video' : (wp.kind === 'web' ? '🌐 WebGL/HTML' : '🖼 Görsel');
+      const badge = wp.kind === 'video' ? '▸ Video' : (wp.kind === 'web' ? '◎ WebGL/HTML' : '▭ Görsel');
       const thumb = wp.previewUrl
         ? `<img src="${wp.previewUrl}" style="width:100%;height:64px;object-fit:cover;border-radius:8px;margin-bottom:6px;display:block;"/>`
-        : `<div style="height:64px;border-radius:8px;margin-bottom:6px;background:linear-gradient(135deg,#0f172a,#3b1e54);display:flex;align-items:center;justify-content:center;font-size:20px;">${wp.kind === 'video' ? '🎬' : (wp.kind === 'web' ? '🌐' : '🖼')}</div>`;
+        : `<div style="height:64px;border-radius:8px;margin-bottom:6px;background:linear-gradient(135deg,#0f172a,#3b1e54);display:flex;align-items:center;justify-content:center;font-size:20px;">${wp.kind === 'video' ? '▸' : (wp.kind === 'web' ? '◎' : '▭')}</div>`;
       c.innerHTML = `${thumb}<div class="theme-name" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${wp.title}">${wp.title}</div><div style="font-size:10px;color:var(--muted);margin-top:2px;">${badge}${wp.source === 'wallpaper_engine' ? ' • Steam WE' : ''}</div>`;
       const del = document.createElement('button');
       del.textContent = '✕';
@@ -2530,7 +2535,7 @@ public static class SettingsPageGenerator
   });
   buildSeg('backdropSeg', [['none', 'Düz'], ['mica', 'Win11 Mica'], ['acrylic', 'Acrylic Cam'], ['mica_alt', 'Mica Alt']], 'backdropMode');
   buildSeg('animSeg', [['smooth', 'Akıcı'], ['spring', 'Yaylı'], ['instant', 'Anında (0ms)']], 'animationStyle');
-  buildSeg('soundSeg', [['off', 'Kapalı'], ['gx', '🎮 Opera GX'], ['mech', '⌨ Mekanik'], ['glass', '🔮 Cam']], 'soundPack');
+  buildSeg('soundSeg', [['off', 'Kapalı'], ['gx', '❖ Opera GX'], ['mech', '⌨ Mekanik'], ['glass', '◈ Cam']], 'soundPack');
   const gestOpts = [['nav_back', '← Geri'], ['nav_forward', '→ İleri'], ['new_tab', '+ Yeni Sekme'], ['close_tab', '✕ Kapat'], ['reload', '⟳ Yenile'], ['scroll_top', '↑ Başa Dön'], ['split_view', '◫ Split View']];
   buildSeg('gestLeftSeg', gestOpts, 'gestureLeft');
   buildSeg('gestRightSeg', gestOpts, 'gestureRight');
@@ -2596,7 +2601,7 @@ public static class SettingsPageGenerator
 
   // Sidebar Web Panels Manager
   const WP_PRESETS = [
-    { icon: '▶', name: 'YouTube', url: 'https://www.youtube.com', mobile: false },
+    { icon: '▸', name: 'YouTube', url: 'https://www.youtube.com', mobile: false },
     { icon: '♫', name: 'YT Music', url: 'https://music.youtube.com', mobile: false },
     { icon: 'T', name: 'Telegram', url: 'https://web.telegram.org', mobile: true },
     { icon: 'I', name: 'Instagram', url: 'https://www.instagram.com', mobile: true },
@@ -2620,7 +2625,7 @@ public static class SettingsPageGenerator
               <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(it.url)}</div>
             </div>
             <div style="display:flex;gap:4px;flex-shrink:0;">
-              <button class="action-btn" style="padding:3px 7px;${it.mobile ? 'border-color:var(--accent-b);color:#fff;' : ''}" title="Mobil / Masaüstü Görünüm" onclick="send('wp_toggle_mobile',{index:${i} })">${it.mobile ? '📱 Mobil' : '🖥 Masaüstü'}</button>
+              <button class="action-btn" style="padding:3px 7px;${it.mobile ? 'border-color:var(--accent-b);color:#fff;' : ''}" title="Mobil / Masaüstü Görünüm" onclick="send('wp_toggle_mobile',{index:${i} })">${it.mobile ? '▯ Mobil' : '▭ Masaüstü'}</button>
               <button class="action-btn" style="padding:3px 7px;" title="Yukarı Taşı" onclick="send('wp_move',{index:${i},delta:-1})">↑</button>
               <button class="action-btn" style="padding:3px 7px;" title="Aşağı Taşı" onclick="send('wp_move',{index:${i},delta:1})">↓</button>
               <button class="action-btn" style="padding:3px 7px;color:#f87171;" title="Sil" onclick="send('wp_remove',{index:${i} })">×</button>
@@ -2644,7 +2649,7 @@ public static class SettingsPageGenerator
     send('wp_add', p);
   }
   function wpAddFromSettings() {
-    const icon = (document.getElementById('wpSetIcon')?.value || '🌐').trim();
+    const icon = (document.getElementById('wpSetIcon')?.value || '◎').trim();
     const name = (document.getElementById('wpSetName')?.value || '').trim();
     const url = (document.getElementById('wpSetUrl')?.value || '').trim();
     const mobile = !!document.getElementById('wpSetMob')?.checked;
@@ -2854,7 +2859,7 @@ public static class SettingsPageGenerator
     const langSel = document.getElementById('uiLangSelect');
     if (langSel) langSel.value = STATE.uiLanguage || 'auto';
     const syncLbl = document.getElementById('syncFolderLabel');
-    if (syncLbl) syncLbl.textContent = STATE.syncFolderPath ? ('📁 ' + STATE.syncFolderPath) : 'Henüz senkronizasyon klasörü seçilmedi';
+    if (syncLbl) syncLbl.textContent = STATE.syncFolderPath ? ('▤ ' + STATE.syncFolderPath) : 'Henüz senkronizasyon klasörü seçilmedi';
     const syncLast = document.getElementById('syncLastLabel');
     if (syncLast) syncLast.textContent = STATE.folderSyncLastUtc ? ('Son eşitleme: ' + STATE.folderSyncLastUtc) : '';
     const syncChk = document.getElementById('chkAutoFolderSync');
@@ -2889,7 +2894,7 @@ public static class SettingsPageGenerator
       const p = n.parentElement;
       if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE' || p.closest('#uiLangSelect')) continue;
       const t = (n.nodeValue || '').trim();
-      if (t.length < 2 || /^[\d\s.%+\-×•◈✦⚙]+$/.test(t)) continue;
+      if (t.length < 2 || /^[\d\s.%+\-×•◈✦⌘]+$/.test(t)) continue;
       nodes.push({ node: n, orig: t });
     }
     const missing = [];

@@ -115,7 +115,7 @@ public sealed class ShortcutsWindow : Window
                 if (_suppressCheckEvents) return;
                 _settings.Data.DoubleClickEnabled = en;
                 _settings.Save();
-                _conflictText!.Text = en ? "✓ Çift tık kontrolü etkinleştirildi." : "⏸ Çift tık kontrolü devre dışı bırakıldı.";
+                _conflictText!.Text = en ? "✓ Çift tık kontrolü etkinleştirildi." : "‖ Çift tık kontrolü devre dışı bırakıldı.";
                 _conflictText.Foreground = en ? new SolidColorBrush(Color.FromRgb(52, 211, 153)) : new SolidColorBrush(Color.FromRgb(148, 163, 184));
                 KeepFocusInside();
             }, out var dblCb, out var dblChk);
@@ -130,7 +130,7 @@ public sealed class ShortcutsWindow : Window
                 if (_suppressCheckEvents) return;
                 _settings.Data.WheelEnabled = en;
                 _settings.Save();
-                _conflictText!.Text = en ? "✓ Fare tekerleği kontrolü etkinleştirildi." : "⏸ Fare tekerleği kontrolü devre dışı bırakıldı.";
+                _conflictText!.Text = en ? "✓ Fare tekerleği kontrolü etkinleştirildi." : "‖ Fare tekerleği kontrolü devre dışı bırakıldı.";
                 _conflictText.Foreground = en ? new SolidColorBrush(Color.FromRgb(52, 211, 153)) : new SolidColorBrush(Color.FromRgb(148, 163, 184));
                 KeepFocusInside();
             }, out var wheelCb, out var wheelChk);
@@ -270,7 +270,7 @@ public sealed class ShortcutsWindow : Window
                 keyBtn.BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255));
                 _conflictText.Text = nowEnabled
                     ? $"✓ '{actionLabel}' kısayolu etkinleştirildi ({PlayerSettingsService.PrettyCombo(_settings.GetCombo(actionId))})."
-                    : $"⏸ '{actionLabel}' kısayolu devre dışı bırakıldı.";
+                    : $"‖ '{actionLabel}' kısayolu devre dışı bırakıldı.";
                 _conflictText.Foreground = nowEnabled
                     ? new SolidColorBrush(Color.FromRgb(52, 211, 153))
                     : new SolidColorBrush(Color.FromRgb(148, 163, 184));
@@ -366,7 +366,7 @@ public sealed class ShortcutsWindow : Window
                 {
                     e.Handled = true;
                     var comboStr = PlayerSettingsService.PrettyCombo(PlayerSettingsService.FormatKeyCombo(Keyboard.Modifiers, key));
-                    _conflictText.Text = $"▶ Canlı Test: {executed} ({comboStr})";
+                    _conflictText.Text = $"▸ Canlı Test: {executed} ({comboStr})";
                     _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
                     KeepFocusInside();
                 }
@@ -401,7 +401,7 @@ public sealed class ShortcutsWindow : Window
         if (!string.IsNullOrEmpty(conflict.Key))
         {
             var otherLabel = PlayerSettingsService.Definitions.FirstOrDefault(d => d.ActionId == conflict.Key)?.Label ?? conflict.Key;
-            _conflictText.Text = $"⚠ Uyarı: '{PlayerSettingsService.PrettyCombo(combo)}' aynı zamanda '{otherLabel}' ile çakışıyor!";
+            _conflictText.Text = $"! Uyarı: '{PlayerSettingsService.PrettyCombo(combo)}' aynı zamanda '{otherLabel}' ile çakışıyor!";
             _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
         }
         else

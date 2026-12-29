@@ -34,13 +34,13 @@ public class ClipboardHistoryWindow : Window
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         header.Children.Add(new TextBlock
         {
-            Text = "📋 Pano Geçmişi & Hızlı Yapıştır",
+            Text = "▤ Pano Geçmişi & Hızlı Yapıştır",
             FontSize = 16.5,
             FontWeight = FontWeights.Bold,
             Foreground = Brushes.White,
             VerticalAlignment = VerticalAlignment.Center
         });
-        var clearBtn = MakeBtn("🧹 Sabitsizleri Temizle", "#1E293B", "#CBD5E1");
+        var clearBtn = MakeBtn("◌ Sabitsizleri Temizle", "#1E293B", "#CBD5E1");
         clearBtn.Click += (_, _) => { _service.ClearUnpinned(); RebuildList(); };
         DockPanel.SetDock(clearBtn, Dock.Right);
         header.Children.Add(clearBtn);
@@ -141,14 +141,14 @@ public class ClipboardHistoryWindow : Window
             var bar = new DockPanel();
             bar.Children.Add(new TextBlock
             {
-                Text = (item.Pinned ? "📌 Sabitli • " : "") + item.CopiedAt,
+                Text = (item.Pinned ? "• Sabitli • " : "") + item.CopiedAt,
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center
             });
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal };
-            var pasteBtn = MakeBtn("📋 Yapıştır", "#10B981", "#052E16");
+            var pasteBtn = MakeBtn("▤ Yapıştır", "#10B981", "#052E16");
             pasteBtn.FontWeight = FontWeights.Bold;
             pasteBtn.Click += (_, _) =>
             {
@@ -156,11 +156,11 @@ public class ClipboardHistoryWindow : Window
                 _onPasteText(item.Text);
                 Close();
             };
-            var pinBtn = MakeBtn(item.Pinned ? "📌 Kaldır" : "📌 Sabitle", "#1E293B", "#E2E8F0");
+            var pinBtn = MakeBtn(item.Pinned ? "• Kaldır" : "• Sabitle", "#1E293B", "#E2E8F0");
             pinBtn.Margin = new Thickness(6, 0, 0, 0);
             pinBtn.Click += (_, _) => { _service.TogglePin(item.Id); RebuildList(); };
 
-            var delBtn = MakeBtn("🗑", "#3F1D2B", "#FCA5A5");
+            var delBtn = MakeBtn("×", "#3F1D2B", "#FCA5A5");
             delBtn.Margin = new Thickness(6, 0, 0, 0);
             delBtn.Click += (_, _) => { _service.Remove(item.Id); RebuildList(); };
 

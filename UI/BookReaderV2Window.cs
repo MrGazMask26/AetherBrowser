@@ -402,7 +402,7 @@ public class BookReaderV2Window : Window
         DockPanel.SetDock(_folioVerBtn, Dock.Right);
         bar.Children.Add(_folioVerBtn);
 
-        _folioUpdateBtn = MakeEditorialBtn("⬆ Güncelle", "Yeni Aether Folio sürümü hazır — tıklayıp Setup açmadan güncelleyin");
+        _folioUpdateBtn = MakeEditorialBtn("↑ Güncelle", "Yeni Aether Folio sürümü hazır — tıklayıp Setup açmadan güncelleyin");
         _folioUpdateBtn.Background = MakeBrush("#1D332B");
         _folioUpdateBtn.BorderBrush = MakeBrush("#34D399");
         _folioUpdateBtn.Foreground = MakeBrush("#D1FAE5");
@@ -1087,7 +1087,7 @@ public class BookReaderV2Window : Window
             {
                 _store.LastSeenFolioVersion = curVer;
                 BookReaderEngine.SaveStore(_store);
-                ShowZenToast($"✨ Aether Folio v{curVer} yüklendi — Yenilikler için sürüm rozetine tıkla");
+                ShowZenToast($"✦ Aether Folio v{curVer} yüklendi — Yenilikler için sürüm rozetine tıkla");
             }
             else if (string.IsNullOrEmpty(_store.LastSeenFolioVersion))
             {
@@ -1332,7 +1332,7 @@ public class BookReaderV2Window : Window
             ("all", "Tümü"), ("fav", "★ Favoriler"), ("reading", "Okunuyor"), ("done", "Tamamlanan")
         };
         foreach (var shelfName in _store.CustomShelves.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase))
-            items.Add(($"shelf:{shelfName}", $"📚 {shelfName}"));
+            items.Add(($"shelf:{shelfName}", $"▤ {shelfName}"));
 
         foreach (var (key, lbl) in items)
         {
@@ -1363,7 +1363,7 @@ public class BookReaderV2Window : Window
                 _store.CustomShelves[clean] = [];
                 BookReaderEngine.SaveStore(_store);
                 RebuildShelfFilterPills();
-                ShowZenToast($"📚 '{clean}' rafı oluşturuldu");
+                ShowZenToast($"▤ '{clean}' rafı oluşturuldu");
             }
         };
         _shelfFilterPillsPanel.Children.Add(addShelfBtn);
@@ -1497,7 +1497,7 @@ public class BookReaderV2Window : Window
                 mi.Click += (_, _) => a();
                 cm.Items.Add(mi);
             }
-            AddCm("▶  Kaldığın Yerden Aç", () => _ = OpenSourceAsync(path));
+            AddCm("▸  Kaldığın Yerden Aç", () => _ = OpenSourceAsync(path));
             AddCm(isFav ? "☆  Favorilerden Çıkar" : "★  Favorilere Ekle", () =>
             {
                 if (_store.FavoriteBooks.Contains(path)) _store.FavoriteBooks.Remove(path);
@@ -1514,7 +1514,7 @@ public class BookReaderV2Window : Window
             });
             if (_store.CustomShelves.Count > 0)
             {
-                var shelfSub = new MenuItem { Header = "📚  Rafa Ekle / Çıkar" };
+                var shelfSub = new MenuItem { Header = "▤  Rafa Ekle / Çıkar" };
                 foreach (var sName in _store.CustomShelves.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var sn = sName;
@@ -1527,14 +1527,14 @@ public class BookReaderV2Window : Window
                         else list.Add(path);
                         BookReaderEngine.SaveStore(_store);
                         PopulateCoverShelf();
-                        ShowZenToast(inShelf ? $"'{sn}' rafından çıkarıldı" : $"📚 '{sn}' rafına eklendi");
+                        ShowZenToast(inShelf ? $"'{sn}' rafından çıkarıldı" : $"▤ '{sn}' rafına eklendi");
                     };
                     shelfSub.Items.Add(smi);
                 }
                 cm.Items.Add(shelfSub);
             }
             cm.Items.Add(new Separator());
-            AddCm("📂  Klasörde Göster", () =>
+            AddCm("▤  Klasörde Göster", () =>
             {
                 try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); } catch { }
             });
@@ -2709,7 +2709,7 @@ public class BookReaderV2Window : Window
         var nextPath = _siblings[nextIdx];
         if (_preloadedNextPath != null && _preloadedNextPath.Equals(nextPath, StringComparison.OrdinalIgnoreCase))
         {
-            _preloadLbl.Text = "⚡ Sonraki bölüm hazır";
+            _preloadLbl.Text = "◈ Sonraki bölüm hazır";
             return;
         }
 
@@ -2739,7 +2739,7 @@ public class BookReaderV2Window : Window
                     _preloadedNext?.Dispose();
                     _preloadedNext = pre;
                     _preloadedNextPath = nextPath;
-                    _preloadLbl.Text = "⚡ Sonraki bölüm hazır";
+                    _preloadLbl.Text = "◈ Sonraki bölüm hazır";
                 });
             }
             catch { }
@@ -2800,7 +2800,7 @@ public class BookReaderV2Window : Window
                     _bottomPullCount = 0;
                     _smoothScrollVelocity = 0;
                     OpenSibling(+1);
-                    ShowZenToast("⏭ Sonraki bölüme geçildi");
+                    ShowZenToast("⇥ Sonraki bölüme geçildi");
                     e.Handled = true;
                     return;
                 }
@@ -5396,7 +5396,7 @@ public class BookReaderV2Window : Window
             if (existing != null)
             {
                 _stagedFolioUpdate = existing;
-                _folioUpdateBtn.Content = $"⬆ Güncelle ({existing.TagVersion})";
+                _folioUpdateBtn.Content = $"↑ Güncelle ({existing.TagVersion})";
                 _folioUpdateBtn.Visibility = Visibility.Visible;
                 return (true, $"✓ Aether Folio {existing.TagVersion} kuruluma hazır!", true);
             }
@@ -5405,23 +5405,23 @@ public class BookReaderV2Window : Window
             var stageResult = await GitHubUpdateService.StageInPlaceUpdateAsync(res.Release, pct =>
             {
                 if (pct % 25 == 0)
-                    _ = Dispatcher.BeginInvoke(() => { _folioUpdateBtn.Content = $"⬇ %{pct}"; _folioUpdateBtn.Visibility = Visibility.Visible; });
+                    _ = Dispatcher.BeginInvoke(() => { _folioUpdateBtn.Content = $"↓ %{pct}"; _folioUpdateBtn.Visibility = Visibility.Visible; });
             });
             if (stageResult.Ok && stageResult.Staged != null)
             {
                 _stagedFolioUpdate = stageResult.Staged;
-                _folioUpdateBtn.Content = $"⬆ Güncelle ({stageResult.Staged.TagVersion})";
+                _folioUpdateBtn.Content = $"↑ Güncelle ({stageResult.Staged.TagVersion})";
                 _folioUpdateBtn.Visibility = Visibility.Visible;
                 FolioLogger.Info("Updater", $"Update staged cleanly: {stageResult.Staged.TagVersion}");
                 return (true, $"✓ Aether Folio {stageResult.Staged.TagVersion} indirildi ve kuruluma hazır!", true);
             }
             FolioLogger.Warn("Updater", $"Stage failed: {stageResult.Error}");
-            return (true, $"⚠ Güncelleme hazırlanamadı: {stageResult.Error}", false);
+            return (true, $"! Güncelleme hazırlanamadı: {stageResult.Error}", false);
         }
         catch (Exception ex)
         {
             FolioLogger.Error("Updater", "CheckFolioUpdatesAsync failed", ex);
-            return (false, $"⚠ Kontrol hatası: {ex.Message}", false);
+            return (false, $"! Kontrol hatası: {ex.Message}", false);
         }
         finally { _checkingFolioUpdate = false; }
     }
@@ -5488,7 +5488,7 @@ public class BookReaderV2Window : Window
             var snippet = rec.Text.Length > 44 ? rec.Text[..44] + "…" : rec.Text;
             var headerText = string.IsNullOrWhiteSpace(rec.Note)
                 ? $"“{snippet}”"
-                : $"“{snippet}”  —  📝 {(rec.Note.Length > 26 ? rec.Note[..26] + "…" : rec.Note)}";
+                : $"“{snippet}”  —  ✎ {(rec.Note.Length > 26 ? rec.Note[..26] + "…" : rec.Note)}";
             var mi = new MenuItem { Header = headerText };
             mi.Click += (_, _) =>
             {
@@ -5499,7 +5499,7 @@ public class BookReaderV2Window : Window
             menu.Items.Add(mi);
         }
         menu.Items.Add(new Separator());
-        var exportMd = new MenuItem { Header = "📤 Notları & Vurguları Dışa Aktar (.md)..." };
+        var exportMd = new MenuItem { Header = "↑ Notları & Vurguları Dışa Aktar (.md)..." };
         exportMd.Click += (_, _) =>
         {
             var sfd = new SaveFileDialog

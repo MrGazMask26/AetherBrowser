@@ -82,7 +82,7 @@ public sealed class AppearanceWindow : Window
         _onChanged = onChanged;
         _onResetAppearance = onResetAppearance;
 
-        Title = "🎨 Görünüm & Özelleştirme Stüdyosu — Aether Pulse";
+        Title = "◈ Görünüm & Özelleştirme Stüdyosu — Aether Pulse";
         Owner = owner;
         Width = 540;
         Height = 610;
@@ -423,7 +423,7 @@ public sealed class AppearanceWindow : Window
 
         pMusic.Children.Add(MakeSectionHdr("VARSAYILAN KENAR ÇUBUĞU (SIDEBAR) TARAFI"));
         var sideGrid = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 6) };
-        foreach (var (k, lbl) in new (string, string)[] { ("left", "◀ Sol Kenar"), ("right", "Sağ Kenar ▶") })
+        foreach (var (k, lbl) in new (string, string)[] { ("left", "◀ Sol Kenar"), ("right", "Sağ Kenar ▸") })
         {
             var key = k;
             var b = MakePill(lbl, () => { App.Settings.Data.SidebarDockSide = key; App.Settings.Save(); _onChanged(); SyncVisualStates(); });

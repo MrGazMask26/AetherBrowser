@@ -347,7 +347,7 @@ public static class PrivacyAndPowerService
         </head>
         <body>
           <div class="card">
-            <div class="badge">🛡 AETHER GÜVENLİK KALKANI • {{encCat}}</div>
+            <div class="badge">◈ AETHER GÜVENLİK KALKANI • {{encCat}}</div>
             <h1>Bu site güvenli görünmüyor</h1>
             <p>{{encReason}}</p>
             <p>Aether Kalkanları şifrelerinizi, çerezlerinizi ve cihazınızı korumak için bu sayfaya erişimi durdurdu.</p>

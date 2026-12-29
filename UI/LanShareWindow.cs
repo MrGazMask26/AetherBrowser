@@ -17,7 +17,7 @@ public class LanShareWindow : Window
 
     public LanShareWindow(Func<List<LanSharedTab>> tabsProvider, Action<string> openUrlOnPc)
     {
-        Title = "📡 Bulutsuz Yerel Ağ (QR / LAN) Sekme Paylaşımı";
+        Title = "◎ Bulutsuz Yerel Ağ (QR / LAN) Sekme Paylaşımı";
         Width = 460;
         Height = 590;
         ResizeMode = ResizeMode.NoResize;
@@ -30,7 +30,7 @@ public class LanShareWindow : Window
         var sp = new StackPanel { Margin = new Thickness(24) };
         sp.Children.Add(new TextBlock
         {
-            Text = "📡 Yerel Ağ (QR / LAN) Paylaşımı",
+            Text = "◎ Yerel Ağ (QR / LAN) Paylaşımı",
             FontSize = 18,
             FontWeight = FontWeights.Bold,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -84,17 +84,17 @@ public class LanShareWindow : Window
 
         var copyBtn = new Button
         {
-            Content = "📋 Yerel Ağ Adresini Kopyala",
+            Content = "▤ Yerel Ağ Adresini Kopyala",
             Height = 34,
             Style = (Style)Application.Current.Resources["PillButton"],
             Margin = new Thickness(0, 0, 0, 12)
         };
-        copyBtn.Click += (_, _) => { Clipboard.SetText(shareUrl); copyBtn.Content = "✅ Kopyalandı!"; };
+        copyBtn.Click += (_, _) => { Clipboard.SetText(shareUrl); copyBtn.Content = "✓ Kopyalandı!"; };
         sp.Children.Add(copyBtn);
 
         sp.Children.Add(new TextBlock
         {
-            Text = "📥 Cihazlardan Gelen Linkler (Canlı)",
+            Text = "↓ Cihazlardan Gelen Linkler (Canlı)",
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")),
@@ -109,14 +109,14 @@ public class LanShareWindow : Window
             Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399")),
             FontSize = 11.5
         };
-        logList.Items.Add("🟢 LAN köprüsü dinleniyor... (Pencere kapanınca durur)");
+        logList.Items.Add("● LAN köprüsü dinleniyor... (Pencere kapanınca durur)");
         sp.Children.Add(logList);
 
         _svc.LinkReceivedFromDevice += (url, remoteIp) =>
         {
             _ = Dispatcher.BeginInvoke(() =>
             {
-                logList.Items.Insert(0, $"🚀 [{remoteIp}] {url}");
+                logList.Items.Insert(0, $"→ [{remoteIp}] {url}");
                 openUrlOnPc(url);
             });
         };

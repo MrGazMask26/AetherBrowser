@@ -598,7 +598,7 @@ public sealed class TabSwitcherWindow : Window
             if (tab.IsPinned)
             {
                 topLeftBadges.Children.Add(MakeMiniBadge(
-                    "📌",
+                    "•",
                     Color.FromArgb(185, 16, 18, 24),
                     Color.FromRgb(250, 214, 120)));
             }
@@ -612,7 +612,7 @@ public sealed class TabSwitcherWindow : Window
             if (tab.IsAudible || tab.IsMuted)
             {
                 var audioBadge = MakeMiniBadge(
-                    tab.IsMuted ? "🔇" : "🔊",
+                    tab.IsMuted ? "×" : "♫",
                     tab.IsMuted ? Color.FromArgb(195, 120, 40, 48) : Color.FromArgb(200, _accentColor.R, _accentColor.G, _accentColor.B),
                     Colors.White);
                 audioBadge.Cursor = Cursors.Hand;
@@ -780,7 +780,7 @@ public sealed class TabSwitcherWindow : Window
         var metaParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(wsName)) metaParts.Add(wsName);
         if (!string.IsNullOrWhiteSpace(active.ContainerName)) metaParts.Add(active.ContainerName);
-        if (active.IsAudible && !active.IsMuted) metaParts.Add("🔊");
+        if (active.IsAudible && !active.IsMuted) metaParts.Add("♫");
         if (active.IsSleeping) metaParts.Add(LocalizationService.T("ts.sleeping"));
         _detailMetaText.Text = metaParts.Count > 0 ? "• " + string.Join(" • ", metaParts) : "";
 

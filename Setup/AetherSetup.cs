@@ -110,7 +110,7 @@ static class Program
 
             var title = new Label
             {
-                Text = "🗑 Aether Kaldırma Sihirbazı",
+                Text = "× Aether Kaldırma Sihirbazı",
                 Font = new Font("Segoe UI", 14.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(248, 113, 113),
                 Location = new Point(24, 18),
@@ -453,7 +453,7 @@ static class Program
                                 Directory.Exists(Path.Combine(localApp, "AetherPlayer"));
             var uninstallBtn = new Button
             {
-                Text = "🗑 Kaldır (Uninstall)...",
+                Text = "× Kaldır (Uninstall)...",
                 Location = new Point(24, 386),
                 Size = new Size(168, 36),
                 FlatStyle = FlatStyle.Flat,

@@ -41,16 +41,22 @@ public class BrowserModeDef
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string Name { get; set; } = "Özel Mod";
+    public string Description { get; set; } = "";
     public string Icon { get; set; } = "✧";
     public string Theme { get; set; } = ""; // empty = keep user's default theme
     public bool DisableLiveWallpaper { get; set; } = false;
     public bool ShowBookmarksBar { get; set; } = true;
+    public bool HideSidebarRail { get; set; } = false;
     public bool CompactMode { get; set; } = false;
     public bool MuteUiSounds { get; set; } = false;
+    public bool MuteAllTabs { get; set; } = false;
     public bool EcoMode { get; set; } = false;
+    public bool SleepOtherWorkspaces { get; set; } = false;
+    public bool ForceDarkMode { get; set; } = false;
     public string TargetWorkspaceId { get; set; } = ""; // empty = don't switch workspace
     public bool FocusBlockerEnabled { get; set; } = false;
     public List<string> FocusBlockDomains { get; set; } = [];
+    public List<string> AutoOpenUrls { get; set; } = [];
     public bool IsBuiltIn { get; set; } = false;
 }
 
@@ -58,9 +64,11 @@ public class NormalModeSnapshot
 {
     public string Theme { get; set; } = "Obsidian Graphite";
     public bool ShowBookmarksBar { get; set; } = true;
+    public bool ShowSidebarRail { get; set; } = true;
     public bool CompactMode { get; set; } = false;
     public string SoundPack { get; set; } = "off";
     public bool EcoMode { get; set; } = false;
+    public bool ForceDarkModeGlobal { get; set; } = false;
     public bool NewTabShowFreeGames { get; set; } = false;
     public string WorkspaceId { get; set; } = "default";
 }
@@ -78,7 +86,7 @@ public class UserScriptItem
 public class WebPanelItem
 {
     public string Name { get; set; } = "";
-    public string Icon { get; set; } = "💬";
+    public string Icon { get; set; } = "◇";
     public string Url { get; set; } = "";
     public bool MobileMode { get; set; } = false;
     public int ZoomPercent { get; set; } = 100;
@@ -332,19 +340,29 @@ public class SettingsData
     [
         new()
         {
-            Id = "work", Name = "İş / Ofis", Icon = "⟐", Theme = "Obsidian Graphite",
-            DisableLiveWallpaper = true, ShowBookmarksBar = false,
-            CompactMode = false, MuteUiSounds = true, EcoMode = false, TargetWorkspaceId = "work",
-            FocusBlockerEnabled = true,
+            Id = "work", Name = "İş / Odak", Description = "Dikkat dağıtıcıları engeller, arka planı sadeleştirir ve diğer çalışma alanlarını uyutur.",
+            Icon = "⟐", Theme = "Obsidian Graphite",
+            DisableLiveWallpaper = true, ShowBookmarksBar = false, HideSidebarRail = false,
+            CompactMode = false, MuteUiSounds = true, MuteAllTabs = false, EcoMode = false, SleepOtherWorkspaces = true,
+            TargetWorkspaceId = "work", FocusBlockerEnabled = true,
             FocusBlockDomains = ["youtube.com", "twitch.tv", "instagram.com", "tiktok.com", "x.com", "reddit.com", "kick.com"],
             IsBuiltIn = false
         },
         new()
         {
-            Id = "fun", Name = "Eğlence / Oyun", Icon = "❖", Theme = "Obsidian Indigo",
-            DisableLiveWallpaper = false, ShowBookmarksBar = true,
-            CompactMode = false, MuteUiSounds = false, EcoMode = true, TargetWorkspaceId = "gaming",
-            FocusBlockerEnabled = false, IsBuiltIn = false
+            Id = "fun", Name = "Oyun / Performans", Description = "Eko mod + düşük RAM/GPU kullanımı ve arka plan sekmelerini otomatik uyutma.",
+            Icon = "❖", Theme = "Obsidian Indigo",
+            DisableLiveWallpaper = true, ShowBookmarksBar = true, HideSidebarRail = false,
+            CompactMode = true, MuteUiSounds = false, MuteAllTabs = false, EcoMode = true, SleepOtherWorkspaces = true,
+            TargetWorkspaceId = "gaming", FocusBlockerEnabled = false, IsBuiltIn = false
+        },
+        new()
+        {
+            Id = "night", Name = "Gece / Okuma", Description = "Tüm sitelerde karanlık modu zorlar, kenar çubuğunu gizler ve göz yormayan sade arayüz sunar.",
+            Icon = "☾", Theme = "AMOLED Pitch",
+            DisableLiveWallpaper = true, ShowBookmarksBar = false, HideSidebarRail = true,
+            CompactMode = true, MuteUiSounds = true, MuteAllTabs = false, EcoMode = false, ForceDarkMode = true,
+            TargetWorkspaceId = "", FocusBlockerEnabled = false, IsBuiltIn = false
         },
     ];
     public List<ContainerDef> Containers { get; set; } =
@@ -360,7 +378,7 @@ public class SettingsData
         new() { Name = "WhatsApp", Icon = "W", Url = "https://web.whatsapp.com" },
         new() { Name = "Discord", Icon = "D", Url = "https://discord.com/app" },
         new() { Name = "Spotify", Icon = "♪", Url = "https://open.spotify.com" },
-        new() { Name = "YouTube", Icon = "▶", Url = "https://www.youtube.com" },
+        new() { Name = "YouTube", Icon = "▸", Url = "https://www.youtube.com" },
         new() { Name = "YT Music", Icon = "♫", Url = "https://music.youtube.com" },
         new() { Name = "ChatGPT", Icon = "◈", Url = "https://chatgpt.com" },
     ];
@@ -785,11 +803,11 @@ public class SettingsService
         {
             Data.Containers =
             [
-                new() { Name = "Kişisel", Icon = "👤", Color = "#38BDF8" },
-                new() { Name = "İş", Icon = "💼", Color = "#A855F7" },
-                new() { Name = "Okul", Icon = "🎓", Color = "#34D399" },
-                new() { Name = "Oyun", Icon = "🎮", Color = "#F43F5E" },
-                new() { Name = "Alışveriş", Icon = "🛒", Color = "#FB923C" },
+                new() { Name = "Kişisel", Icon = "○", Color = "#38BDF8" },
+                new() { Name = "İş", Icon = "⟐", Color = "#A855F7" },
+                new() { Name = "Okul", Icon = "◇", Color = "#34D399" },
+                new() { Name = "Oyun", Icon = "❖", Color = "#F43F5E" },
+                new() { Name = "Alışveriş", Icon = "⬡", Color = "#FB923C" },
             ];
             dirty = true;
         }
@@ -797,9 +815,9 @@ public class SettingsService
         {
             Data.WebPanels ??= [];
             if (!Data.WebPanels.Any(p => p.Url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) && !p.Url.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase)))
-                Data.WebPanels.Add(new WebPanelItem { Name = "YouTube", Icon = "▶", Url = "https://www.youtube.com" });
+                Data.WebPanels.Add(new WebPanelItem { Name = "YouTube", Icon = "▸", Url = "https://www.youtube.com" });
             if (!Data.WebPanels.Any(p => p.Url.Contains("music.youtube.com", StringComparison.OrdinalIgnoreCase)))
-                Data.WebPanels.Add(new WebPanelItem { Name = "YT Music", Icon = "🎧", Url = "https://music.youtube.com" });
+                Data.WebPanels.Add(new WebPanelItem { Name = "YT Music", Icon = "♫", Url = "https://music.youtube.com" });
             Data.WebPanelsYouTubeSeeded = true;
             dirty = true;
         }
@@ -859,10 +877,10 @@ public class SettingsService
     public ContainerDef GetContainerDef(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
-            return new ContainerDef { Name = "", Icon = "📦", Color = "#38BDF8" };
+            return new ContainerDef { Name = "", Icon = "⬡", Color = "#38BDF8" };
         var found = Data.Containers?.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (found != null) return found;
-        return new ContainerDef { Name = name, Icon = "📦", Color = "#38BDF8" };
+        return new ContainerDef { Name = name, Icon = "⬡", Color = "#38BDF8" };
     }
 
     private static readonly object SettingsSaveLock = new();
@@ -1208,8 +1226,8 @@ public class SettingsService
 
         string studioDockHtml = ecoBlurOverrideStyle + widgetUxStyle +
             "<div id='wpDock' style='position:fixed;bottom:14px;right:16px;z-index:12;display:flex;gap:4px;align-items:center;background:rgba(16,18,24,.78);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.09);border-radius:10px;padding:4px 8px;opacity:.82;transition:opacity .18s;' onmouseenter='this.style.opacity=1' onmouseleave='this.style.opacity=.82'>" +
-            "<button type='button' id='wpPauseBtn' title='Canlı Sahneyi Duraklat / Oynat' onclick='toggleWpPause()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⏸</button>" +
-            (validLib.Count > 1 ? "<button type='button' title='Sonraki Duvar Kağıdı' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'cycle_wallpaper_next'}))\" style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⏭</button>" : "") +
+            "<button type='button' id='wpPauseBtn' title='Canlı Sahneyi Duraklat / Oynat' onclick='toggleWpPause()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>‖</button>" +
+            (validLib.Count > 1 ? "<button type='button' title='Sonraki Duvar Kağıdı' onclick=\"window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'cycle_wallpaper_next'}))\" style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11px;padding:3px 6px;border-radius:6px;'>⇥</button>" : "") +
             "<span style='width:1px;height:12px;background:rgba(255,255,255,.1);margin:0 2px;'></span>" +
             "<button type='button' id='wgEditBtn' title='Widget Düzenleme Modu (Sürükle, Boyutlandır, Kaldır)' onclick='toggleWidgetEditMode()' style='background:none;border:none;color:#cbd5e1;cursor:pointer;font-size:11.5px;font-weight:500;padding:3px 7px;border-radius:6px;'>✎ Düzenle</button>" +
             "<button type='button' title='Birleşik Widget Galerisi' onclick='openWidgetGallery()' style='background:rgba(56,189,248,.16);border:1px solid rgba(56,189,248,.35);color:#e0f2fe;cursor:pointer;font-size:11.5px;font-weight:600;padding:3px 8px;border-radius:7px;'>⊞ Widget Galerisi</button>" +
@@ -1220,20 +1238,20 @@ public class SettingsService
             "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;'>" +
             "<div><div style='font-size:16px;font-weight:700;color:#f8fafc;'>⊞ Widget Galerisi</div><div style='font-size:11.5px;color:#94a3b8;'>Tek tıkla yeni widget ekle veya yerleşik widget'ları aç/kapat</div></div>" +
             "<div style='display:flex;gap:8px;align-items:center;'>" +
-            "<button type='button' onclick=\"closeWidgetGallery();window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_custom_widgets'}))\" style='padding:5px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#cbd5e1;font-size:11.5px;cursor:pointer;'>⚙ Gelişmiş Stüdyo</button>" +
+            "<button type='button' onclick=\"closeWidgetGallery();window.chrome?.webview?.postMessage(JSON.stringify({type:'settings_action',action:'open_custom_widgets'}))\" style='padding:5px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#cbd5e1;font-size:11.5px;cursor:pointer;'>⌘ Gelişmiş Stüdyo</button>" +
             "<button type='button' onclick='closeWidgetGallery()' style='background:none;border:none;color:#94a3b8;cursor:pointer;font-size:16px;padding:2px 6px;'>✕</button>" +
             "</div></div>" +
             "<div style='font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#7dd3fc;'>Tek Tıkla Özel Widget Ekle</div>" +
             "<div class='wg-grid'>" +
-            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('note','Hızlı Not','📝','Buraya tıklayıp notunu yazabilirsin...','Kart üstünde düzenlenebilir','#38bdf8','md')\"><b style='font-size:12.5px;'>📝 Hızlı Not</b><span style='font-size:11px;color:#94a3b8;'>Kart üstünde doğrudan yaz, otomatik kaydedilsin</span></button>" +
-            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('checklist','Kontrol Listesi','✅','Örnek görev 1\\nÖrnek görev 2','Karttan madde ekle','#34d399','md')\"><b style='font-size:12.5px;'>✅ Kontrol Listesi</b><span style='font-size:11px;color:#94a3b8;'>Karttan yeni madde ekle ve tik at</span></button>" +
-            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('links','Hızlı Linkler','🔗','GitHub | https://github.com\\nYouTube | https://youtube.com','Favori siteler','#a78bfa','md')\"><b style='font-size:12.5px;'>🔗 Hızlı Link Kartı</b><span style='font-size:11px;color:#94a3b8;'>Sık kullandığın bağlantıları grupla</span></button>" +
-            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('progress','Hedef İlerlemesi','📊','40%','Doğrudan - / + ile güncelle','#f59e0b','sm')\"><b style='font-size:12.5px;'>📊 İlerleme Çubuğu</b><span style='font-size:11px;color:#94a3b8;'>Hedef veya proje yüzdesini takip et</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('note','Hızlı Not','✎','Buraya tıklayıp notunu yazabilirsin...','Kart üstünde düzenlenebilir','#38bdf8','md')\"><b style='font-size:12.5px;'>✎ Hızlı Not</b><span style='font-size:11px;color:#94a3b8;'>Kart üstünde doğrudan yaz, otomatik kaydedilsin</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('checklist','Kontrol Listesi','✓','Örnek görev 1\\nÖrnek görev 2','Karttan madde ekle','#34d399','md')\"><b style='font-size:12.5px;'>✓ Kontrol Listesi</b><span style='font-size:11px;color:#94a3b8;'>Karttan yeni madde ekle ve tik at</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('links','Hızlı Linkler','↗','GitHub | https://github.com\\nYouTube | https://youtube.com','Favori siteler','#a78bfa','md')\"><b style='font-size:12.5px;'>↗ Hızlı Link Kartı</b><span style='font-size:11px;color:#94a3b8;'>Sık kullandığın bağlantıları grupla</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"quickAddWidget('progress','Hedef İlerlemesi','▤','40%','Doğrudan - / + ile güncelle','#f59e0b','sm')\"><b style='font-size:12.5px;'>▤ İlerleme Çubuğu</b><span style='font-size:11px;color:#94a3b8;'>Hedef veya proje yüzdesini takip et</span></button>" +
             "<button type='button' class='wg-tpl' onclick=\"openInlineForm('countdown')\"><b style='font-size:12.5px;'>⏳ Geri Sayım</b><span style='font-size:11px;color:#94a3b8;'>Tarih ve başlık seçerek sayaç ekle</span></button>" +
-            "<button type='button' class='wg-tpl' onclick=\"openInlineForm('iframe')\"><b style='font-size:12.5px;'>🌐 Web / Gömülü Kart</b><span style='font-size:11px;color:#94a3b8;'>İstediğin web adresini (URL) kart olarak göm</span></button>" +
+            "<button type='button' class='wg-tpl' onclick=\"openInlineForm('iframe')\"><b style='font-size:12.5px;'>◎ Web / Gömülü Kart</b><span style='font-size:11px;color:#94a3b8;'>İstediğin web adresini (URL) kart olarak göm</span></button>" +
             "</div>" +
             "<div id='wgInlineForm' style='display:none;margin-top:12px;padding:12px 14px;border-radius:11px;border:1px solid rgba(56,189,248,.4);background:rgba(15,23,42,.85);'>" +
-            "<div id='wgFormTitle' style='font-size:12.5px;font-weight:700;color:#7dd3fc;margin-bottom:8px;'>🌐 Web Kartı Ekle</div>" +
+            "<div id='wgFormTitle' style='font-size:12.5px;font-weight:700;color:#7dd3fc;margin-bottom:8px;'>◎ Web Kartı Ekle</div>" +
             "<div style='display:flex;gap:8px;flex-wrap:wrap;'>" +
             "<input id='wgFormName' type='text' placeholder='Kart Başlığı (ör. Canlı Borsa)' style='flex:1;min-width:150px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;color:#f8fafc;font-size:12px;outline:none;'/>" +
             "<input id='wgFormVal' type='text' placeholder='https://...' style='flex:1.5;min-width:210px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:7px 10px;color:#f8fafc;font-size:12px;outline:none;' onkeydown=\"if(event.key==='Enter')submitInlineForm()\"/>" +
@@ -1253,7 +1271,7 @@ public class SettingsService
             BuildWidgetToggleRow("Ücretsiz Oyun Radarı (Epic)", "newTabShowFreeGames", Data.NewTabShowFreeGames) +
             BuildWidgetToggleRow("GitHub Repoları", "newTabShowGitHubRepos", Data.NewTabShowGitHubRepos) +
             "</div></div></div>" +
-            $"<script>(function(){{window.__aetherWpPaused=false;let __wgFormKind='';window.openWidgetGallery=function(){{const b=document.getElementById('widgetGalleryBackdrop');if(b)b.style.display='flex';}};window.closeWidgetGallery=function(){{const b=document.getElementById('widgetGalleryBackdrop');if(b)b.style.display='none';closeInlineForm();}};window.openInlineForm=function(kind){{__wgFormKind=kind;const f=document.getElementById('wgInlineForm'),t=document.getElementById('wgFormTitle'),n=document.getElementById('wgFormName'),v=document.getElementById('wgFormVal');if(!f||!n||!v)return;f.style.display='block';if(kind==='iframe'){{t.textContent='🌐 Web / Gömülü Kart Ekle';n.value='';n.placeholder='Kart Başlığı (ör. TradingView, Hava Durumu)';v.type='url';v.value='';v.placeholder='https://... (gömülecek site adresi)';}}else{{t.textContent='⏳ Geri Sayım Kartı Ekle';n.value='';n.placeholder='Etkinlik Adı (ör. Sınav, Tatil)';v.type='date';v.value=new Date(Date.now()+30*86400000).toISOString().slice(0,10);}}v.focus();}};window.closeInlineForm=function(){{const f=document.getElementById('wgInlineForm');if(f)f.style.display='none';__wgFormKind='';}};window.submitInlineForm=function(){{const n=(document.getElementById('wgFormName')?.value||'').trim();let v=(document.getElementById('wgFormVal')?.value||'').trim();if(!v)return;if(__wgFormKind==='iframe'){{if(!/^https?:\\/\\//i.test(v))v='https://'+v;let lbl=n;if(!lbl){{try{{lbl=new URL(v).hostname.replace(/^www\\./,'');}}catch(_){{lbl='Web Kartı';}}}}quickAddWidget('iframe',lbl,'🌐',v,v,'#60a5fa','lg');}}else if(__wgFormKind==='countdown'){{quickAddWidget('countdown',n||'Geri Sayım','⏳',v,'Hedef: '+v,'#f472b6','sm');}}}};window.cwEditIframeUrl=function(id,cur){{const u=prompt('Gömülecek web adresini girin (https://...):',cur||'https://');if(!u||!u.trim())return;let clean=u.trim();if(!/^https?:\\/\\//i.test(clean))clean='https://'+clean;cwSaveContent(id,clean);location.reload();}};window.toggleWidgetPanel=window.openWidgetGallery;window.toggleWidgetEditMode=function(){{const on=document.body.classList.toggle('widget-edit-mode');const b=document.getElementById('wgEditBtn');if(b){{b.textContent=on?'✓ Bitti':'✎ Düzenle';b.style.color=on?'#34d399':'#cbd5e1';}}document.querySelectorAll('.cw-card').forEach(c=>c.setAttribute('draggable',on?'true':'false'));}};window.quickAddWidget=function(kind,title,icon,content,subtitle,accent,size){{closeWidgetGallery();window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_quick_add',kind,title,icon,content,subtitle,accent,size}}));}};window.cwCycleSize=function(id){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_cycle_size',id}}));}};window.cwDelete=function(id){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_delete',id}}));}};window.cwSaveContent=function(id,content){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_update_content',id,content}}));}};window.toggleNtWidget=function(k,val){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'set_field',key:k,value:!!val}}));}};let dragCwId=null;document.addEventListener('dragstart',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!document.body.classList.contains('widget-edit-mode'))return;dragCwId=c.dataset.cwid;e.dataTransfer.effectAllowed='move';}});document.addEventListener('dragover',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!dragCwId||c.dataset.cwid===dragCwId)return;e.preventDefault();c.classList.add('drag-over');}});document.addEventListener('dragleave',e=>{{const c=e.target.closest?.('.cw-card');if(c)c.classList.remove('drag-over');}});document.addEventListener('drop',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!dragCwId||c.dataset.cwid===dragCwId)return;e.preventDefault();c.classList.remove('drag-over');window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_reorder',fromId:dragCwId,toId:c.dataset.cwid}}));dragCwId=null;}});document.addEventListener('keydown',e=>{{if(e.key==='Escape')closeWidgetGallery();}});window.toggleWpPause=function(){{window.__aetherWpPaused=!window.__aetherWpPaused;const b=document.getElementById('wpPauseBtn');if(b)b.textContent=window.__aetherWpPaused?'▶':'⏸';const v=document.getElementById('bgvid');if(v&&v.tagName==='VIDEO'){{if(window.__aetherWpPaused)v.pause();else v.play().catch(()=>{{}});}}if(!window.__aetherWpPaused)window.dispatchEvent(new Event('aether-wp-resume'));}};const useParallax={(useParallax ? "true" : "false")};if(useParallax){{let tx=0,ty=0,cx=0,cy=0,pRaf=0;function pLoop(){{pRaf=0;if(document.hidden||window.__aetherWpPaused)return;cx+=(tx-cx)*0.12;cy+=(ty-cy)*0.12;const el=document.getElementById('bgvid')||document.getElementById('bgCanvas');if(el)el.style.transform=`translate3d(${{cx.toFixed(1)}}px,${{cy.toFixed(1)}}px,0) scale(1.06)`;if(Math.abs(tx-cx)>0.08||Math.abs(ty-cy)>0.08)pRaf=requestAnimationFrame(pLoop);}}window.addEventListener('mousemove',e=>{{tx=((e.clientX/window.innerWidth)-0.5)*-22;ty=((e.clientY/window.innerHeight)-0.5)*-14;if(!pRaf&&!document.hidden&&!window.__aetherWpPaused)pRaf=requestAnimationFrame(pLoop);}},{{passive:true}});}}}})();</script>";
+            $"<script>(function(){{window.__aetherWpPaused=false;let __wgFormKind='';window.openWidgetGallery=function(){{const b=document.getElementById('widgetGalleryBackdrop');if(b)b.style.display='flex';}};window.closeWidgetGallery=function(){{const b=document.getElementById('widgetGalleryBackdrop');if(b)b.style.display='none';closeInlineForm();}};window.openInlineForm=function(kind){{__wgFormKind=kind;const f=document.getElementById('wgInlineForm'),t=document.getElementById('wgFormTitle'),n=document.getElementById('wgFormName'),v=document.getElementById('wgFormVal');if(!f||!n||!v)return;f.style.display='block';if(kind==='iframe'){{t.textContent='◎ Web / Gömülü Kart Ekle';n.value='';n.placeholder='Kart Başlığı (ör. TradingView, Hava Durumu)';v.type='url';v.value='';v.placeholder='https://... (gömülecek site adresi)';}}else{{t.textContent='⏳ Geri Sayım Kartı Ekle';n.value='';n.placeholder='Etkinlik Adı (ör. Sınav, Tatil)';v.type='date';v.value=new Date(Date.now()+30*86400000).toISOString().slice(0,10);}}v.focus();}};window.closeInlineForm=function(){{const f=document.getElementById('wgInlineForm');if(f)f.style.display='none';__wgFormKind='';}};window.submitInlineForm=function(){{const n=(document.getElementById('wgFormName')?.value||'').trim();let v=(document.getElementById('wgFormVal')?.value||'').trim();if(!v)return;if(__wgFormKind==='iframe'){{if(!/^https?:\\/\\//i.test(v))v='https://'+v;let lbl=n;if(!lbl){{try{{lbl=new URL(v).hostname.replace(/^www\\./,'');}}catch(_){{lbl='Web Kartı';}}}}quickAddWidget('iframe',lbl,'◎',v,v,'#60a5fa','lg');}}else if(__wgFormKind==='countdown'){{quickAddWidget('countdown',n||'Geri Sayım','⏳',v,'Hedef: '+v,'#f472b6','sm');}}}};window.cwEditIframeUrl=function(id,cur){{const u=prompt('Gömülecek web adresini girin (https://...):',cur||'https://');if(!u||!u.trim())return;let clean=u.trim();if(!/^https?:\\/\\//i.test(clean))clean='https://'+clean;cwSaveContent(id,clean);location.reload();}};window.toggleWidgetPanel=window.openWidgetGallery;window.toggleWidgetEditMode=function(){{const on=document.body.classList.toggle('widget-edit-mode');const b=document.getElementById('wgEditBtn');if(b){{b.textContent=on?'✓ Bitti':'✎ Düzenle';b.style.color=on?'#34d399':'#cbd5e1';}}document.querySelectorAll('.cw-card').forEach(c=>c.setAttribute('draggable',on?'true':'false'));}};window.quickAddWidget=function(kind,title,icon,content,subtitle,accent,size){{closeWidgetGallery();window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_quick_add',kind,title,icon,content,subtitle,accent,size}}));}};window.cwCycleSize=function(id){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_cycle_size',id}}));}};window.cwDelete=function(id){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_delete',id}}));}};window.cwSaveContent=function(id,content){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_update_content',id,content}}));}};window.toggleNtWidget=function(k,val){{window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'set_field',key:k,value:!!val}}));}};let dragCwId=null;document.addEventListener('dragstart',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!document.body.classList.contains('widget-edit-mode'))return;dragCwId=c.dataset.cwid;e.dataTransfer.effectAllowed='move';}});document.addEventListener('dragover',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!dragCwId||c.dataset.cwid===dragCwId)return;e.preventDefault();c.classList.add('drag-over');}});document.addEventListener('dragleave',e=>{{const c=e.target.closest?.('.cw-card');if(c)c.classList.remove('drag-over');}});document.addEventListener('drop',e=>{{const c=e.target.closest?.('.cw-card');if(!c||!dragCwId||c.dataset.cwid===dragCwId)return;e.preventDefault();c.classList.remove('drag-over');window.chrome?.webview?.postMessage(JSON.stringify({{type:'settings_action',action:'cw_reorder',fromId:dragCwId,toId:c.dataset.cwid}}));dragCwId=null;}});document.addEventListener('keydown',e=>{{if(e.key==='Escape')closeWidgetGallery();}});window.toggleWpPause=function(){{window.__aetherWpPaused=!window.__aetherWpPaused;const b=document.getElementById('wpPauseBtn');if(b)b.textContent=window.__aetherWpPaused?'▸':'‖';const v=document.getElementById('bgvid');if(v&&v.tagName==='VIDEO'){{if(window.__aetherWpPaused)v.pause();else v.play().catch(()=>{{}});}}if(!window.__aetherWpPaused)window.dispatchEvent(new Event('aether-wp-resume'));}};const useParallax={(useParallax ? "true" : "false")};if(useParallax){{let tx=0,ty=0,cx=0,cy=0,pRaf=0;function pLoop(){{pRaf=0;if(document.hidden||window.__aetherWpPaused)return;cx+=(tx-cx)*0.12;cy+=(ty-cy)*0.12;const el=document.getElementById('bgvid')||document.getElementById('bgCanvas');if(el)el.style.transform=`translate3d(${{cx.toFixed(1)}}px,${{cy.toFixed(1)}}px,0) scale(1.06)`;if(Math.abs(tx-cx)>0.08||Math.abs(ty-cy)>0.08)pRaf=requestAnimationFrame(pLoop);}}window.addEventListener('mousemove',e=>{{tx=((e.clientX/window.innerWidth)-0.5)*-22;ty=((e.clientY/window.innerHeight)-0.5)*-14;if(!pRaf&&!document.hidden&&!window.__aetherWpPaused)pRaf=requestAnimationFrame(pLoop);}},{{passive:true}});}}}})();</script>";
 
         var clockClass = Data.NewTabClockStyle switch
         {
@@ -1276,10 +1294,10 @@ public class SettingsService
         {
             widgets.Add("""
                 <div class="widget">
-                  <div class="w-title">🍅 Pomodoro Odak</div>
+                  <div class="w-title">○ Pomodoro Odak</div>
                   <div id="pomoTime" class="pomo-time">25:00</div>
                   <div class="w-row">
-                    <button type="button" class="w-btn" onclick="pomoToggle()">▶ Başlat / Durdur</button>
+                    <button type="button" class="w-btn" onclick="pomoToggle()">▸ Başlat / Durdur</button>
                     <button type="button" class="w-btn" onclick="pomoReset()">↺</button>
                   </div>
                 </div>
@@ -1290,15 +1308,15 @@ public class SettingsService
             widgets.Add("""
                 <div class="widget" id="ntMediaWidget">
                   <div class="w-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                    <span>🎵 Mini Medya</span>
+                    <span>♪ Mini Medya</span>
                     <span id="ntMediaHost" style="font-size:10.5px;opacity:.78;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px;">Boşta</span>
                   </div>
                   <div id="ntMediaTitle" style="font-size:12px;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:6px 0 9px;min-height:17px;">Arka planda aktif medya yok</div>
                   <div class="w-row" style="gap:5px;justify-content:space-between;flex-wrap:nowrap;">
-                    <button type="button" class="w-btn" style="padding:5px 8px;" title="10 sn Geri" onclick="ntMediaCmd('prev')">⏪</button>
-                    <button type="button" id="ntMediaPlayBtn" class="w-btn" style="flex:1;padding:5px 8px;font-weight:600;" title="Oynat / Duraklat" onclick="ntMediaCmd('toggle')">▶ Oynat</button>
-                    <button type="button" class="w-btn" style="padding:5px 8px;" title="10 sn İleri" onclick="ntMediaCmd('next')">⏩</button>
-                    <button type="button" id="ntMediaMuteBtn" class="w-btn" style="padding:5px 8px;" title="Sesi Aç / Kapat" onclick="ntMediaCmd('mute')">🔇</button>
+                    <button type="button" class="w-btn" style="padding:5px 8px;" title="10 sn Geri" onclick="ntMediaCmd('prev')">«</button>
+                    <button type="button" id="ntMediaPlayBtn" class="w-btn" style="flex:1;padding:5px 8px;font-weight:600;" title="Oynat / Duraklat" onclick="ntMediaCmd('toggle')">▸ Oynat</button>
+                    <button type="button" class="w-btn" style="padding:5px 8px;" title="10 sn İleri" onclick="ntMediaCmd('next')">»</button>
+                    <button type="button" id="ntMediaMuteBtn" class="w-btn" style="padding:5px 8px;" title="Sesi Aç / Kapat" onclick="ntMediaCmd('mute')">×</button>
                     <button type="button" class="w-btn" style="padding:5px 8px;" title="Medya Sekmesine Git" onclick="ntMediaCmd('focus')">↗</button>
                   </div>
                   <script>
@@ -1315,9 +1333,9 @@ public class SettingsService
                         const pb = document.getElementById('ntMediaPlayBtn');
                         const mb = document.getElementById('ntMediaMuteBtn');
                         if (t) t.textContent = title || 'Arka planda aktif medya yok';
-                        if (h) h.textContent = host ? (playing ? ('🔊 ' + host) : (muted ? ('🔇 ' + host) : ('⏸ ' + host))) : 'Boşta';
-                        if (pb) pb.textContent = playing ? '⏸ Duraklat' : '▶ Oynat';
-                        if (mb) mb.textContent = muted ? '🔊' : '🔇';
+                        if (h) h.textContent = host ? (playing ? ('♫ ' + host) : (muted ? ('× ' + host) : ('‖ ' + host))) : 'Boşta';
+                        if (pb) pb.textContent = playing ? '‖ Duraklat' : '▸ Oynat';
+                        if (mb) mb.textContent = muted ? '♫' : '×';
                       };
                       setTimeout(syncMedia, 120);
                       setTimeout(syncMedia, 700);
@@ -1332,7 +1350,7 @@ public class SettingsService
         {
             widgets.Add("""
                 <div class="widget">
-                  <div class="w-title">✅ Hızlı Yapılacaklar</div>
+                  <div class="w-title">✓ Hızlı Yapılacaklar</div>
                   <div class="w-row"><input id="todoIn" class="w-input" placeholder="Görev ekle + Enter..." onkeydown="if(event.key==='Enter')addTodo()"/></div>
                   <div id="todoList" class="todo-list"></div>
                 </div>
@@ -1540,7 +1558,7 @@ public class SettingsService
                           if(!el || isNaN(tgt)){ if(el) el.textContent = 'Geçersiz tarih (YYYY-AA-GG)'; return; }
                           function tick(){
                             const diff = tgt - Date.now();
-                            if(diff <= 0){ el.textContent = '🎉 Süre doldu!'; return; }
+                            if(diff <= 0){ el.textContent = '✦ Süre doldu!'; return; }
                             const d = Math.floor(diff/86400000);
                             const h = Math.floor((diff%86400000)/3600000);
                             const m = Math.floor((diff%3600000)/60000);
@@ -1577,7 +1595,7 @@ public class SettingsService
                 {
                     var srcUrl = (cw.Content ?? "").Trim();
                     var jsSrc = System.Text.Json.JsonSerializer.Serialize(srcUrl);
-                    cwSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;'><span style='font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(srcUrl)}</span><button type='button' class='cw-mini-btn' title='Web adresini değiştir' onclick='cwEditIframeUrl(\"{safeRawId}\", {jsSrc})'>🔗 URL</button></div>");
+                    cwSb.Append($"<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;'><span style='font-size:10.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>{System.Net.WebUtility.HtmlEncode(srcUrl)}</span><button type='button' class='cw-mini-btn' title='Web adresini değiştir' onclick='cwEditIframeUrl(\"{safeRawId}\", {jsSrc})'>↗ URL</button></div>");
                     if (srcUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || srcUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
                     {
                         cwSb.Append($"<iframe src='{System.Net.WebUtility.HtmlEncode(srcUrl)}' style='width:100%;height:{hPx}px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(0,0,0,.25);' sandbox='allow-scripts allow-same-origin allow-forms allow-popups' loading='lazy'></iframe>");
@@ -2191,7 +2209,7 @@ public class SettingsService
     const p = n.parentElement;
     if (!p || p.tagName === 'SCRIPT' || p.tagName === 'STYLE' || p.tagName === 'INPUT' || p.tagName === 'TEXTAREA') continue;
     const t = (n.nodeValue || '').trim();
-    if (t.length < 2 || /^[\d\s:%+\-×•◈✦⚙/]+$/.test(t)) continue;
+    if (t.length < 2 || /^[\d\s:%+\-×•◈✦⌘/]+$/.test(t)) continue;
     nodes.push({ node: n, orig: t });
   }
   const missing = [];

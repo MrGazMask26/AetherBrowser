@@ -198,11 +198,11 @@ input{width:100%;box-sizing:border-box;background:#0b0e17;border:1px solid #3341
 button{width:100%;background:linear-gradient(135deg,#7c3aed,#4f46e5);border:none;color:#fff;padding:12px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer}
 #st{margin-top:8px;font-size:12.5px;color:#34d399;text-align:center}
 </style></head><body>
-<div class="hdr"><div style="font-size:24px">📡</div><div><div style="font-weight:800;font-size:18px">Aether LAN Sekme Paylaşımı</div><span class="badge">Bulutsuz • Yerel Wi-Fi</span></div></div>
-<div class="card"><h3>📲 Bu Cihazdan PC'ye Link / Sekme Gönder</h3>
+<div class="hdr"><div style="font-size:24px">◎</div><div><div style="font-weight:800;font-size:18px">Aether LAN Sekme Paylaşımı</div><span class="badge">Bulutsuz • Yerel Wi-Fi</span></div></div>
+<div class="card"><h3>▯ Bu Cihazdan PC'ye Link / Sekme Gönder</h3>
 <input id="u" type="url" placeholder="https://... veya aranacak metin yazın">
-<button onclick="sendUrl()">🚀 PC'de Yeni Sekmede Aç</button><div id="st"></div></div>
-<div class="card"><h3>💻 PC'deki Açık Sekmeler</h3>
+<button onclick="sendUrl()">→ PC'de Yeni Sekmede Aç</button><div id="st"></div></div>
+<div class="card"><h3>▭ PC'deki Açık Sekmeler</h3>
 """);
         foreach (var t in tabs)
         {
@@ -220,8 +220,8 @@ async function sendUrl(){
     const key = new URLSearchParams(location.search).get('key') || '';
     const response = await fetch('/push?key='+encodeURIComponent(key),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:v})});
     if(!response.ok) throw new Error('HTTP '+response.status);
-    st.textContent = '✅ PC tarayıcısında açıldı!'; document.getElementById('u').value='';
-  } catch(e){ st.textContent = '❌ Gönderilemedi'; }
+    st.textContent = '✓ PC tarayıcısında açıldı!'; document.getElementById('u').value='';
+  } catch(e){ st.textContent = '× Gönderilemedi'; }
 }
 </script></body></html>
 """);

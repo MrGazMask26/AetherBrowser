@@ -10,7 +10,7 @@ namespace AetherV2.UI;
 
 public class TaskManagerRow
 {
-    public string Icon { get; set; } = "🌐";
+    public string Icon { get; set; } = "◎";
     public string Name { get; set; } = "";
     public string Detail { get; set; } = "";
     public string StateText { get; set; } = "";
@@ -71,7 +71,7 @@ public class TaskManagerWindow : Window
         var titleStack = new StackPanel();
         titleStack.Children.Add(new TextBlock
         {
-            Text = "⚡ Aether Görev Yöneticisi",
+            Text = "◈ Aether Görev Yöneticisi",
             FontSize = 18,
             FontWeight = FontWeights.Bold,
             Foreground = Brushes.White
@@ -87,7 +87,7 @@ public class TaskManagerWindow : Window
         DockPanel.SetDock(titleStack, Dock.Left);
         header.Children.Add(titleStack);
 
-        var sleepAllBtn = MakeActionBtn("💤 Tüm Arka Planları Uyut", "#1E293B", "#E2E8F0");
+        var sleepAllBtn = MakeActionBtn("◌ Tüm Arka Planları Uyut", "#1E293B", "#E2E8F0");
         sleepAllBtn.Click += (_, _) => { _sleepAllBg(); RefreshSnapshot(); };
         DockPanel.SetDock(sleepAllBtn, Dock.Right);
         header.Children.Add(sleepAllBtn);
@@ -102,7 +102,7 @@ public class TaskManagerWindow : Window
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 12, 0, 0)
         };
-        var focusBtn = MakeActionBtn("🎯 Sekmeye Git", "#1E293B", "#E2E8F0");
+        var focusBtn = MakeActionBtn("◎ Sekmeye Git", "#1E293B", "#E2E8F0");
         focusBtn.Click += (_, _) =>
         {
             if (_listView?.SelectedItem is TaskManagerRow r && r.Tab != null)
@@ -111,7 +111,7 @@ public class TaskManagerWindow : Window
                 RefreshSnapshot();
             }
         };
-        var sleepBtn = MakeActionBtn("💤 Sekmeyi Uyut", "#312E81", "#E0E7FF");
+        var sleepBtn = MakeActionBtn("◌ Sekmeyi Uyut", "#312E81", "#E0E7FF");
         sleepBtn.Margin = new Thickness(8, 0, 0, 0);
         sleepBtn.Click += (_, _) =>
         {
@@ -245,7 +245,7 @@ public class TaskManagerWindow : Window
                 totalRamMb += mb;
                 newRows.Add(new TaskManagerRow
                 {
-                    Icon = "🚀",
+                    Icon = "→",
                     Name = "Aether v2 Tarayıcı Çekirdeği (WPF)",
                     Detail = $"PID {me.Id}",
                     StateText = "Ana Süreç",
@@ -278,7 +278,7 @@ public class TaskManagerWindow : Window
             totalRamMb += wvTotalMb;
             newRows.Add(new TaskManagerRow
             {
-                Icon = "⚙",
+                Icon = "⌘",
                 Name = $"WebView2 Chromium Motoru ({wvCount} süreç)",
                 Detail = "GPU + Ağ + Renderer",
                 StateText = "Aktif",
@@ -302,8 +302,8 @@ public class TaskManagerWindow : Window
                 else if (t.CurrentUrl.Contains("whatsnew", StringComparison.OrdinalIgnoreCase))
                     host = "aether://whatsnew";
 
-                string state = t.IsSleeping ? "💤 Uyuyor"
-                    : t.IsAudible ? "🔊 Sesli"
+                string state = t.IsSleeping ? "◌ Uyuyor"
+                    : t.IsAudible ? "♫ Sesli"
                     : t == active ? "● Aktif"
                     : "Canlı";
 
@@ -312,7 +312,7 @@ public class TaskManagerWindow : Window
                 double estRam = t.IsSleeping ? 0.5 : (t == active ? estPerLiveTab * 1.15 : estPerLiveTab * 0.9);
                 newRows.Add(new TaskManagerRow
                 {
-                    Icon = t.IsSleeping ? "💤" : (t.IsAudible ? "🔊" : "🌐"),
+                    Icon = t.IsSleeping ? "◌" : (t.IsAudible ? "♫" : "◎"),
                     Name = string.IsNullOrWhiteSpace(t.CurrentTitle) ? host : t.CurrentTitle,
                     Detail = host,
                     StateText = state,

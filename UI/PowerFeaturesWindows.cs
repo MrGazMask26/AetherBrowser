@@ -64,13 +64,13 @@ public class ScreenshotStudioWindow : Window
             return b;
         }
 
-        bar.Children.Add(MkBtn("✏ " + LocalizationService.T("ss.pen"), () => _tool = "pen"));
+        bar.Children.Add(MkBtn("✎ " + LocalizationService.T("ss.pen"), () => _tool = "pen"));
         bar.Children.Add(MkBtn("✦ " + LocalizationService.T("ss.highlight"), () => _tool = "highlight"));
         bar.Children.Add(MkBtn("▢ " + LocalizationService.T("ss.rect"), () => _tool = "rect"));
         bar.Children.Add(MkBtn("✂ " + LocalizationService.T("ss.crop"), () => _tool = "crop"));
         bar.Children.Add(MkBtn("↶ " + LocalizationService.T("ss.undo"), UndoLast));
-        bar.Children.Add(MkBtn("📋 " + LocalizationService.T("ss.copy"), CopyComposite, accent: true));
-        bar.Children.Add(MkBtn("💾 " + LocalizationService.T("ss.save"), () => SaveComposite(pageTitle), accent: true));
+        bar.Children.Add(MkBtn("▤ " + LocalizationService.T("ss.copy"), CopyComposite, accent: true));
+        bar.Children.Add(MkBtn("↓ " + LocalizationService.T("ss.save"), () => SaveComposite(pageTitle), accent: true));
 
         DockPanel.SetDock(bar, Dock.Top);
         root.Children.Add(bar);

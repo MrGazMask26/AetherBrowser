@@ -111,7 +111,7 @@
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="BackBtn" Content="◀" Style="{StaticResource NavIconButton}" ToolTip="Geri (Sağ tık: Geçmiş • Orta tık: Yeni sekmede)"
                             Click="BackBtn_Click" MouseRightButtonUp="BackBtn_RightClick" PreviewMouseDown="BackBtn_MiddleClick"/>
-                    <Button x:Name="ForwardBtn" Content="▶" Style="{StaticResource NavIconButton}" ToolTip="İleri (Sağ tık: Geçmiş • Orta tık: Yeni sekmede)"
+                    <Button x:Name="ForwardBtn" Content="▸" Style="{StaticResource NavIconButton}" ToolTip="İleri (Sağ tık: Geçmiş • Orta tık: Yeni sekmede)"
                             Click="ForwardBtn_Click" MouseRightButtonUp="ForwardBtn_RightClick" PreviewMouseDown="ForwardBtn_MiddleClick"/>
                     <Button x:Name="ReloadBtn" Content="⟳" Style="{StaticResource NavIconButton}" ToolTip="Yenile (F5 • Orta tık: Sekmeyi çoğalt)"
                             Click="ReloadBtn_Click" PreviewMouseDown="ReloadBtn_MiddleClick"/>
@@ -170,7 +170,7 @@
                     <Button x:Name="ShieldsBtn" Content="◈ 0" Style="{StaticResource PillButton}" Margin="0,0,5,0"
                             ToolTip="Aether Kalkanları (Reklam &amp; Pop-up Engelleyici)" Click="ShieldsBtn_Click"/>
                     <StackPanel x:Name="ExtensionsToolbarHost" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,3,0"/>
-                    <Button x:Name="MediaCtrlBtn" Content="⏯" Style="{StaticResource NavIconButton}" Margin="0,0,2,0"
+                    <Button x:Name="MediaCtrlBtn" Content="▸‖" Style="{StaticResource NavIconButton}" Margin="0,0,2,0"
                             ToolTip="Evrensel Medya &amp; Yüzen Video (PiP)" Click="MediaCtrlBtn_Click"/>
                     <Button x:Name="VolumeBtn" Content="◉ %100" Style="{StaticResource PillButton}" Margin="0,0,5,0"
                             ToolTip="Sekme Ses Kontrolü &amp; %300 Maximizer" Click="VolumeBtn_Click"/>
@@ -180,7 +180,7 @@
                             ToolTip="Arka Plan Sekmelerini Uyut (RAM Tasarrufu)" Click="SleepTabsBtn_Click"/>
                     <Button x:Name="SidebarToggleBtn" Content="◨" Style="{StaticResource NavIconButton}" Margin="0,0,2,0"
                             ToolTip="Kenar Çubuğunu Aç / Kapat (Ctrl+Shift+E)" Click="SidebarToggleBtn_Click"/>
-                    <Button x:Name="SettingsBtn" Content="⚙" Style="{StaticResource NavIconButton}"
+                    <Button x:Name="SettingsBtn" Content="⌘" Style="{StaticResource NavIconButton}"
                             ToolTip="Ayarlar &amp; Temalar (Ctrl+,)" Click="SettingsBtn_Click"/>
                     <Button x:Name="VersionBadgeBtn" Style="{StaticResource PillButton}" Margin="5,0,0,0"
                             Padding="8,3" FontSize="11" FontFamily="Consolas"
@@ -305,7 +305,7 @@
                                     FontSize="11.5" Click="SessionRecoveryDismiss_Click"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="🔄" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="↻" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"/>
                             <TextBlock x:Name="SessionRecoveryText" Text="Önceki oturumdaki sekmeler kurtarılsın mı?"
                                        Foreground="#F1F5F9" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         </StackPanel>
@@ -487,7 +487,7 @@
                             </StackPanel>
                         </StackPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="MediaQuickSettingsBtn" Content="⚙" Style="{StaticResource NavIconButton}" Width="26" Height="26" FontSize="12"
+                            <Button x:Name="MediaQuickSettingsBtn" Content="⌘" Style="{StaticResource NavIconButton}" Width="26" Height="26" FontSize="12"
                                     Margin="0,0,3,0" ToolTip="Medya Merkezi Hızlı Özelleştirme" Click="MediaQuickSettingsBtn_Click"/>
                             <Button Content="✕" Style="{StaticResource NavIconButton}" Width="26" Height="26"
                                     ToolTip="Medya Merkezini Kapat" Click="MediaPanelBtn_Click"/>
@@ -522,7 +522,7 @@
                     <!-- Standalone Media Tools Status Bar (yt-dlp + FFmpeg auto-bootstrap) -->
                     <Border DockPanel.Dock="Top" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="8,5" Margin="0,0,0,6">
                         <DockPanel>
-                            <Button x:Name="MediaToolsInstallBtn" DockPanel.Dock="Right" Content="⬇ Araçları Kur" Style="{StaticResource PillButton}" Padding="8,2" FontSize="10.5" Click="InstallMediaTools_Click"
+                            <Button x:Name="MediaToolsInstallBtn" DockPanel.Dock="Right" Content="↓ Araçları Kur" Style="{StaticResource PillButton}" Padding="8,2" FontSize="10.5" Click="InstallMediaTools_Click"
                                     ToolTip="yt-dlp ve FFmpeg araçlarını otomatik indir veya güncelle"/>
                             <TextBlock x:Name="MediaToolsStatusLbl" Text="Medya araçları kontrol ediliyor..." Foreground="#94A3B8" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
@@ -592,7 +592,7 @@
                         </TabItem>
 
                         <!-- TAB 1: PLATFORM VIDEOS (YouTube / Vimeo / Twitch / Social) -->
-                        <TabItem Header="▶ Video">
+                        <TabItem Header="▸ Video">
                             <StackPanel Margin="0,2,0,0">
                                 <Border Background="{DynamicResource CardBrush}" CornerRadius="10" Padding="10" Margin="0,0,0,8">
                                     <StackPanel>
@@ -652,7 +652,7 @@
                                             <Button Grid.Column="2" Content="♪ Sadece Ses" Style="{StaticResource PillButton}" Click="DownloadPageVideoAudio_Click" Padding="10,6"
                                                     ToolTip="Görüntü olmadan seçili ses formatında (MP3/FLAC/M4A/WAV) indir"/>
                                         </Grid>
-                                        <Button Content="🔄 Yerel Dosya Dönüştür (FFmpeg: MP4/MP3/FLAC/GIF...)" Style="{StaticResource PillButton}" Padding="8,5" FontSize="11" Click="ConvertLocalMedia_Click"/>
+                                        <Button Content="↻ Yerel Dosya Dönüştür (FFmpeg: MP4/MP3/FLAC/GIF...)" Style="{StaticResource PillButton}" Padding="8,5" FontSize="11" Click="ConvertLocalMedia_Click"/>
                                     </StackPanel>
                                 </Border>
                                 <Button Content="Video Klasörünü Aç" Style="{StaticResource PillButton}" Click="OpenVideosFolder_Click"/>
@@ -825,7 +825,7 @@
                                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
                                                             <Button Content="{Binding PauseGlyph}" ToolTip="Duraklat / Devam Et" Tag="{Binding}" Click="DownloadItemPause_Click"
                                                                     Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10.5"/>
-                                                            <Button Content="▶" ToolTip="Aether Player ile Oynat / Dosyayı Aç" Tag="{Binding}" Click="DownloadItemOpenFile_Click"
+                                                            <Button Content="▸" ToolTip="Aether Player ile Oynat / Dosyayı Aç" Tag="{Binding}" Click="DownloadItemOpenFile_Click"
                                                                     Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="10.5"/>
                                                             <Button Content="&#xE838;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Klasörde Göster" Tag="{Binding}" Click="DownloadItemOpen_Click"
                                                                     Style="{StaticResource NavIconButton}" Width="22" Height="22" FontSize="11"/>
@@ -993,9 +993,9 @@
                         <Button x:Name="ShieldsUpdateListsBtn" Grid.Column="0" Content="↻ Listeleri Güncelle" Height="29"
                                 Background="{DynamicResource Accent1Brush}" Foreground="White" FontWeight="SemiBold"
                                 BorderThickness="0" Margin="0,0,6,0" Cursor="Hand" Click="ShieldsUpdateLists_Click"/>
-                        <Button x:Name="ShieldsCleanSweepBtn" Grid.Column="1" Content="🧹 Temizle" Height="29" Style="{StaticResource PillButton}"
+                        <Button x:Name="ShieldsCleanSweepBtn" Grid.Column="1" Content="◌ Temizle" Height="29" Style="{StaticResource PillButton}"
                                 Padding="8,0" Margin="0,0,6,0" ToolTip="Çerezler, önbellek ve tarama izlerini hemen temizle" Click="ShieldsCleanSweep_Click"/>
-                        <Button Grid.Column="2" Content="⚙ Ayarlar" Height="29" Style="{StaticResource PillButton}"
+                        <Button Grid.Column="2" Content="⌘ Ayarlar" Height="29" Style="{StaticResource PillButton}"
                                 Padding="10,0" Click="ShieldsOpenSettings_Click"/>
                     </Grid>
                 </StackPanel>

@@ -91,7 +91,7 @@ public static class MediaToolsManager
             var target = Path.Combine(ToolsDir, "yt-dlp.exe");
             var tmp = target + ".downloading";
 
-            onStatus?.Invoke("⬇ yt-dlp indiriliyor...");
+            onStatus?.Invoke("↓ yt-dlp indiriliyor...");
             using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromMinutes(4) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("AetherBrowser/2.38");
 
@@ -145,7 +145,7 @@ public static class MediaToolsManager
             {
                 try
                 {
-                    onStatus?.Invoke("⬇ FFmpeg indiriliyor (~80 MB, tek seferlik)...");
+                    onStatus?.Invoke("↓ FFmpeg indiriliyor (~80 MB, tek seferlik)...");
                     using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
                     if (!resp.IsSuccessStatusCode) continue;
 
@@ -167,13 +167,13 @@ public static class MediaToolsManager
                                 if (pct != lastPct && pct % 10 == 0)
                                 {
                                     lastPct = pct;
-                                    onStatus?.Invoke($"⬇ FFmpeg indiriliyor... %{pct}");
+                                    onStatus?.Invoke($"↓ FFmpeg indiriliyor... %{pct}");
                                 }
                             }
                         }
                     }
 
-                    onStatus?.Invoke("📦 FFmpeg çıkarılıyor...");
+                    onStatus?.Invoke("⬡ FFmpeg çıkarılıyor...");
                     bool extractedFfmpeg = false;
                     using (var zip = ZipFile.OpenRead(zipPath))
                     {

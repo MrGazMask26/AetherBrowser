@@ -22,7 +22,7 @@ public sealed class WatchTogetherWindow : Window
         _service = service;
         _onForceSync = onForceSync;
 
-        Title = "👥 Birlikte İzle (WatchTogether) — Aether Pulse";
+        Title = "◎ Birlikte İzle (WatchTogether) — Aether Pulse";
         Width = 480;
         Height = 335;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -36,7 +36,7 @@ public sealed class WatchTogetherWindow : Window
         var root = new StackPanel { Margin = new Thickness(20) };
         root.Children.Add(new TextBlock
         {
-            Text = "👥 Birlikte İzle (PC ↔ Poco X8 / LAN Senkron)",
+            Text = "◎ Birlikte İzle (PC ↔ Poco X8 / LAN Senkron)",
             FontSize = 15.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)),
@@ -53,7 +53,7 @@ public sealed class WatchTogetherWindow : Window
 
         var hostBtn = new Button
         {
-            Content = "🎬 Oda Kur (Host — Port 47820 + Wi-Fi Medya Yayını)",
+            Content = "▸ Oda Kur (Host — Port 47820 + Wi-Fi Medya Yayını)",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Background = new SolidColorBrush(Color.FromArgb(72, 139, 92, 246)),
             Padding = new Thickness(14, 9, 14, 9),
@@ -95,7 +95,7 @@ public sealed class WatchTogetherWindow : Window
         };
         var joinBtn = new Button
         {
-            Content = "🔗 Odaya Katıl",
+            Content = "↗ Odaya Katıl",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Margin = new Thickness(8, 0, 0, 0),
             Padding = new Thickness(14, 7, 14, 7)
@@ -140,7 +140,7 @@ public sealed class WatchTogetherWindow : Window
 
         var stopBtn = new Button
         {
-            Content = "⏹ Bağlantıyı Kes",
+            Content = "■ Bağlantıyı Kes",
             Style = (Style)Application.Current.Resources["PillBtn"],
             Padding = new Thickness(12, 7, 12, 7),
             Margin = new Thickness(6, 0, 0, 0)

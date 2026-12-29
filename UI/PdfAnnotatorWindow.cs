@@ -51,7 +51,7 @@ public class PdfAnnotatorWindow : Window
 
     public PdfAnnotatorWindow(string? initialPathOrUrl = null)
     {
-        Title = "📑 Aether — PDF Not Alma & Vurgulama Stüdyosu";
+        Title = "▤ Aether — PDF Not Alma & Vurgulama Stüdyosu";
         Width = 1240;
         Height = 840;
         MinWidth = 860;
@@ -75,7 +75,7 @@ public class PdfAnnotatorWindow : Window
         };
         var bar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
-        var openBtn = MakeBtn("📂 PDF Aç", true);
+        var openBtn = MakeBtn("▤ PDF Aç", true);
         openBtn.Click += async (_, _) => await PickAndOpenPdfAsync();
         bar.Children.Add(openBtn);
 
@@ -93,14 +93,14 @@ public class PdfAnnotatorWindow : Window
         };
         bar.Children.Add(_pageStatusLbl);
 
-        var nextBtn = MakeBtn("Sonraki ▶");
+        var nextBtn = MakeBtn("Sonraki ▸");
         nextBtn.Click += async (_, _) => await GoToPageAsync(_pageIndex + 1);
         bar.Children.Add(nextBtn);
 
         bar.Children.Add(MakeSep());
 
         // Highlighters
-        foreach (var (lbl, hex) in new[] { ("🖍 Sarı", "#FACC15"), ("🖍 Yeşil", "#4ADE80"), ("🖍 Pembe", "#F472B6"), ("🖍 Mavi", "#38BDF8") })
+        foreach (var (lbl, hex) in new[] { ("✎ Sarı", "#FACC15"), ("✎ Yeşil", "#4ADE80"), ("✎ Pembe", "#F472B6"), ("✎ Mavi", "#38BDF8") })
         {
             var c = hex;
             var b = MakeBtn(lbl);
@@ -112,7 +112,7 @@ public class PdfAnnotatorWindow : Window
         bar.Children.Add(MakeSep());
 
         // Pens
-        foreach (var (lbl, hex) in new[] { ("🖊 Kırmızı", "#EF4444"), ("🖊 Mavi", "#60A5FA"), ("🖊 Siyah", "#111827") })
+        foreach (var (lbl, hex) in new[] { ("✎ Kırmızı", "#EF4444"), ("✎ Mavi", "#60A5FA"), ("✎ Siyah", "#111827") })
         {
             var c = hex;
             var b = MakeBtn(lbl);
@@ -120,7 +120,7 @@ public class PdfAnnotatorWindow : Window
             bar.Children.Add(b);
         }
 
-        var eraseBtn = MakeBtn("🧹 Silgi");
+        var eraseBtn = MakeBtn("◌ Silgi");
         eraseBtn.Click += (_, _) => _ink.EditingMode = InkCanvasEditingMode.EraseByStroke;
         bar.Children.Add(eraseBtn);
 
@@ -128,25 +128,25 @@ public class PdfAnnotatorWindow : Window
         undoBtn.Click += (_, _) => { if (_ink.Strokes.Count > 0) _ink.Strokes.RemoveAt(_ink.Strokes.Count - 1); };
         bar.Children.Add(undoBtn);
 
-        var clearBtn = MakeBtn("🗑 Temizle");
+        var clearBtn = MakeBtn("× Temizle");
         clearBtn.Click += (_, _) => _ink.Strokes.Clear();
         bar.Children.Add(clearBtn);
 
         bar.Children.Add(MakeSep());
 
-        var zoomOut = MakeBtn("➖");
+        var zoomOut = MakeBtn("−");
         zoomOut.Click += (_, _) => { _zoom = Math.Max(0.5, _zoom - 0.15); ApplyPageScale(); };
         bar.Children.Add(zoomOut);
 
-        var zoomIn = MakeBtn("➕");
+        var zoomIn = MakeBtn("+");
         zoomIn.Click += (_, _) => { _zoom = Math.Min(2.5, _zoom + 0.15); ApplyPageScale(); };
         bar.Children.Add(zoomIn);
 
-        var pngBtn = MakeBtn("🖼 PNG Kaydet");
+        var pngBtn = MakeBtn("▭ PNG Kaydet");
         pngBtn.Click += (_, _) => ExportCurrentPagePng();
         bar.Children.Add(pngBtn);
 
-        var mdBtn = MakeBtn("📄 Notları .MD Kaydet");
+        var mdBtn = MakeBtn("▫ Notları .MD Kaydet");
         mdBtn.Click += (_, _) => ExportNotesMarkdown();
         bar.Children.Add(mdBtn);
 
@@ -203,7 +203,7 @@ public class PdfAnnotatorWindow : Window
 
         var noteHdr = new TextBlock
         {
-            Text = "📝 Sayfa Notları & Alıntılar",
+            Text = "✎ Sayfa Notları & Alıntılar",
             FontWeight = FontWeights.SemiBold,
             FontSize = 12,
             Foreground = MakeBrush("#94A3B8"),
@@ -226,7 +226,7 @@ public class PdfAnnotatorWindow : Window
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 6)
         };
-        var addNoteBtn = MakeBtn("➕ Bu Sayfaya Not Ekle", true);
+        var addNoteBtn = MakeBtn("+ Bu Sayfaya Not Ekle", true);
         addNoteBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
         addNoteBtn.Margin = new Thickness(0);
         addNoteBtn.Click += (_, _) => AddStickyNote();
@@ -337,7 +337,7 @@ public class PdfAnnotatorWindow : Window
             Directory.CreateDirectory(_notesDir);
 
             LoadAnnotationsFromDisk();
-            _fileTitleLbl.Text = $"📑 {Path.GetFileName(localPath)}";
+            _fileTitleLbl.Text = $"▤ {Path.GetFileName(localPath)}";
             _pageIndex = 0;
             await GoToPageAsync(0);
             RebuildNotesList();

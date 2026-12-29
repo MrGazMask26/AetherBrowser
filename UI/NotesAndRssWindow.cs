@@ -70,7 +70,7 @@ public sealed class NotesAndRssWindow : Window
         _notesPath = Path.Combine(App.Settings.ProfileDir, "quick_notes.json");
         _feedsPath = Path.Combine(App.Settings.ProfileDir, "rss_feeds.json");
 
-        Title = "📝 Hızlı Notlar & 📰 RSS Okuyucu — Aether Browser";
+        Title = "✎ Hızlı Notlar & ▤ RSS Okuyucu — Aether Browser";
         Owner = owner;
         Width = 860;
         Height = 590;
@@ -88,9 +88,9 @@ public sealed class NotesAndRssWindow : Window
 
         // Top Segmented Tab Bar
         var topBar = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 12), MaxWidth = 360, HorizontalAlignment = HorizontalAlignment.Left };
-        _tabNotesBtn = MakeBtn("📝 Hızlı Notlar", () => SwitchTab(false));
+        _tabNotesBtn = MakeBtn("✎ Hızlı Notlar", () => SwitchTab(false));
         _tabNotesBtn.Margin = new Thickness(0, 0, 6, 0);
-        _tabRssBtn = MakeBtn("📰 RSS Akışı", () => SwitchTab(true));
+        _tabRssBtn = MakeBtn("▤ RSS Akışı", () => SwitchTab(true));
         topBar.Children.Add(_tabNotesBtn);
         topBar.Children.Add(_tabRssBtn);
         DockPanel.SetDock(topBar, Dock.Top);
@@ -108,9 +108,9 @@ public sealed class NotesAndRssWindow : Window
         var noteActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         var newNoteBtn = MakeBtn("+ Yeni Not", CreateNewNote);
         newNoteBtn.Margin = new Thickness(0, 0, 6, 4);
-        var delNoteBtn = MakeBtn("🗑 Sil", DeleteSelectedNote);
+        var delNoteBtn = MakeBtn("× Sil", DeleteSelectedNote);
         delNoteBtn.Margin = new Thickness(0, 0, 6, 4);
-        var expNoteBtn = MakeBtn("📤 .md", ExportNotesMarkdown);
+        var expNoteBtn = MakeBtn("↑ .md", ExportNotesMarkdown);
         noteActions.Children.Add(newNoteBtn);
         noteActions.Children.Add(delNoteBtn);
         noteActions.Children.Add(expNoteBtn);
@@ -158,7 +158,7 @@ public sealed class NotesAndRssWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        var openSrcBtn = MakeBtn("🔗 Kaynağa Git", () =>
+        var openSrcBtn = MakeBtn("↗ Kaynağa Git", () =>
         {
             if (!string.IsNullOrWhiteSpace(_selectedNote?.SourceUrl) && _selectedNote.SourceUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                 _openUrl(_selectedNote.SourceUrl);
@@ -317,7 +317,7 @@ public sealed class NotesAndRssWindow : Window
         foreach (var n in _notes.OrderByDescending(x => x.UpdatedUtc))
         {
             var title = string.IsNullOrWhiteSpace(n.Title) ? "(Adsız Not)" : n.Title;
-            _notesList.Items.Add(new ListBoxItem { Content = $"📝 {title}", Tag = n, Padding = new Thickness(6, 5, 6, 5) });
+            _notesList.Items.Add(new ListBoxItem { Content = $"✎ {title}", Tag = n, Padding = new Thickness(6, 5, 6, 5) });
         }
         if (_selectedNote == null && _notes.Count > 0)
             LoadNoteIntoEditor(_notes.OrderByDescending(x => x.UpdatedUtc).First());
@@ -348,7 +348,7 @@ public sealed class NotesAndRssWindow : Window
         {
             _noteTitleBox.Text = rec.Title;
             _noteBodyBox.Text = rec.Content;
-            _noteUrlLbl.Text = string.IsNullOrWhiteSpace(rec.SourceUrl) ? "Kaynak bağlantısı yok" : $"🔗 {rec.SourceUrl}";
+            _noteUrlLbl.Text = string.IsNullOrWhiteSpace(rec.SourceUrl) ? "Kaynak bağlantısı yok" : $"↗ {rec.SourceUrl}";
         }
         finally { _suppressNoteEdit = false; }
     }
@@ -398,7 +398,7 @@ public sealed class NotesAndRssWindow : Window
         var url = (_feedUrlBox.Text ?? "").Trim();
         if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))
         {
-            _rssStatusTb.Text = "⚠ Geçerli bir HTTP/HTTPS RSS veya Atom URL'si girin.";
+            _rssStatusTb.Text = "! Geçerli bir HTTP/HTTPS RSS veya Atom URL'si girin.";
             return;
         }
         _feedUrlBox.Text = "";
@@ -431,7 +431,7 @@ public sealed class NotesAndRssWindow : Window
     {
         _feedsList.Items.Clear();
         foreach (var f in _feeds)
-            _feedsList.Items.Add(new ListBoxItem { Content = $"📰 {f.Title}", Tag = f, Padding = new Thickness(6, 5, 6, 5) });
+            _feedsList.Items.Add(new ListBoxItem { Content = $"▤ {f.Title}", Tag = f, Padding = new Thickness(6, 5, 6, 5) });
     }
 
     private async Task LoadFeedArticlesAsync(RssFeedRecord feed)
@@ -459,7 +459,7 @@ public sealed class NotesAndRssWindow : Window
         }
         catch (Exception ex)
         {
-            _rssStatusTb.Text = $"⚠ RSS okunamadı: {ex.Message}";
+            _rssStatusTb.Text = $"! RSS okunamadı: {ex.Message}";
         }
     }
 

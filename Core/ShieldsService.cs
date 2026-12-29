@@ -619,7 +619,7 @@ public static class ShieldsService
 
         var summary = failed == 0
             ? $"✓ {succeeded}/{FilterLists.Count} liste güncellendi — {TotalRulesCount:N0} aktif kural"
-            : $"⚠ {succeeded} liste güncellendi, {failed} başarısız — {TotalRulesCount:N0} aktif kural";
+            : $"! {succeeded} liste güncellendi, {failed} başarısız — {TotalRulesCount:N0} aktif kural";
         onProgress?.Invoke(summary);
         return new FilterSyncReport(succeeded, failed, TotalRulesCount, summary);
     }

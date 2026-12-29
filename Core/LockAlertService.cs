@@ -95,8 +95,8 @@ public static class LockAlertService
         string user = Environment.UserName;
 
         string subject = isTest
-            ? "🔒 Aether Tarayıcı Kilidi — Test Güvenlik Uyarısı"
-            : $"⚠ Aether Güvenlik Uyarısı: {attemptCount} Hatalı Kilit Denemesi!";
+            ? "● Aether Tarayıcı Kilidi — Test Güvenlik Uyarısı"
+            : $"! Aether Güvenlik Uyarısı: {attemptCount} Hatalı Kilit Denemesi!";
 
         string body = isTest
             ? $"Aether v2 Tarayıcı Kilidi uyarı sistemi başarıyla doğrulandı.\nBilgisayar: {host} ({user})\nTarih: {now}"

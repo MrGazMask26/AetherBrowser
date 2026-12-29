@@ -323,8 +323,8 @@ public static class PowerSuiteService
                     b.onclick=fn; return b;
                 };
                 const status=document.createElement('span'); status.style.cssText='min-width:74px;text-align:center;';
-                const updatePlay=()=>{status.textContent=vid.paused?'Durduruldu':'Oynatılıyor'; play.textContent=vid.paused?'▶':'⏸';};
-                const play=mkBtn('⏸',()=>{if(vid.paused)vid.play().catch(()=>status.textContent='Oynatma engellendi');else vid.pause();});
+                const updatePlay=()=>{status.textContent=vid.paused?'Durduruldu':'Oynatılıyor'; play.textContent=vid.paused?'▸':'‖';};
+                const play=mkBtn('‖',()=>{if(vid.paused)vid.play().catch(()=>status.textContent='Oynatma engellendi');else vid.pause();});
                 bar.append(play,mkBtn('−10 sn',()=>vid.currentTime=Math.max(0,(vid.currentTime||0)-10)),mkBtn('+10 sn',()=>{if(Number.isFinite(vid.duration))vid.currentTime=Math.min(vid.duration,vid.currentTime+10);}),status);
                 const seek=document.createElement('input'); seek.type='range'; seek.min='0'; seek.max='1000'; seek.value='0'; seek.title='Videoda ilerle'; seek.style.cssText='width:clamp(90px,16vw,190px);accent-color:#38bdf8;';
                 seek.oninput=()=>{if(Number.isFinite(vid.duration)&&vid.duration>0)vid.currentTime=Number(seek.value)/1000*vid.duration;};
@@ -635,18 +635,18 @@ public static class PowerSuiteService
                 }
 
                 const bar = el('div', { id: '__aether_maps_bar' });
-                const snapBtn = el('button', { className: 'primary', id: '__am_snap_btn', title: 'Harita / Street View arayüzünü gizleyip temiz PNG çeker ve panoya kopyalar' }, '📸 Temiz Çek');
+                const snapBtn = el('button', { className: 'primary', id: '__am_snap_btn', title: 'Harita / Street View arayüzünü gizleyip temiz PNG çeker ve panoya kopyalar' }, '◎ Temiz Çek');
                 const editBtn = el('button', { id: '__am_edit_btn', title: 'Temiz fotoğraf çekip Aether Çizim Stüdyosu içinde açar' }, '✦ Düzenle');
-                const galBtn = el('button', { id: '__am_gal_btn', title: 'Mekan fotoğraflarını orijinal tam çözünürlükte (=s0 HD) listeler ve indirir' }, '🖼 HD Galeri');
+                const galBtn = el('button', { id: '__am_gal_btn', title: 'Mekan fotoğraflarını orijinal tam çözünürlükte (=s0 HD) listeler ve indirir' }, '▭ HD Galeri');
                 const hideBtn = el('button', { className: 'mini', id: '__am_hide_btn', title: 'Çubuğu küçült' }, '✕');
                 bar.append(snapBtn, editBtn, galBtn, hideBtn);
 
                 const drawer = el('div', { id: '__aether_maps_drawer' });
                 const hdr = el('div', { className: '__am_hdr' });
-                const titleEl = el('div', { id: '__am_title', style: 'font-size:13px;font-weight:700;' }, '🖼 Google Maps Orijinal HD Görseller');
+                const titleEl = el('div', { id: '__am_title', style: 'font-size:13px;font-weight:700;' }, '▭ Google Maps Orijinal HD Görseller');
                 const hdrBtns = el('div', { style: 'display:flex;gap:6px;' });
                 const refreshBtn = el('button', { style: 'border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.08);color:#fff;border-radius:8px;padding:5px 10px;font-size:11.5px;cursor:pointer;' }, '↻ Yenile');
-                const dlAllBtn = el('button', { style: 'border:none;background:#6366f1;color:#fff;border-radius:8px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer;' }, '⬇ Tümünü İndir (HD)');
+                const dlAllBtn = el('button', { style: 'border:none;background:#6366f1;color:#fff;border-radius:8px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer;' }, '↓ Tümünü İndir (HD)');
                 const closeDrawerBtn = el('button', { style: 'border:1px solid rgba(255,255,255,.15);background:transparent;color:#cbd5e1;border-radius:8px;padding:5px 9px;font-size:11.5px;cursor:pointer;' }, '✕');
                 hdrBtns.append(refreshBtn, dlAllBtn, closeDrawerBtn);
                 hdr.append(titleEl, hdrBtns);
@@ -660,8 +660,8 @@ public static class PowerSuiteService
                 let currentPhotos = [];
                 function renderGallery() {
                     currentPhotos = collectHdPhotos();
-                    titleEl.textContent = `🖼 ${getPlaceName()} — ${currentPhotos.length} Orijinal HD Fotoğraf`;
-                    dlAllBtn.textContent = `⬇ Tümünü İndir (${currentPhotos.length})`;
+                    titleEl.textContent = `▭ ${getPlaceName()} — ${currentPhotos.length} Orijinal HD Fotoğraf`;
+                    dlAllBtn.textContent = `↓ Tümünü İndir (${currentPhotos.length})`;
                     dlAllBtn.style.display = currentPhotos.length > 0 ? '' : 'none';
                     while (grid.firstChild) grid.removeChild(grid.firstChild);
 
@@ -675,7 +675,7 @@ public static class PowerSuiteService
                         const card = el('div', { className: '__am_card' });
                         const badge = el('span', { className: '__am_badge' }, `HD #${idx + 1}`);
                         const img = el('img', { src: p.thumb, loading: 'lazy' });
-                        const dlBtn = el('button', { className: '__am_dl' }, '⬇ Orijinal HD İndir');
+                        const dlBtn = el('button', { className: '__am_dl' }, '↓ Orijinal HD İndir');
                         dlBtn.onclick = () => sendMsg({ type: 'maps_download_hd', place: getPlaceName(), urls: [p.hd] });
                         card.append(badge, img, dlBtn);
                         grid.appendChild(card);
@@ -706,7 +706,7 @@ public static class PowerSuiteService
                     snapBtn.style.display = collapsed ? 'none' : '';
                     editBtn.style.display = collapsed ? 'none' : '';
                     galBtn.style.display = collapsed ? 'none' : '';
-                    hideBtn.textContent = collapsed ? '📸' : '✕';
+                    hideBtn.textContent = collapsed ? '◎' : '✕';
                     hideBtn.title = collapsed ? 'Aether Maps Fotoğraf Çubuğunu Aç' : 'Çubuğu küçült';
                 };
             }

@@ -28,7 +28,7 @@ public sealed class OpdsCatalogWindow : Window
     public OpdsCatalogWindow(Window owner, Action<string> onBookDownloaded)
     {
         _onBookDownloaded = onBookDownloaded;
-        Title = "🌐 OPDS Katalog & Sunucu Tarayıcı — Aether Folio";
+        Title = "◎ OPDS Katalog & Sunucu Tarayıcı — Aether Folio";
         Owner = owner;
         Width = 680;
         Height = 560;
@@ -44,9 +44,9 @@ public sealed class OpdsCatalogWindow : Window
 
         // Preset Catalog Chips
         var presets = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        presets.Children.Add(MakeChip("📚 Standard Ebooks", "https://standardebooks.org/feeds/opds"));
-        presets.Children.Add(MakeChip("🏛 Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/"));
-        presets.Children.Add(MakeChip("🏠 Yerel Calibre (8080)", "http://127.0.0.1:8080/opds"));
+        presets.Children.Add(MakeChip("▤ Standard Ebooks", "https://standardebooks.org/feeds/opds"));
+        presets.Children.Add(MakeChip("⟐ Project Gutenberg", "https://m.gutenberg.org/ebooks.opds/"));
+        presets.Children.Add(MakeChip("⌂ Yerel Calibre (8080)", "http://127.0.0.1:8080/opds"));
         DockPanel.SetDock(presets, Dock.Top);
         outer.Children.Add(presets);
 
@@ -129,7 +129,7 @@ public sealed class OpdsCatalogWindow : Window
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var baseUri))
         {
-            _statusTb.Text = "⚠ Geçerli bir HTTP/HTTPS OPDS adresi girin.";
+            _statusTb.Text = "! Geçerli bir HTTP/HTTPS OPDS adresi girin.";
             return;
         }
         if (pushHistory && !string.IsNullOrEmpty(_currentFeedUrl) && !_currentFeedUrl.Equals(url, StringComparison.OrdinalIgnoreCase))
@@ -180,7 +180,7 @@ public sealed class OpdsCatalogWindow : Window
             foreach (var it in items)
             {
                 var row = new DockPanel { Margin = new Thickness(4, 4, 4, 4) };
-                var actBtn = MakeBtn(it.AcquisitionUrl != null ? "⬇ İndir & Oku" : "📂 Aç", () => HandleItemAction(it));
+                var actBtn = MakeBtn(it.AcquisitionUrl != null ? "↓ İndir & Oku" : "▤ Aç", () => HandleItemAction(it));
                 actBtn.Margin = new Thickness(10, 0, 0, 0);
                 DockPanel.SetDock(actBtn, Dock.Right);
                 row.Children.Add(actBtn);
@@ -188,7 +188,7 @@ public sealed class OpdsCatalogWindow : Window
                 var meta = new StackPanel();
                 meta.Children.Add(new TextBlock
                 {
-                    Text = (it.AcquisitionUrl != null ? "📖 " : "📁 ") + it.Title,
+                    Text = (it.AcquisitionUrl != null ? "▤ " : "▤ ") + it.Title,
                     FontSize = 12.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = MakeBrush("#EFE9E0"),
@@ -211,7 +211,7 @@ public sealed class OpdsCatalogWindow : Window
         }
         catch (Exception ex)
         {
-            _statusTb.Text = $"⚠ OPDS yüklenemedi: {ex.Message}";
+            _statusTb.Text = $"! OPDS yüklenemedi: {ex.Message}";
         }
     }
 
@@ -226,7 +226,7 @@ public sealed class OpdsCatalogWindow : Window
     private async Task DownloadAndOpenBookAsync(OpdsItem item)
     {
         if (string.IsNullOrEmpty(item.AcquisitionUrl)) return;
-        _statusTb.Text = $"⬇ İndiriliyor: {item.Title}...";
+        _statusTb.Text = $"↓ İndiriliyor: {item.Title}...";
         try
         {
             var docsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AetherFolio", "OPDS");
@@ -250,7 +250,7 @@ public sealed class OpdsCatalogWindow : Window
         }
         catch (Exception ex)
         {
-            _statusTb.Text = $"⚠ İndirme hatası: {ex.Message}";
+            _statusTb.Text = $"! İndirme hatası: {ex.Message}";
         }
     }
 

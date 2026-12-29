@@ -60,15 +60,23 @@ public partial class MainWindow
             {
                 var m = mode;
                 bool isActive = m.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase);
+                var tags = new List<string>();
+                if (m.EcoMode) tags.Add("Eko");
+                if (m.FocusBlockerEnabled) tags.Add("Odak");
+                if (m.ForceDarkMode) tags.Add("Karanlık");
+                if (m.SleepOtherWorkspaces) tags.Add("RAM");
+                if ((m.AutoOpenUrls?.Count ?? 0) > 0) tags.Add($"+{m.AutoOpenUrls!.Count} URL");
+                string suffix = tags.Count > 0 ? $"  ({string.Join(" · ", tags)})" : "";
                 var mi = new MenuItem
                 {
-                    Header = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)}",
+                    Header = $"{m.Icon} {LocalizationService.TranslateBuiltInName(m.Name)}{suffix}",
+                    ToolTip = string.IsNullOrWhiteSpace(m.Description) ? null : m.Description,
                     IsCheckable = true,
                     IsChecked = isActive
                 };
                 mi.Click += (_, _) =>
                 {
-                    if (isActive) DeactivateBrowserMode();
+                    if (isActive) DeactivateBrowserMode(restoreSnapshot: true);
                     else ApplyBrowserMode(m.Id);
                 };
                 menu.Items.Add(mi);
@@ -78,8 +86,12 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(activeId))
         {
             menu.Items.Add(new Separator());
-            var mOff = new MenuItem { Header = "✕ Aktif Modu Kapat (Temayı Koru)" };
-            mOff.Click += (_, _) => DeactivateBrowserMode();
+            var mRestore = new MenuItem { Header = "↺ Aktif Modu Kapat (Önceki Duruma Dön)" };
+            mRestore.Click += (_, _) => DeactivateBrowserMode(restoreSnapshot: true);
+            menu.Items.Add(mRestore);
+
+            var mOff = new MenuItem { Header = "× Aktif Modu Kapat (Temayı Koru)" };
+            mOff.Click += (_, _) => DeactivateBrowserMode(restoreSnapshot: false);
             menu.Items.Add(mOff);
         }
 
@@ -96,25 +108,48 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    public void DeactivateBrowserMode()
+    public void DeactivateBrowserMode(bool restoreSnapshot = false)
     {
         var d = App.Settings.Data;
         if (string.IsNullOrWhiteSpace(d.ActiveBrowserModeId)) return;
         d.ActiveBrowserModeId = "";
         _focusAllowedHosts.Clear();
+
+        if (restoreSnapshot && d.SavedNormalMode != null)
+        {
+            var s = d.SavedNormalMode;
+            if (SettingsService.ThemeExists(s.Theme)) d.Theme = s.Theme;
+            d.ShowBookmarksBar = s.ShowBookmarksBar;
+            d.ShowSidebarRail = s.ShowSidebarRail;
+            d.CompactMode = s.CompactMode;
+            d.SoundPack = s.SoundPack;
+            d.EcoMode = s.EcoMode;
+            d.ForceDarkModeGlobal = s.ForceDarkModeGlobal;
+            if (!string.IsNullOrWhiteSpace(s.WorkspaceId) && d.Workspaces.Any(w => w.Id == s.WorkspaceId))
+                SwitchWorkspace(s.WorkspaceId);
+            d.SavedNormalMode = null;
+            App.ApplyTheme(d.Theme);
+        }
+
         App.Settings.Save();
         App.Settings.WriteSpeedDialHtml();
 
         foreach (var w in App.OpenWindows)
         {
+            w._compactModeActive = d.CompactMode;
+            w.BookmarksBarBorder.Visibility = (!d.CompactMode && d.ShowBookmarksBar) ? Visibility.Visible : Visibility.Collapsed;
+            w.SidebarRail.Visibility = (!d.CompactMode && d.ShowSidebarRail) ? Visibility.Visible : Visibility.Collapsed;
+            w.RootGrid.RowDefinitions[1].Height = new GridLength(d.CompactMode ? 36 : 44);
+            foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(d.EcoMode || (t != w.ActiveTab && !t.IsAudible));
             w.ApplyEffectiveThemeForActiveTab(force: true);
             w.UpdateModeButton();
+            w.RebuildTabStrips();
             w.RefreshOpenNewTabs();
             w.CheckFocusBlockerForTab(w.ActiveTab);
         }
 
-        ShowQuickToast("Aktif mod kapatıldı — mevcut teman korundu.");
-        App.ActivityLog.Log("MODE", "INFO", "Aktif tarayıcı modu kapatıldı (tema korundu).");
+        ShowQuickToast(restoreSnapshot ? "↺ Mod kapatıldı — önceki tarayıcı durumuna dönüldü." : "Aktif mod kapatıldı — mevcut teman korundu.");
+        App.ActivityLog.Log("MODE", "INFO", restoreSnapshot ? "Tarayıcı modu kapatıldı ve önceki duruma dönüldü." : "Aktif tarayıcı modu kapatıldı (tema korundu).");
     }
 
     public void ResetToDefaultSettings()
@@ -164,6 +199,22 @@ public partial class MainWindow
         var target = d.BrowserModes.FirstOrDefault(m => m.Id.Equals(modeId, StringComparison.OrdinalIgnoreCase));
         if (target == null) return;
 
+        // Snapshot normal settings before entering a mode for the first time
+        if (string.IsNullOrWhiteSpace(d.ActiveBrowserModeId))
+        {
+            d.SavedNormalMode = new NormalModeSnapshot
+            {
+                Theme = d.Theme,
+                ShowBookmarksBar = d.ShowBookmarksBar,
+                ShowSidebarRail = d.ShowSidebarRail,
+                CompactMode = d.CompactMode,
+                SoundPack = d.SoundPack,
+                EcoMode = d.EcoMode,
+                ForceDarkModeGlobal = d.ForceDarkModeGlobal,
+                WorkspaceId = _activeWorkspaceId
+            };
+        }
+
         d.ActiveBrowserModeId = target.Id;
         _focusAllowedHosts.Clear();
 
@@ -171,10 +222,12 @@ public partial class MainWindow
             d.Theme = target.Theme;
 
         d.ShowBookmarksBar = target.ShowBookmarksBar;
+        d.ShowSidebarRail = !target.HideSidebarRail;
         d.CompactMode = target.CompactMode;
         if (target.MuteUiSounds) d.SoundPack = "off";
         else if (d.SoundPack == "off") d.SoundPack = "cyber";
         d.EcoMode = target.EcoMode;
+        if (target.ForceDarkMode) d.ForceDarkModeGlobal = true;
 
         if (!string.IsNullOrWhiteSpace(target.TargetWorkspaceId) && d.Workspaces.Any(w => w.Id == target.TargetWorkspaceId))
             SwitchWorkspace(target.TargetWorkspaceId);
@@ -189,12 +242,32 @@ public partial class MainWindow
             w.BookmarksBarBorder.Visibility = (!d.CompactMode && d.ShowBookmarksBar) ? Visibility.Visible : Visibility.Collapsed;
             w.SidebarRail.Visibility = (!d.CompactMode && d.ShowSidebarRail) ? Visibility.Visible : Visibility.Collapsed;
             w.RootGrid.RowDefinitions[1].Height = new GridLength(d.CompactMode ? 36 : 44);
-            foreach (var t in w._tabs) t.ApplyMemoryTargetLevel(d.EcoMode || (t != w.ActiveTab && !t.IsAudible));
+            foreach (var t in w._tabs)
+            {
+                t.ApplyMemoryTargetLevel(d.EcoMode || (t != w.ActiveTab && !t.IsAudible));
+                if (target.MuteAllTabs && !t.IsMuted) t.SetVolume(t.VolumePercent, true);
+                if (target.SleepOtherWorkspaces && t.WorkspaceId != w._activeWorkspaceId && !t.IsPinned && !t.IsSleeping)
+                    t.SleepTab();
+            }
             w.ApplyEffectiveThemeForActiveTab(force: true);
             w.UpdateModeButton();
             w.RebuildTabStrips();
             w.RefreshOpenNewTabs();
             w.CheckFocusBlockerForTab(w.ActiveTab);
+        }
+
+        // Auto-open mode startup URLs (only if not already open in the active workspace)
+        if (target.AutoOpenUrls != null && target.AutoOpenUrls.Count > 0)
+        {
+            foreach (var rawUrl in target.AutoOpenUrls)
+            {
+                var u = (rawUrl ?? "").Trim();
+                if (string.IsNullOrWhiteSpace(u)) continue;
+                if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    u = "https://" + u;
+                bool alreadyOpen = _tabs.Any(t => t.WorkspaceId == _activeWorkspaceId && t.CurrentUrl.Contains(u.Replace("https://", "").Replace("http://", "").TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+                if (!alreadyOpen) AddNewTab(u, switchTo: false);
+            }
         }
 
         ShowQuickToast($"{target.Icon} {LocalizationService.TranslateBuiltInName(target.Name)}");
@@ -1378,7 +1451,7 @@ public partial class MainWindow
             var toggleActiveBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["PillButton"],
-                Content = isActive ? "✕ Modu Kapat" : "▶ Aktif Et",
+                Content = isActive ? "✕ Modu Kapat" : "▸ Aktif Et",
                 Height = 32,
                 Padding = new Thickness(14, 0, 14, 0),
                 Background = isActive ? (Brush)Application.Current.Resources["CardBrush"] : SafeBrush(previewTheme.Accent1),
@@ -1442,7 +1515,7 @@ public partial class MainWindow
 
             // Quick icon chips
             var chipWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-            foreach (var ic in new[] { "◈", "⟐", "❖", "✧", "🌙", "⚡", "🎯", "🎨", "🎧", "🛡" })
+            foreach (var ic in new[] { "◈", "⟐", "❖", "✧", "☾", "◈", "◎", "◈", "♫", "◈" })
             {
                 var glyph = ic;
                 var chip = new Button
@@ -1519,17 +1592,25 @@ public partial class MainWindow
             };
             var chkNoLiveBg = MakeChk("Canlı Duvar Kağıdını Gizle (Sade / Ofis Arka Planı)", m.DisableLiveWallpaper);
             var chkBm = MakeChk("Yer İmleri Çubuğunu Göster", m.ShowBookmarksBar);
+            var chkHideRail = MakeChk("Kenar Çubuğunu (Sidebar) Gizle", m.HideSidebarRail);
             var chkCompact = MakeChk("Kompakt Modu Aç (Üst Araç Çubuğunu Daralt)", m.CompactMode);
             var chkMuteUi = MakeChk("Arayüz Seslerini Sustur", m.MuteUiSounds);
+            var chkMuteTabs = MakeChk("Moda Geçince Tüm Sekmeleri Sustur", m.MuteAllTabs);
             var chkEco = MakeChk("Eko / Düşük RAM ve GPU Modunu Aç (Oyunlar için)", m.EcoMode);
+            var chkSleepWs = MakeChk("Diğer Çalışma Alanlarındaki Sekmeleri Otomatik Uyut (RAM Tasarrufu)", m.SleepOtherWorkspaces);
+            var chkForceDark = MakeChk("Tüm Web Sitelerinde Karanlık Modu Zorla (Gece Okuma)", m.ForceDarkMode);
             behPanel.Children.Add(chkNoLiveBg);
             behPanel.Children.Add(chkBm);
+            behPanel.Children.Add(chkHideRail);
             behPanel.Children.Add(chkCompact);
             behPanel.Children.Add(chkMuteUi);
+            behPanel.Children.Add(chkMuteTabs);
             behPanel.Children.Add(chkEco);
+            behPanel.Children.Add(chkSleepWs);
+            behPanel.Children.Add(chkForceDark);
             editorPanel.Children.Add(MakeCard("DAVRANIŞ & PERFORMANS", behPanel));
 
-            // Card 3: Focus Protection
+            // Card 3: Focus Protection & Auto-Open URLs
             var focPanel = new StackPanel();
             var chkFocus = MakeChk("Odak Korumasını Aç (Dikkat Dağıtıcı Site Uyarısı)", m.FocusBlockerEnabled);
             focPanel.Children.Add(chkFocus);
@@ -1540,7 +1621,14 @@ public partial class MainWindow
                 Height = 34, Padding = new Thickness(10, 0, 10, 0), FontSize = 12.5
             };
             focPanel.Children.Add(MakeInputBox(domainsBox));
-            editorPanel.Children.Add(MakeCard("ODAK KORUMASI", focPanel));
+            focPanel.Children.Add(new TextBlock { Text = "Moda Geçince Otomatik Açılacak Siteler (virgülle ayırın, örn: mail.google.com, github.com)", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 10, 0, 4) });
+            var autoOpenBox = new TextBox
+            {
+                Text = string.Join(", ", m.AutoOpenUrls ?? []),
+                Height = 34, Padding = new Thickness(10, 0, 10, 0), FontSize = 12.5
+            };
+            focPanel.Children.Add(MakeInputBox(autoOpenBox));
+            editorPanel.Children.Add(MakeCard("ODAK KORUMASI & OTOMATİK SİTELER", focPanel));
 
             // Action Bar
             var actionRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8) };
@@ -1561,14 +1649,24 @@ public partial class MainWindow
                 m.TargetWorkspaceId = (wsCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
                 m.DisableLiveWallpaper = chkNoLiveBg.IsChecked == true;
                 m.ShowBookmarksBar = chkBm.IsChecked == true;
+                m.HideSidebarRail = chkHideRail.IsChecked == true;
                 m.CompactMode = chkCompact.IsChecked == true;
                 m.MuteUiSounds = chkMuteUi.IsChecked == true;
+                m.MuteAllTabs = chkMuteTabs.IsChecked == true;
                 m.EcoMode = chkEco.IsChecked == true;
+                m.SleepOtherWorkspaces = chkSleepWs.IsChecked == true;
+                m.ForceDarkMode = chkForceDark.IsChecked == true;
                 m.FocusBlockerEnabled = chkFocus.IsChecked == true;
                 m.FocusBlockDomains = domainsBox.Text
                     .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries)
                     .Select(s => s.Trim().ToLowerInvariant())
                     .Distinct()
+                    .ToList();
+                m.AutoOpenUrls = autoOpenBox.Text
+                    .Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim())
+                    .Where(s => s.Length >= 3)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
                 App.Settings.Save();
                 ApplyBrowserMode(m.Id);
@@ -1592,12 +1690,17 @@ public partial class MainWindow
                     Theme = m.Theme,
                     DisableLiveWallpaper = m.DisableLiveWallpaper,
                     ShowBookmarksBar = m.ShowBookmarksBar,
+                    HideSidebarRail = m.HideSidebarRail,
                     CompactMode = m.CompactMode,
                     MuteUiSounds = m.MuteUiSounds,
+                    MuteAllTabs = m.MuteAllTabs,
                     EcoMode = m.EcoMode,
+                    SleepOtherWorkspaces = m.SleepOtherWorkspaces,
+                    ForceDarkMode = m.ForceDarkMode,
                     TargetWorkspaceId = m.TargetWorkspaceId,
                     FocusBlockerEnabled = m.FocusBlockerEnabled,
                     FocusBlockDomains = [.. (m.FocusBlockDomains ?? [])],
+                    AutoOpenUrls = [.. (m.AutoOpenUrls ?? [])],
                     IsBuiltIn = false
                 };
                 App.Settings.Data.BrowserModes.Add(copy);
@@ -1611,7 +1714,7 @@ public partial class MainWindow
             var delBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["PillButton"],
-                Content = "🗑 Modu Sil", Height = 34, Padding = new Thickness(14, 0, 14, 0),
+                Content = "× Modu Sil", Height = 34, Padding = new Thickness(14, 0, 14, 0),
                 Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)),
                 Foreground = Brushes.White,
                 BorderThickness = new Thickness(0)
@@ -1760,13 +1863,13 @@ public partial class MainWindow
         mContainer.Items.Add(mManageContainers);
         menu.Items.Add(mContainer);
 
-        var mSnap = new MenuItem { Header = $"📸 {LocalizationService.T("snap.save")}" };
+        var mSnap = new MenuItem { Header = $"◎ {LocalizationService.T("snap.save")}" };
         mSnap.Click += (_, _) => SaveNamedSessionSnapshot();
         menu.Items.Add(mSnap);
 
         var mRestore = new MenuItem
         {
-            Header = $"🗂 {LocalizationService.T("snap.list")} ({App.Settings.Data.SavedSessions.Count})"
+            Header = $"▤ {LocalizationService.T("snap.list")} ({App.Settings.Data.SavedSessions.Count})"
         };
         if (App.Settings.Data.SavedSessions.Count > 0)
         {
@@ -1775,9 +1878,9 @@ public partial class MainWindow
                 var snap = s;
                 var wsLabel = string.IsNullOrWhiteSpace(snap.WorkspaceName) ? "" : $" [{snap.WorkspaceName}]";
                 var sm = new MenuItem { Header = $"◈ {snap.Name}{wsLabel} ({snap.Tabs.Count} • {snap.CreatedAt})" };
-                var miOpen = new MenuItem { Header = $"▶ {LocalizationService.T("snap.restore")}" };
+                var miOpen = new MenuItem { Header = $"▸ {LocalizationService.T("snap.restore")}" };
                 miOpen.Click += (_, _) => RestoreNamedSession(snap);
-                var miDel = new MenuItem { Header = $"🗑 {LocalizationService.T("snap.delete")}" };
+                var miDel = new MenuItem { Header = $"× {LocalizationService.T("snap.delete")}" };
                 miDel.Click += (_, _) => DeleteNamedSession(snap);
                 sm.Items.Add(miOpen);
                 sm.Items.Add(miDel);
@@ -1785,7 +1888,7 @@ public partial class MainWindow
             }
             mRestore.Items.Add(new Separator());
         }
-        var miManage = new MenuItem { Header = $"⚙ {LocalizationService.T("snap.manage")}" };
+        var miManage = new MenuItem { Header = $"⌘ {LocalizationService.T("snap.manage")}" };
         miManage.Click += (_, _) => OpenWorkspaceSnapshotsManagerDialog();
         mRestore.Items.Add(miManage);
         menu.Items.Add(mRestore);
@@ -2535,7 +2638,7 @@ public partial class MainWindow
         int disp = newMuted ? 0 : restoreVol;
         WebPanelVolSlider.Value = Math.Clamp(disp, 0, 200);
         WebPanelVolPctLbl.Text = $"%{disp}";
-        WebPanelMuteToggleBtn.Content = newMuted ? "🔊 Sesi Aç" : "🔇 Sesi Kapat";
+        WebPanelMuteToggleBtn.Content = newMuted ? "♫ Sesi Aç" : "× Sesi Kapat";
         _syncingWebPanelVol = false;
         UpdateWebPanelToolbarState();
     }
@@ -2591,7 +2694,7 @@ public partial class MainWindow
         };
         var iconBox = new TextBox
         {
-            Text = editing?.Icon ?? "🌐",
+            Text = editing?.Icon ?? "◎",
             Width = 64,
             Padding = new Thickness(8, 6, 8, 6),
             Margin = new Thickness(0, 3, 8, 8),
@@ -2876,8 +2979,8 @@ public partial class MainWindow
         App.Settings.Save();
         ApplyForceDarkToAllWindows();
         ShowQuickToast(d.ForceDarkModeGlobal
-            ? "🌙 Karanlık sayfa zorlama (Tüm siteler): AÇIK"
-            : "☀ Karanlık sayfa zorlama (Tüm siteler): KAPALI");
+            ? "☾ Karanlık sayfa zorlama (Tüm siteler): AÇIK"
+            : "○ Karanlık sayfa zorlama (Tüm siteler): KAPALI");
     }
 
     private void ToggleForceDarkForActiveSite()
@@ -2905,7 +3008,7 @@ public partial class MainWindow
                 prof.DarkModeOverride = "default";
             }
             ActiveTab.SetForceDarkMode(false);
-            ShowQuickToast($"☀ Karanlık zorlama kapatıldı: {host}");
+            ShowQuickToast($"○ Karanlık zorlama kapatıldı: {host}");
         }
         else
         {
@@ -2922,7 +3025,7 @@ public partial class MainWindow
                     prof.DarkModeOverride = "on";
             }
             ActiveTab.SetForceDarkMode(true, respectNativeDark: false);
-            ShowQuickToast($"🌙 Karanlık zorlama açıldı: {host}");
+            ShowQuickToast($"☾ Karanlık zorlama açıldı: {host}");
         }
         App.Settings.Save();
         UpdateForceDarkButtonVisual();
@@ -3056,7 +3159,7 @@ public partial class MainWindow
                     {
                         foreach (var ct in _tabs.Where(t => t.ContainerName.Equals(def.Name, StringComparison.OrdinalIgnoreCase)))
                             ct.Reload();
-                        ShowQuickToast($"🧹 '{def.Name}' konteyner çerezleri temizlendi.");
+                        ShowQuickToast($"◌ '{def.Name}' konteyner çerezleri temizlendi.");
                     }
                 };
                 btns.Children.Add(clearBtn);
@@ -3199,7 +3302,7 @@ public partial class MainWindow
             }
             var hex = colorBox.Text.Trim();
             try { _ = (Color)ColorConverter.ConvertFromString(hex); } catch { hex = "#38BDF8"; }
-            var ic = string.IsNullOrWhiteSpace(iconBox.Text) ? "📦" : iconBox.Text.Trim();
+            var ic = string.IsNullOrWhiteSpace(iconBox.Text) ? "⬡" : iconBox.Text.Trim();
             var chosenTheme = newThemeCombo.SelectedIndex <= 0 ? "" : (newThemeCombo.SelectedItem as string ?? "");
             App.Settings.Data.Containers.Add(new ContainerDef { Name = n, Icon = ic, Color = hex, Theme = chosenTheme });
             App.Settings.Save();
@@ -3320,7 +3423,7 @@ public partial class MainWindow
         });
         App.Settings.Save();
         App.ActivityLog.Log("TAB", "INFO", $"Sekme anlık görüntüsü kaydedildi: {finalName} ({wsTabs.Count} sekme)");
-        ShowQuickToast($"📸 {LocalizationService.T("snap.saved_toast")}: {finalName} ({wsTabs.Count})");
+        ShowQuickToast($"◎ {LocalizationService.T("snap.saved_toast")}: {finalName} ({wsTabs.Count})");
     }
 
     private void RestoreNamedSession(NamedSession snap)
@@ -3340,21 +3443,21 @@ public partial class MainWindow
         RebuildTabStrips();
         if (firstNewIdx >= 0) SwitchToTab(firstNewIdx);
         ScheduleSessionSave();
-        ShowQuickToast($"▶ {LocalizationService.T("snap.restored_toast")}: {snap.Name} ({snap.Tabs.Count})");
+        ShowQuickToast($"▸ {LocalizationService.T("snap.restored_toast")}: {snap.Name} ({snap.Tabs.Count})");
     }
 
     private void DeleteNamedSession(NamedSession snap)
     {
         App.Settings.Data.SavedSessions.Remove(snap);
         App.Settings.Save();
-        ShowQuickToast($"🗑 {LocalizationService.T("snap.deleted_toast")}: {snap.Name}");
+        ShowQuickToast($"× {LocalizationService.T("snap.deleted_toast")}: {snap.Name}");
     }
 
     private void OpenWorkspaceSnapshotsManagerDialog()
     {
         var dlg = new Window
         {
-            Title = $"🗂 {LocalizationService.T("snap.list")}",
+            Title = $"▤ {LocalizationService.T("snap.list")}",
             Owner = this,
             Width = 560,
             Height = 460,
@@ -3426,7 +3529,7 @@ public partial class MainWindow
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var bRestore = new Button
                 {
-                    Content = $"▶ {LocalizationService.T("snap.restore")}",
+                    Content = $"▸ {LocalizationService.T("snap.restore")}",
                     Style = (Style)FindResource("PillButton"),
                     Padding = new Thickness(10, 4, 10, 4),
                     Margin = new Thickness(0, 0, 6, 0)
@@ -3434,7 +3537,7 @@ public partial class MainWindow
                 bRestore.Click += (_, _) => { RestoreNamedSession(snap); dlg.Close(); };
                 var bDel = new Button
                 {
-                    Content = $"🗑 {LocalizationService.T("snap.delete")}",
+                    Content = $"× {LocalizationService.T("snap.delete")}",
                     Style = (Style)FindResource("PillButton"),
                     Padding = new Thickness(10, 4, 10, 4)
                 };
@@ -3739,13 +3842,13 @@ public partial class MainWindow
 
         static string KindHelp(string kind) => kind switch
         {
-            "checklist" => "💡 Her satıra bir görev yaz. Yeni Sekmede işaretlediklerin otomatik kaydedilir.\nÖrnek:\nMatematik ödevini bitir\nGitHub güncellemesini yayınla",
-            "links" or "link" => "💡 Her satıra:  Ad | https://site.com  şeklinde birden fazla bağlantı yazabilirsin.\nÖrnek:\nYouTube | https://youtube.com\nGitHub | https://github.com",
-            "countdown" => "💡 Hedef tarihi YYYY-AA-GG (veya YYYY-AA-GG HH:MM) formatında gir.\nÖrnek: 2027-05-08",
-            "progress" => "💡 Mevcut/Hedef veya yüzde değeri gir.\nÖrnek: 65/100  veya  72%",
-            "iframe" => "💡 Gömülecek sayfanın/widget'ın https:// adresini yapıştır (örn. hava durumu, Spotify/YouTube embed, takvim).",
-            "html" => "💡 Kendi HTML, inline CSS veya <script> kodunu yazabilirsin. Örnek:\n<div style='font-size:18px;font-weight:700;'>Merhaba!</div>",
-            _ => "💡 İstediğin düz metin, hatırlatma veya kısa notu buraya yazabilirsin."
+            "checklist" => "✧ Her satıra bir görev yaz. Yeni Sekmede işaretlediklerin otomatik kaydedilir.\nÖrnek:\nMatematik ödevini bitir\nGitHub güncellemesini yayınla",
+            "links" or "link" => "✧ Her satıra:  Ad | https://site.com  şeklinde birden fazla bağlantı yazabilirsin.\nÖrnek:\nYouTube | https://youtube.com\nGitHub | https://github.com",
+            "countdown" => "✧ Hedef tarihi YYYY-AA-GG (veya YYYY-AA-GG HH:MM) formatında gir.\nÖrnek: 2027-05-08",
+            "progress" => "✧ Mevcut/Hedef veya yüzde değeri gir.\nÖrnek: 65/100  veya  72%",
+            "iframe" => "✧ Gömülecek sayfanın/widget'ın https:// adresini yapıştır (örn. hava durumu, Spotify/YouTube embed, takvim).",
+            "html" => "✧ Kendi HTML, inline CSS veya <script> kodunu yazabilirsin. Örnek:\n<div style='font-size:18px;font-weight:700;'>Merhaba!</div>",
+            _ => "✧ İstediğin düz metin, hatırlatma veya kısa notu buraya yazabilirsin."
         };
 
         void Populate(string? selId = null)
@@ -3817,7 +3920,7 @@ public partial class MainWindow
             editorPanel.Children.Add(topRow);
 
             var iconChips = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-            foreach (var g in new[] { "✦", "📝", "✅", "🔗", "⏳", "📊", "🌐", "💻", "🎮", "🎵", "📅", "⚡" })
+            foreach (var g in new[] { "✦", "✎", "✓", "↗", "⏳", "▤", "◎", "▭", "❖", "♪", "▤", "◈" })
             {
                 var glyph = g;
                 var b = new Button { Style = (Style)Application.Current.Resources["PillButton"], Content = glyph, Width = 28, Height = 24, Padding = new Thickness(0), Margin = new Thickness(0, 0, 4, 4), FontSize = 11.5 };
@@ -3837,7 +3940,7 @@ public partial class MainWindow
             var kindCol = new StackPanel();
             kindCol.Children.Add(new TextBlock { Text = "Widget Türü", FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 0, 3) });
             var kindCombo = new ComboBox { Height = 32 };
-            var kinds = new[] { ("note", "📝 Mini Not"), ("checklist", "✅ Kontrol Listesi"), ("links", "🔗 Hızlı Bağlantılar"), ("countdown", "⏳ Geri Sayım"), ("progress", "📊 Hedef / İlerleme"), ("iframe", "🌐 Gömülü Web (iframe)"), ("html", "💻 Özel HTML / CSS") };
+            var kinds = new[] { ("note", "✎ Mini Not"), ("checklist", "✓ Kontrol Listesi"), ("links", "↗ Hızlı Bağlantılar"), ("countdown", "⏳ Geri Sayım"), ("progress", "▤ Hedef / İlerleme"), ("iframe", "◎ Gömülü Web (iframe)"), ("html", "▭ Özel HTML / CSS") };
             foreach (var (k, lbl) in kinds) kindCombo.Items.Add(new ComboBoxItem { Content = lbl, Tag = k });
             var curKind = (cw.Kind ?? "note").ToLowerInvariant() == "link" ? "links" : (cw.Kind ?? "note").ToLowerInvariant();
             kindCombo.SelectedIndex = Math.Max(0, Array.FindIndex(kinds, x => x.Item1 == curKind));
@@ -3950,7 +4053,7 @@ public partial class MainWindow
             var delBtn = new Button
             {
                 Style = (Style)Application.Current.Resources["PillButton"],
-                Content = "🗑 Sil", Height = 32, Padding = new Thickness(12, 0, 12, 0),
+                Content = "× Sil", Height = 32, Padding = new Thickness(12, 0, 12, 0),
                 Background = new SolidColorBrush(Color.FromRgb(127, 29, 29)), Foreground = Brushes.White, BorderThickness = new Thickness(0)
             };
             DockPanel.SetDock(delBtn, Dock.Right);
@@ -3982,13 +4085,13 @@ public partial class MainWindow
             };
             tplWrap.Children.Add(b);
         }
-        AddTemplateBtn("+ 📝 Not", () => new() { Icon = "📝", Title = "Hızlı Not", Kind = "note", Content = "Buraya hatırlatmanı yaz...", AccentColor = "#7E9AD0" });
-        AddTemplateBtn("+ ✅ Liste", () => new() { Icon = "✅", Title = "Günlük Liste", Kind = "checklist", Content = "İlk görev\nİkinci görev\nÜçüncü görev", AccentColor = "#34D399" });
-        AddTemplateBtn("+ 🔗 Linkler", () => new() { Icon = "🔗", Title = "Sık Kullanılanlar", Kind = "links", Content = "GitHub | https://github.com\nYouTube | https://youtube.com", AccentColor = "#38BDF8" });
+        AddTemplateBtn("+ ✎ Not", () => new() { Icon = "✎", Title = "Hızlı Not", Kind = "note", Content = "Buraya hatırlatmanı yaz...", AccentColor = "#7E9AD0" });
+        AddTemplateBtn("+ ✓ Liste", () => new() { Icon = "✓", Title = "Günlük Liste", Kind = "checklist", Content = "İlk görev\nİkinci görev\nÜçüncü görev", AccentColor = "#34D399" });
+        AddTemplateBtn("+ ↗ Linkler", () => new() { Icon = "↗", Title = "Sık Kullanılanlar", Kind = "links", Content = "GitHub | https://github.com\nYouTube | https://youtube.com", AccentColor = "#38BDF8" });
         AddTemplateBtn("+ ⏳ Sayaç", () => new() { Icon = "⏳", Title = "Geri Sayım", Kind = "countdown", Subtitle = "Büyük gün!", Content = DateTime.Now.AddDays(30).ToString("yyyy-MM-dd"), AccentColor = "#F59E0B" });
-        AddTemplateBtn("+ 📊 Hedef", () => new() { Icon = "📊", Title = "Hedef Takibi", Kind = "progress", Subtitle = "Tamamlanan", Content = "40/100", AccentColor = "#A855F7" });
-        AddTemplateBtn("+ 🌐 Embed", () => new() { Icon = "🌐", Title = "Web Embed", Kind = "iframe", HeightPx = 210, Content = "https://wttr.in/?format=3", AccentColor = "#38BDF8" });
-        AddTemplateBtn("+ 💻 HTML", () => new() { Icon = "💻", Title = "Özel HTML", Kind = "html", HeightPx = 160, Content = "<div style='font-size:15px;font-weight:700;'>Özel Widget</div><div style='color:#94a3b8;font-size:12px;margin-top:4px;'>HTML ve CSS ile dilediğini tasarla.</div>", AccentColor = "#F43F5E" });
+        AddTemplateBtn("+ ▤ Hedef", () => new() { Icon = "▤", Title = "Hedef Takibi", Kind = "progress", Subtitle = "Tamamlanan", Content = "40/100", AccentColor = "#A855F7" });
+        AddTemplateBtn("+ ◎ Embed", () => new() { Icon = "◎", Title = "Web Embed", Kind = "iframe", HeightPx = 210, Content = "https://wttr.in/?format=3", AccentColor = "#38BDF8" });
+        AddTemplateBtn("+ ▭ HTML", () => new() { Icon = "▭", Title = "Özel HTML", Kind = "html", HeightPx = 160, Content = "<div style='font-size:15px;font-weight:700;'>Özel Widget</div><div style='color:#94a3b8;font-size:12px;margin-top:4px;'>HTML ve CSS ile dilediğini tasarla.</div>", AccentColor = "#F43F5E" });
 
         upBtn.Click += (_, _) =>
         {

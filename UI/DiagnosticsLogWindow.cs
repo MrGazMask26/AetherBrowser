@@ -104,7 +104,7 @@ public sealed class DiagnosticsLogWindow : Window
         var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(actionsPanel, Dock.Right);
 
-        var copyBtn = MakePillBtn("📋 Kopyala", () =>
+        var copyBtn = MakePillBtn("▤ Kopyala", () =>
         {
             try
             {
@@ -113,7 +113,7 @@ public sealed class DiagnosticsLogWindow : Window
             }
             catch { }
         });
-        var exportBtn = MakePillBtn("💾 Kaydet (.log)", () =>
+        var exportBtn = MakePillBtn("↓ Kaydet (.log)", () =>
         {
             var sd = new Microsoft.Win32.SaveFileDialog
             {
@@ -126,7 +126,7 @@ public sealed class DiagnosticsLogWindow : Window
                 App.ActivityLog.Log("UI", "SUCCESS", $"Tanı günlüğü dışa aktarıldı: {sd.FileName}");
             }
         });
-        var clearBtn = MakePillBtn("🧹 Temizle", () =>
+        var clearBtn = MakePillBtn("◌ Temizle", () =>
         {
             App.ActivityLog.Clear();
             _browserLogList!.Items.Clear();
@@ -181,7 +181,7 @@ public sealed class DiagnosticsLogWindow : Window
         var searchGrid = new Grid();
         var searchHint = new TextBlock
         {
-            Text = "🔍 Günlük kayıtlarında ara...",
+            Text = "⌕ Günlük kayıtlarında ara...",
             Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
             FontSize = 11.5,
             Margin = new Thickness(11, 7, 0, 0),
@@ -207,18 +207,18 @@ public sealed class DiagnosticsLogWindow : Window
         ScrollViewer.SetHorizontalScrollBarVisibility(_browserLogList, ScrollBarVisibility.Disabled);
         browserDock.Children.Add(_browserLogList);
 
-        tabs.Items.Add(MakeTabItem("🌐 Tarayıcı Canlı Logu", browserDock));
+        tabs.Items.Add(MakeTabItem("◎ Tarayıcı Canlı Logu", browserDock));
 
         // ── TAB 2: Aether Folio (folio.log) ──
         var folioPath = FolioLogger.LogPath;
-        tabs.Items.Add(MakeTabItem("📖 Aether Folio", BuildFileLogTab(folioPath, out _folioLogBox)));
+        tabs.Items.Add(MakeTabItem("▤ Aether Folio", BuildFileLogTab(folioPath, out _folioLogBox)));
 
         // ── TAB 3: Aether Pulse (pulse.log) ──
         var pulsePath = Path.Combine(PulseDataDir, "pulse.log");
-        tabs.Items.Add(MakeTabItem("▶ Aether Pulse", BuildFileLogTab(pulsePath, out _pulseLogBox)));
+        tabs.Items.Add(MakeTabItem("▸ Aether Pulse", BuildFileLogTab(pulsePath, out _pulseLogBox)));
 
         // ── TAB 4: Crash Logs (Browser + Pulse) ──
-        tabs.Items.Add(MakeTabItem("⚠ Çökme Kayıtları", BuildCrashLogTab(out _crashLogBox)));
+        tabs.Items.Add(MakeTabItem("! Çökme Kayıtları", BuildCrashLogTab(out _crashLogBox)));
 
         root.Children.Add(tabs);
         Content = root;
@@ -254,10 +254,10 @@ public sealed class DiagnosticsLogWindow : Window
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(btns, Dock.Right);
-        btns.Children.Add(MakePillBtn("🔄 Yenile", () => LoadFileTail(filePath, tb)));
-        btns.Children.Add(MakePillBtn("📂 Klasörde Aç", () => OpenInExplorer(filePath)));
-        btns.Children.Add(MakePillBtn("📋 Kopyala", () => { try { if (!string.IsNullOrEmpty(tb.Text)) Clipboard.SetText(tb.Text); } catch { } }));
-        btns.Children.Add(MakePillBtn("🧹 Temizle", () =>
+        btns.Children.Add(MakePillBtn("↻ Yenile", () => LoadFileTail(filePath, tb)));
+        btns.Children.Add(MakePillBtn("▤ Klasörde Aç", () => OpenInExplorer(filePath)));
+        btns.Children.Add(MakePillBtn("▤ Kopyala", () => { try { if (!string.IsNullOrEmpty(tb.Text)) Clipboard.SetText(tb.Text); } catch { } }));
+        btns.Children.Add(MakePillBtn("◌ Temizle", () =>
         {
             try { if (File.Exists(filePath)) File.WriteAllText(filePath, "", Encoding.UTF8); } catch { }
             LoadFileTail(filePath, tb);
@@ -281,10 +281,10 @@ public sealed class DiagnosticsLogWindow : Window
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(btns, Dock.Right);
-        btns.Children.Add(MakePillBtn("🔄 Yenile", ReloadCrashLogs));
-        btns.Children.Add(MakePillBtn("📂 Browser Klasörü", () => OpenInExplorer(Path.Combine(BrowserProfileDir, "crash.log"))));
-        btns.Children.Add(MakePillBtn("📂 Pulse Klasörü", () => OpenInExplorer(Path.Combine(PulseDataDir, "crash.log"))));
-        btns.Children.Add(MakePillBtn("🧹 Temizle", () =>
+        btns.Children.Add(MakePillBtn("↻ Yenile", ReloadCrashLogs));
+        btns.Children.Add(MakePillBtn("▤ Browser Klasörü", () => OpenInExplorer(Path.Combine(BrowserProfileDir, "crash.log"))));
+        btns.Children.Add(MakePillBtn("▤ Pulse Klasörü", () => OpenInExplorer(Path.Combine(PulseDataDir, "crash.log"))));
+        btns.Children.Add(MakePillBtn("◌ Temizle", () =>
         {
             foreach (var p in new[] { Path.Combine(BrowserProfileDir, "crash.log"), Path.Combine(PulseDataDir, "crash.log") })
             {

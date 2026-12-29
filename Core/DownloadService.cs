@@ -89,7 +89,7 @@ public class DownloadItem : INotifyPropertyChanged
             OnChanged(nameof(PauseGlyph));
         }
     }
-    public string PauseGlyph => _isPaused ? "▶" : "⏸";
+    public string PauseGlyph => _isPaused ? "▸" : "‖";
 
     private readonly SemaphoreSlim _pauseGate = new(1, 1);
     private volatile TaskCompletionSource<bool>? _resumeTcs;
@@ -239,6 +239,70 @@ public class DownloadService
         return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"m\:ss");
     }
 
+    public static async Task<string?> ResolveSpotifyTrackQueryAsync(string spotifyUrl)
+    {
+        if (string.IsNullOrWhiteSpace(spotifyUrl)) return null;
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromSeconds(12) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+
+            string? trackTitle = null;
+            string? artistName = null;
+
+            // 1. Official Spotify oEmbed API (fast & reliable)
+            try
+            {
+                var oeJson = await http.GetStringAsync($"https://open.spotify.com/oembed?url={Uri.EscapeDataString(spotifyUrl)}");
+                using var doc = JsonDocument.Parse(oeJson);
+                if (doc.RootElement.TryGetProperty("title", out var tp))
+                    trackTitle = tp.GetString()?.Trim();
+            }
+            catch { }
+
+            // 2. Fetch page metadata for Artist + Track name
+            try
+            {
+                var html = await http.GetStringAsync(spotifyUrl);
+                var ogTitleM = Regex.Match(html, @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                if (ogTitleM.Success && string.IsNullOrWhiteSpace(trackTitle))
+                    trackTitle = System.Net.WebUtility.HtmlDecode(ogTitleM.Groups[1].Value).Trim();
+
+                var ogDescM = Regex.Match(html, @"<meta[^>]+(?:property=[""']og:description[""']|name=[""']description[""'])[^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                if (ogDescM.Success)
+                {
+                    var desc = System.Net.WebUtility.HtmlDecode(ogDescM.Groups[1].Value).Trim();
+                    // Formats: "Artist · Song · 2024" or "Listen to Track on Spotify. Artist · Song · 2024."
+                    var m1 = Regex.Match(desc, @"(?:Spotify\.\s*)?([^·•\.]+?)\s*[·•]\s*(?:Song|Şarkı|Track|Single|Album|Albüm)", RegexOptions.IgnoreCase);
+                    if (m1.Success) artistName = m1.Groups[1].Value.Trim();
+                }
+
+                if (string.IsNullOrWhiteSpace(artistName))
+                {
+                    var titleTagM = Regex.Match(html, @"<title>([^<]+)</title>", RegexOptions.IgnoreCase);
+                    if (titleTagM.Success)
+                    {
+                        var tt = System.Net.WebUtility.HtmlDecode(titleTagM.Groups[1].Value).Trim();
+                        var byM = Regex.Match(tt, @"(?:song and lyrics by|by)\s+([^|\-•]+)", RegexOptions.IgnoreCase);
+                        if (byM.Success) artistName = byM.Groups[1].Value.Trim();
+                    }
+                }
+            }
+            catch { }
+
+            if (!string.IsNullOrWhiteSpace(trackTitle))
+            {
+                var cleanTitle = trackTitle.Replace("\"", "").Trim();
+                var cleanArtist = (artistName ?? "").Replace("\"", "").Trim();
+                return !string.IsNullOrWhiteSpace(cleanArtist) && !cleanTitle.Contains(cleanArtist, StringComparison.OrdinalIgnoreCase)
+                    ? $"{cleanArtist} - {cleanTitle}"
+                    : cleanTitle;
+            }
+        }
+        catch { }
+        return null;
+    }
+
     public static string? FindTool(string exeName) => MediaToolsManager.FindTool(exeName);
 
     public static (string Exe, string PrefixArgs)? FindYtDlp()
@@ -325,10 +389,10 @@ public class DownloadService
                 }
 
                 var parts = new List<string> { $"{extractor}" };
-                if (height > 0) parts.Add($"🎬 {height}p MP4");
+                if (height > 0) parts.Add($"▸ {height}p MP4");
                 if (dur > 0) parts.Add($"⏱ {FormatDuration(dur)}");
-                if (totalBytes > 0) parts.Add($"📦 ~{FormatBytes(totalBytes)}");
-                return new VideoProbeResult(true, $"🎬 {title}", string.Join(" • ", parts));
+                if (totalBytes > 0) parts.Add($"⬡ ~{FormatBytes(totalBytes)}");
+                return new VideoProbeResult(true, $"▸ {title}", string.Join(" • ", parts));
             }
             catch (Exception ex)
             {
@@ -506,7 +570,7 @@ public class DownloadService
             prefix = $"{title} ({counter++})";
         }
 
-        string targetInput = isSearchQuery ? $"ytsearch1:{url}" : url;
+        string targetInput = isSearchQuery ? $"ytsearch1:{url.Replace("\"", "").Trim()}" : url;
         bool isYt = isSearchQuery || url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
                     url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase);
         bool isHls = !isSearchQuery && url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
@@ -911,7 +975,7 @@ public class DownloadService
                         OutputPath = destFile,
                         Percent = pct,
                         IsPaused = true,
-                        Status = $"Yarım kaldı (%{pct}) — Devam etmek için ▶ tıkla",
+                        Status = $"Yarım kaldı (%{pct}) — Devam etmek için ▸ tıkla",
                         ResumeUrl = st.Url
                     };
                     UiPost(() => Items.Add(item));

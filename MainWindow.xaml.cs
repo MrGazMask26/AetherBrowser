@@ -630,7 +630,7 @@ public partial class MainWindow : Window
             StarBtn.Content = "☆";
             MediaCtrlBtn.Content = "▷";
             SidebarToggleBtn.Content = "◨";
-            SettingsBtn.Content = "⚙";
+            SettingsBtn.Content = "⌘";
         }
         else
         {
@@ -638,16 +638,16 @@ public partial class MainWindow : Window
                 b.FontFamily = uiFont;
 
             BackBtn.Content = "◀";
-            ForwardBtn.Content = "▶";
+            ForwardBtn.Content = "▸";
             ReloadBtn.Content = "⟳";
-            HomeBtn.Content = "🏠";
+            HomeBtn.Content = "⌂";
             AddTabBtn.Content = "+";
             TabSearchBtn.Content = "⌄";
             if (ActiveTab == null || !ActiveTab.IsTranslated) TranslateBtn.Content = "Tr";
             StarBtn.Content = "☆";
-            MediaCtrlBtn.Content = "⏯";
+            MediaCtrlBtn.Content = "▸‖";
             SidebarToggleBtn.Content = "◨";
-            SettingsBtn.Content = "⚙";
+            SettingsBtn.Content = "⌘";
         }
         UpdateStarButton();
         ApplyInstalledComponentVisibility();
@@ -2267,8 +2267,11 @@ public partial class MainWindow : Window
 
         ContextMenu BuildGroupContextMenu(string grpName, string curColorHex, bool isCollapsed)
         {
+            List<BrowserTab> GetGroupTabs() =>
+                _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(grpName, StringComparison.OrdinalIgnoreCase)).ToList();
+
             var grpMenu = new ContextMenu();
-            var mAddTab = new MenuItem { Header = "Gruba Yeni Sekme Ekle" };
+            var mAddTab = new MenuItem { Header = "+ Gruba Yeni Sekme Ekle" };
             mAddTab.Click += (_, _) =>
             {
                 var nt = AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: false);
@@ -2278,19 +2281,11 @@ public partial class MainWindow : Window
             };
             grpMenu.Items.Add(mAddTab);
 
-            var mEditGrp = new MenuItem { Header = "Grup Rengi ve Adını Düzenle..." };
+            var mEditGrp = new MenuItem { Header = "✎ Grup Rengi ve Adını Düzenle..." };
             mEditGrp.Click += (_, _) => OpenCustomGroupDialog(grpName, curColorHex, singleTab: null);
             grpMenu.Items.Add(mEditGrp);
 
-            var mMoveLeft = new MenuItem { Header = "Grubu Sola Taşı" };
-            mMoveLeft.Click += (_, _) => MoveTabGroupByOffset(grpName, -1);
-            grpMenu.Items.Add(mMoveLeft);
-
-            var mMoveRight = new MenuItem { Header = "Grubu Sağa Taşı" };
-            mMoveRight.Click += (_, _) => MoveTabGroupByOffset(grpName, +1);
-            grpMenu.Items.Add(mMoveRight);
-
-            var mToggleCol = new MenuItem { Header = isCollapsed ? "Grubu Aç" : "Grubu Katla" };
+            var mToggleCol = new MenuItem { Header = isCollapsed ? "▾ Grubu Aç" : "▸ Grubu Katla" };
             mToggleCol.Click += (_, _) =>
             {
                 if (_collapsedTabGroups.Contains(grpName)) _collapsedTabGroups.Remove(grpName);
@@ -2300,21 +2295,130 @@ public partial class MainWindow : Window
             grpMenu.Items.Add(mToggleCol);
             grpMenu.Items.Add(new Separator());
 
-            var mUngrp = new MenuItem { Header = "Grubu Dağıt (Sekmeleri Kapatma)" };
+            // Batch Group Power Actions
+            var gTabsNow = GetGroupTabs();
+            bool anyUnmuted = gTabsNow.Any(x => !x.IsMuted);
+            var mMuteGrp = new MenuItem { Header = anyUnmuted ? "× Gruptaki Sekmeleri Sustur" : "♪ Grup Sesini Aç" };
+            mMuteGrp.Click += (_, _) =>
+            {
+                foreach (var x in GetGroupTabs()) x.SetVolume(x.VolumePercent, anyUnmuted);
+                RebuildTabStrips();
+                UpdateVolumeButton();
+                ShowQuickToast(anyUnmuted ? $"× '{grpName}' grubu susturuldu." : $"♪ '{grpName}' grubunun sesi açıldı.");
+            };
+            grpMenu.Items.Add(mMuteGrp);
+
+            var mSleepGrp = new MenuItem { Header = "◌ Gruptaki Pasif Sekmeleri Uyut" };
+            mSleepGrp.Click += (_, _) =>
+            {
+                int slept = 0;
+                foreach (var x in GetGroupTabs())
+                {
+                    if (x != ActiveTab && !x.IsPinned && !x.IsSleeping) { x.SleepTab(); slept++; }
+                }
+                RebuildTabStrips();
+                ShowQuickToast(slept > 0 ? $"◌ '{grpName}' grubundan {slept} sekme uyutuldu." : "Uyutulacak pasif sekme yok.");
+            };
+            grpMenu.Items.Add(mSleepGrp);
+
+            var mReloadGrp = new MenuItem { Header = "↻ Grubun Tüm Sekmelerini Yenile" };
+            mReloadGrp.Click += (_, _) =>
+            {
+                foreach (var x in GetGroupTabs()) x.Reload();
+            };
+            grpMenu.Items.Add(mReloadGrp);
+
+            var mSaveSession = new MenuItem { Header = "◈ Grubu Oturum Olarak Kaydet" };
+            mSaveSession.Click += (_, _) =>
+            {
+                var snapTabs = GetGroupTabs()
+                    .Where(x => !string.IsNullOrWhiteSpace(x.CurrentUrl))
+                    .Select(x => new SavedTabState
+                    {
+                        Url = x.CurrentUrl,
+                        Title = x.CurrentTitle,
+                        IsPinned = x.IsPinned,
+                        GroupName = x.GroupName,
+                        GroupColor = x.GroupColor,
+                        WorkspaceId = x.WorkspaceId,
+                        ContainerName = x.ContainerName
+                    }).ToList();
+                if (snapTabs.Count == 0) return;
+                App.Settings.Data.SavedSessions.Insert(0, new NamedSession
+                {
+                    Name = $"Grup: {grpName}",
+                    WorkspaceName = App.Settings.Data.Workspaces.FirstOrDefault(w => w.Id == _activeWorkspaceId)?.Name ?? "Genel",
+                    CreatedAt = DateTime.Now.ToString("dd.MM HH:mm"),
+                    Tabs = snapTabs
+                });
+                App.Settings.Save();
+                ShowQuickToast($"◈ '{grpName}' ({snapTabs.Count} sekme) oturum olarak kaydedildi.");
+            };
+            grpMenu.Items.Add(mSaveSession);
+
+            // Move entire group to another Workspace
+            if (App.Settings.Data.Workspaces.Count > 1)
+            {
+                var mMoveWs = new MenuItem { Header = "→ Çalışma Alanına Taşı" };
+                foreach (var ws in App.Settings.Data.Workspaces)
+                {
+                    if (ws.Id == _activeWorkspaceId) continue;
+                    var targetWs = ws;
+                    var wi = new MenuItem { Header = $"{targetWs.Icon} {targetWs.Name}" };
+                    wi.Click += (_, _) =>
+                    {
+                        var toMove = GetGroupTabs();
+                        foreach (var x in toMove) x.WorkspaceId = targetWs.Id;
+                        _collapsedTabGroups.Remove(grpName);
+                        RebuildTabStrips();
+                        ScheduleSessionSave();
+                        ShowQuickToast($"→ '{grpName}' ({toMove.Count} sekme) → {targetWs.Name}");
+                    };
+                    mMoveWs.Items.Add(wi);
+                }
+                grpMenu.Items.Add(mMoveWs);
+            }
+
+            var mOpenNewWin = new MenuItem { Header = "◫ Grubu Yeni Pencerede Aç" };
+            mOpenNewWin.Click += (_, _) =>
+            {
+                var urls = GetGroupTabs().Select(x => x.CurrentUrl).Where(u => !string.IsNullOrWhiteSpace(u)).ToList();
+                if (urls.Count == 0) return;
+                var nw = new MainWindow(isPrivate: IsPrivate, initialUrl: urls[0]);
+                nw.Show();
+                for (int ui = 1; ui < urls.Count; ui++)
+                {
+                    var nt = nw.AddNewTab(urls[ui], switchTo: false);
+                    nw.AssignTabToGroup(nt, grpName, curColorHex);
+                }
+                if (nw.ActiveTab != null) nw.AssignTabToGroup(nw.ActiveTab, grpName, curColorHex);
+            };
+            grpMenu.Items.Add(mOpenNewWin);
+            grpMenu.Items.Add(new Separator());
+
+            var mMoveLeft = new MenuItem { Header = "← Grubu Sola Taşı" };
+            mMoveLeft.Click += (_, _) => MoveTabGroupByOffset(grpName, -1);
+            grpMenu.Items.Add(mMoveLeft);
+
+            var mMoveRight = new MenuItem { Header = "→ Grubu Sağa Taşı" };
+            mMoveRight.Click += (_, _) => MoveTabGroupByOffset(grpName, +1);
+            grpMenu.Items.Add(mMoveRight);
+            grpMenu.Items.Add(new Separator());
+
+            var mUngrp = new MenuItem { Header = "◇ Grubu Dağıt (Sekmeleri Kapatma)" };
             mUngrp.Click += (_, _) =>
             {
-                foreach (var x in _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(grpName, StringComparison.OrdinalIgnoreCase)))
-                { x.GroupName = ""; x.GroupColor = ""; }
+                foreach (var x in GetGroupTabs()) { x.GroupName = ""; x.GroupColor = ""; }
                 _collapsedTabGroups.Remove(grpName);
                 RebuildTabStrips();
                 ScheduleSessionSave();
             };
             grpMenu.Items.Add(mUngrp);
 
-            var mCloseGrp = new MenuItem { Header = "Grubu ve Sekmelerini Kapat" };
+            var mCloseGrp = new MenuItem { Header = "× Grubu ve Sekmelerini Kapat" };
             mCloseGrp.Click += (_, _) =>
             {
-                var toClose = _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(grpName, StringComparison.OrdinalIgnoreCase) && !x.IsPinned).ToList();
+                var toClose = GetGroupTabs().Where(x => !x.IsPinned).ToList();
                 _collapsedTabGroups.Remove(grpName);
                 foreach (var x in toClose)
                 {
@@ -2334,7 +2438,7 @@ public partial class MainWindow : Window
             if (t.WorkspaceId != _activeWorkspaceId) continue;
             bool active = i == _activeIndex;
 
-            // Collapsible Tab Group Header Pill (1-click collapse/expand!)
+            // Collapsible Tab Group Header Pill (1-click collapse/expand + audio/sleep status + tooltip!)
             if (!string.IsNullOrEmpty(t.GroupName))
             {
                 bool isCollapsed = _collapsedTabGroups.Contains(t.GroupName);
@@ -2346,11 +2450,19 @@ public partial class MainWindow : Window
 
                 if (renderedGroups.Add(t.GroupName))
                 {
-                    int grpCount = _tabs.Count(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(t.GroupName, StringComparison.OrdinalIgnoreCase));
+                    var gMembers = _tabs.Where(x => x.WorkspaceId == _activeWorkspaceId && x.GroupName.Equals(t.GroupName, StringComparison.OrdinalIgnoreCase)).ToList();
+                    int grpCount = gMembers.Count;
+                    bool anyAudible = gMembers.Any(x => x.IsAudible && !x.IsMuted);
+                    bool allSleeping = grpCount > 0 && gMembers.All(x => x.IsSleeping);
+                    string statusGlyph = anyAudible ? " ♪" : (allSleeping ? " ◌" : "");
+                    string tipLines = string.Join("\n", gMembers.Take(8).Select((m, mi) => $"{mi + 1}. {m.CurrentTitle}"));
+                    if (grpCount > 8) tipLines += $"\n… +{grpCount - 8} sekme daha";
+
                     var grpBtn = new Button
                     {
                         Style = (Style)Application.Current.Resources["PillButton"],
-                        Content = isCollapsed ? $"▸ {grpName} ({grpCount})" : $"▾ {grpName}",
+                        Content = isCollapsed ? $"▸ {grpName} ({grpCount}){statusGlyph}" : $"▾ {grpName}{statusGlyph}",
+                        ToolTip = $"{grpName} ({grpCount} sekme)\n{tipLines}\n\nSol tık: Katla/Aç · Sağ tık: Grup Menüsü",
                         Height = 24,
                         Padding = new Thickness(9, 0, 9, 0),
                         Margin = new Thickness(4, 0, 4, 4),
@@ -2363,10 +2475,7 @@ public partial class MainWindow : Window
                         FontWeight = FontWeights.SemiBold,
                         Cursor = Cursors.Hand,
                         AllowDrop = true,
-                        Tag = grpName,
-                        ToolTip = isCollapsed
-                            ? $"'{grpName}' grubunu aç ({grpCount} sekme) • Sürükleyerek sırala • Sağ tık: Seçenekler"
-                            : $"'{grpName}' grubunu katla • Sürükleyerek sırala • Sağ tık: Seçenekler"
+                        Tag = grpName
                     };
                     Point grpDragStart = default;
                     bool grpDragged = false;
@@ -2568,7 +2677,7 @@ public partial class MainWindow : Window
                 Opacity = (t.IsSleeping && !active && App.Settings.Data.SleepFadeVisual) ? 0.56 : 1.0,
                 ToolTip = (hasContainer ? $"[{containerDef!.Icon} {containerDef.Name} Konteyneri] " : "") +
                           (!string.IsNullOrEmpty(t.GroupName) ? $"[Grup: {t.GroupName}] " : "") +
-                          (t.IsSleeping ? $"💤 Uyku Modunda (RAM tasarrufu) — {title}" : title)
+                          (t.IsSleeping ? $"◌ Uyku Modunda (RAM tasarrufu) — {title}" : title)
             };
             tabBorder.DragOver += (_, de) =>
             {
@@ -3129,7 +3238,7 @@ public partial class MainWindow : Window
 
         if (slept > 0)
         {
-            App.ActivityLog.Log("PERF", "INFO", $"💤 Akıllı RAM Uykusu: {slept} boşta sekme uyutuldu.");
+            App.ActivityLog.Log("PERF", "INFO", $"◌ Akıllı RAM Uykusu: {slept} boşta sekme uyutuldu.");
             RebuildTabStrips();
         }
     }
@@ -3330,7 +3439,7 @@ public partial class MainWindow : Window
         else
         {
             SecurityIcon.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
-            SecurityIcon.Text = isNewTab ? "⌕" : (isSettings ? "⚙" : (isWhatsNew ? "★" : (tab.CurrentUrl.StartsWith("https://") ? "🔒" : "⚠")));
+            SecurityIcon.Text = isNewTab ? "⌕" : (isSettings ? "⌘" : (isWhatsNew ? "★" : (tab.CurrentUrl.StartsWith("https://") ? "●" : "!")));
         }
 
         if (!string.IsNullOrWhiteSpace(tab.ContainerName))
@@ -3420,7 +3529,7 @@ public partial class MainWindow : Window
                 var def = App.Settings.Data.Containers.FirstOrDefault(x => x.Name.Equals(cDef.Name, StringComparison.OrdinalIgnoreCase));
                 if (def != null) { def.Theme = tk; App.Settings.Save(); }
                 foreach (var w in App.OpenWindows) { w.ApplyEffectiveThemeForActiveTab(force: true); w.RebuildTabStrips(); }
-                ShowQuickToast($"🎨 '{cDef.Name}' konteyner teması: {tk}");
+                ShowQuickToast($"◈ '{cDef.Name}' konteyner teması: {tk}");
             };
             mTheme.Items.Add(ti);
         }
@@ -3669,7 +3778,7 @@ public partial class MainWindow : Window
         foreach (var h in App.History.Search("", "all", 5))
         {
             if (seen.Add(h.Url))
-                OmniboxSuggestList.Items.Add(BuildOmniboxRow("🕘", h.Title, h.Domain, h.Url, "#CBD5E1"));
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("○", h.Title, h.Domain, h.Url, "#CBD5E1"));
         }
         OmniboxSuggestList.SelectedIndex = -1;
         OmniboxPopup.IsOpen = OmniboxSuggestList.Items.Count > 0;
@@ -3743,7 +3852,7 @@ public partial class MainWindow : Window
             var fullAuto = "https://" + _inlineAutocompletedUrl;
             seen.Add(fullAuto);
             seen.Add(_inlineAutocompletedUrl);
-            OmniboxSuggestList.Items.Add(BuildOmniboxRow("🌐", _inlineAutocompletedUrl, "Siteye git", fullAuto, "#93C5FD", "Enter"));
+            OmniboxSuggestList.Items.Add(BuildOmniboxRow("◎", _inlineAutocompletedUrl, "Siteye git", fullAuto, "#93C5FD", "Enter"));
         }
 
         // 1. Exact typed query / URL (or keyword search engine like "@yt cats")
@@ -3754,12 +3863,12 @@ public partial class MainWindow : Window
         if (kwMatch != null)
         {
             var kwRest = q[(kwMatch.Keyword.Length + 1)..].Trim();
-            OmniboxSuggestList.Items.Add(BuildOmniboxRow("🔎", $"{kwMatch.Name} araması: {kwRest}", kwMatch.Keyword, q, "#C084FC", kwMatch.Name));
+            OmniboxSuggestList.Items.Add(BuildOmniboxRow("⌕", $"{kwMatch.Name} araması: {kwRest}", kwMatch.Keyword, q, "#C084FC", kwMatch.Name));
         }
         else if (string.IsNullOrEmpty(_inlineAutocompletedUrl) || !looksLikeUrl)
         {
             OmniboxSuggestList.Items.Add(BuildOmniboxRow(
-                looksLikeUrl ? "🌐" : "🔍",
+                looksLikeUrl ? "◎" : "⌕",
                 q,
                 looksLikeUrl ? "Adrese git" : $"{App.Settings.Data.SearchEngine} ile ara",
                 q,
@@ -3792,7 +3901,7 @@ public partial class MainWindow : Window
             foreach (var sug in liveSuggestions.Take(5))
             {
                 if (!sug.Equals(q, StringComparison.OrdinalIgnoreCase) && seen.Add("q:" + sug))
-                    OmniboxSuggestList.Items.Add(BuildOmniboxRow("🔍", sug, "", sug, "#E2E8F0"));
+                    OmniboxSuggestList.Items.Add(BuildOmniboxRow("⌕", sug, "", sug, "#E2E8F0"));
             }
         }
 
@@ -3809,7 +3918,7 @@ public partial class MainWindow : Window
         foreach (var h in App.History.Search(q, "all", 5))
         {
             if (seen.Add(h.Url))
-                OmniboxSuggestList.Items.Add(BuildOmniboxRow("🕘", h.Title, h.Domain, h.Url, "#94A3B8"));
+                OmniboxSuggestList.Items.Add(BuildOmniboxRow("○", h.Title, h.Domain, h.Url, "#94A3B8"));
         }
 
         // Brave/Chrome standard: highlight item 0 by default so Enter always matches the highlighted row!
@@ -4053,11 +4162,11 @@ public partial class MainWindow : Window
                 }
             };
             var bCtx = new ContextMenu();
-            var bmNew = new MenuItem { Header = "🌐 Yeni Sekmede Aç" };
+            var bmNew = new MenuItem { Header = "◎ Yeni Sekmede Aç" };
             bmNew.Click += (_, _) => AddNewTab(url, switchTo: true);
-            var bmCopy = new MenuItem { Header = "📋 Adresi Kopyala" };
+            var bmCopy = new MenuItem { Header = "▤ Adresi Kopyala" };
             bmCopy.Click += (_, _) => Clipboard.SetText(url);
-            var bmDel = new MenuItem { Header = "🗑 Yer İmini Kaldır" };
+            var bmDel = new MenuItem { Header = "× Yer İmini Kaldır" };
             bmDel.Click += (_, _) => { App.Settings.ToggleBookmark(bm.Title, url); RebuildBookmarksBar(); UpdateStarButton(); };
             bCtx.Items.Add(bmNew); bCtx.Items.Add(bmCopy); bCtx.Items.Add(new Separator()); bCtx.Items.Add(bmDel);
             btn.ContextMenu = bCtx;
@@ -4145,7 +4254,7 @@ public partial class MainWindow : Window
             }
         }
         menu.Items.Add(new Separator());
-        var all = new MenuItem { Header = "🕘 Tüm Geçmişi Göster (Ctrl+H)" };
+        var all = new MenuItem { Header = "○ Tüm Geçmişi Göster (Ctrl+H)" };
         all.Click += (_, _) => OpenHistoryWindow();
         menu.Items.Add(all);
         menu.IsOpen = true;
@@ -4168,8 +4277,8 @@ public partial class MainWindow : Window
         var pop = new Popup { PlacementTarget = VolumeBtn, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
         var box = new StackPanel { Width = 275 };
         var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var lbl = new TextBlock { Text = tab.IsMuted ? "🔇 Sekme Sessiz (%0)" : $"🔊 Sekme Sesi: %{tab.VolumePercent}", FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
-        var muteBtn = new Button { Content = tab.IsMuted ? "🔊 Sesi Aç" : "🔇 Sustur", Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
+        var lbl = new TextBlock { Text = tab.IsMuted ? "× Sekme Sessiz (%0)" : $"♫ Sekme Sesi: %{tab.VolumePercent}", FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        var muteBtn = new Button { Content = tab.IsMuted ? "♫ Sesi Aç" : "× Sustur", Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
         DockPanel.SetDock(muteBtn, Dock.Right);
         hdr.Children.Add(muteBtn);
         hdr.Children.Add(lbl);
@@ -4179,8 +4288,8 @@ public partial class MainWindow : Window
         {
             int v = (int)Math.Round(args.NewValue);
             tab.SetVolume(v, v == 0);
-            lbl.Text = v == 0 ? "🔇 Sekme Sessiz (%0)" : $"🔊 Sekme Sesi: %{v}";
-            muteBtn.Content = v == 0 ? "🔊 Sesi Aç" : "🔇 Sustur";
+            lbl.Text = v == 0 ? "× Sekme Sessiz (%0)" : $"♫ Sekme Sesi: %{v}";
+            muteBtn.Content = v == 0 ? "♫ Sesi Aç" : "× Sustur";
             UpdateVolumeButton();
         };
         muteBtn.Click += (_, _) =>
@@ -4200,7 +4309,7 @@ public partial class MainWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         foreach (var preset in new[] { 0, 25, 50, 100, 200, 300 })
         {
-            var b = new Button { Content = preset == 0 ? "🔇" : $"%{preset}", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 4, 0), Padding = new Thickness(6, 2, 6, 2), FontSize = 11 };
+            var b = new Button { Content = preset == 0 ? "×" : $"%{preset}", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 4, 0), Padding = new Thickness(6, 2, 6, 2), FontSize = 11 };
             int pv = preset;
             b.Click += (_, _) => sl.Value = pv;
             row.Children.Add(b);
@@ -4208,7 +4317,7 @@ public partial class MainWindow : Window
         box.Children.Add(hdr); box.Children.Add(sl); box.Children.Add(row);
 
         // #18 Video Playback Speed (0.5x - 3.0x) & Audio EQ Presets
-        box.Children.Add(new TextBlock { Text = $"⏩ Oynatma Hızı: {tab.PlaybackSpeed:0.##}x", FontWeight = FontWeights.SemiBold, FontSize = 11.5, Margin = new Thickness(0, 10, 0, 4) });
+        box.Children.Add(new TextBlock { Text = $"» Oynatma Hızı: {tab.PlaybackSpeed:0.##}x", FontWeight = FontWeights.SemiBold, FontSize = 11.5, Margin = new Thickness(0, 10, 0, 4) });
         var spdRow = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var sp in new[] { 0.5, 1.0, 1.25, 1.5, 2.0, 3.0 })
         {
@@ -4219,7 +4328,7 @@ public partial class MainWindow : Window
         }
         box.Children.Add(spdRow);
 
-        box.Children.Add(new TextBlock { Text = "🎚 Ses Ekolayzeri (EQ)", FontWeight = FontWeights.SemiBold, FontSize = 11.5, Margin = new Thickness(0, 8, 0, 4) });
+        box.Children.Add(new TextBlock { Text = "≡ Ses Ekolayzeri (EQ)", FontWeight = FontWeights.SemiBold, FontSize = 11.5, Margin = new Thickness(0, 8, 0, 4) });
         var eqRow = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (en, b, m, t) in new[] { ("Düz", 0.0, 0.0, 0.0), ("Bass+", 8.0, 0.0, 1.0), ("Vokal", -2.0, 6.0, 3.0), ("Sinema", 6.0, 2.0, 5.0) })
         {
@@ -4238,7 +4347,7 @@ public partial class MainWindow : Window
     {
         var pop = new Popup { PlacementTarget = MediaCtrlBtn, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true };
         var stack = new StackPanel { Width = 330 };
-        stack.Children.Add(new TextBlock { Text = "⏯ Evrensel Medya & Yüzen Video (PiP)", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        stack.Children.Add(new TextBlock { Text = "▸‖ Evrensel Medya & Yüzen Video (PiP)", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
         for (int i = 0; i < _tabs.Count; i++)
         {
             var t = _tabs[i];
@@ -4246,7 +4355,7 @@ public partial class MainWindow : Window
             var card = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             card.Children.Add(new TextBlock { Text = t.CurrentTitle, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 4) });
             var btns = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var (lbl, act) in new[] { ("⏪ -10s", "back"), ("⏯ Oynat", "toggle"), ("⏩ +10s", "fwd"), ("📺 PiP", "pip") })
+            foreach (var (lbl, act) in new[] { ("« -10s", "back"), ("▸‖ Oynat", "toggle"), ("» +10s", "fwd"), ("▭ PiP", "pip") })
             {
                 var b = new Button { Content = lbl, Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 4, 0), FontSize = 11 };
                 var a = act;
@@ -4257,8 +4366,8 @@ public partial class MainWindow : Window
                         bool ok = await t.TogglePictureInPictureAsync();
                         if (!ok)
                         {
-                            b.Content = "⚠ Video Yok";
-                            _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.BeginInvoke(() => b.Content = "📺 PiP"));
+                            b.Content = "! Video Yok";
+                            _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.BeginInvoke(() => b.Content = "▭ PiP"));
                         }
                     }
                     else await t.ControlMediaAsync(a);
@@ -4275,7 +4384,7 @@ public partial class MainWindow : Window
             var active = ActiveTab;
             var capFrameBtn = new Button
             {
-                Content = "📸 Videodan Anlık Kare Yakala (PNG + Pano • Ctrl+Shift+F)",
+                Content = "◎ Videodan Anlık Kare Yakala (PNG + Pano • Ctrl+Shift+F)",
                 Style = (Style)Application.Current.Resources["PillButton"],
                 Padding = new Thickness(10, 5, 10, 5),
                 Margin = new Thickness(0, 2, 0, 8),
@@ -4286,12 +4395,12 @@ public partial class MainWindow : Window
             {
                 capFrameBtn.Content = "⏳ Kare yakalanıyor...";
                 var (ok, msg) = await CaptureActiveVideoFrameAsync();
-                capFrameBtn.Content = ok ? $"✓ {msg} (Panoya kopyalandı)" : $"⚠ {msg}";
+                capFrameBtn.Content = ok ? $"✓ {msg} (Panoya kopyalandı)" : $"! {msg}";
             };
             stack.Children.Add(capFrameBtn);
 
             stack.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["LineBrush"], Margin = new Thickness(0, 4, 0, 8) });
-            stack.Children.Add(new TextBlock { Text = "🎬 Sinema Video Filtreleri (Aktif Sekme)", FontWeight = FontWeights.Bold, FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+            stack.Children.Add(new TextBlock { Text = "▸ Sinema Video Filtreleri (Aktif Sekme)", FontWeight = FontWeights.Bold, FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
 
             var brightSlider = new Slider { Minimum = 50, Maximum = 180, Value = 100, Width = 175, VerticalAlignment = VerticalAlignment.Center };
             var contSlider = new Slider { Minimum = 50, Maximum = 180, Value = 100, Width = 175, VerticalAlignment = VerticalAlignment.Center };
@@ -4315,9 +4424,9 @@ public partial class MainWindow : Window
                 stack.Children.Add(row);
             }
 
-            AddRow("☀ Parlaklık", brightSlider);
+            AddRow("○ Parlaklık", brightSlider);
             AddRow("◐ Kontrast", contSlider);
-            AddRow("🎨 Doygunluk", satSlider);
+            AddRow("◈ Doygunluk", satSlider);
             stack.Children.Add(cropChk);
 
             var resetBtn = new Button { Content = "↺ Filtreleri Sıfırla", Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(10, 3, 10, 3), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right };
@@ -4480,11 +4589,11 @@ public partial class MainWindow : Window
             if (t != null) await t.ClearAllBrowsingDataAsync();
             App.History.ClearRange("all");
             App.ActivityLog.Log("PRIVACY", "SUCCESS", "Tek tıkla çerezler, önbellek ve tarama izleri temizlendi.");
-            ShowQuickToast("🧹 Çerezler, önbellek ve tarama geçmişi temizlendi!");
+            ShowQuickToast("◌ Çerezler, önbellek ve tarama geçmişi temizlendi!");
         }
         catch (Exception ex)
         {
-            ShowQuickToast($"⚠ Temizleme hatası: {ex.Message}");
+            ShowQuickToast($"! Temizleme hatası: {ex.Message}");
         }
     }
 
@@ -4502,7 +4611,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShieldsSyncStatusLbl.Text = $"⚠ Güncelleme hatası: {ex.Message}";
+            ShieldsSyncStatusLbl.Text = $"! Güncelleme hatası: {ex.Message}";
         }
         finally
         {
@@ -4534,12 +4643,12 @@ public partial class MainWindow : Window
         try
         {
             var (ok, msg) = await tab.LoadExtensionFromStoreAsync(tab.CurrentUrl);
-            ShowQuickToast(ok ? $"✓ {msg}" : $"⚠ {msg}", 3200);
+            ShowQuickToast(ok ? $"✓ {msg}" : $"! {msg}", 3200);
             if (ok) await RefreshExtensionsToolbarAsync();
         }
         catch (Exception ex)
         {
-            ShowQuickToast($"⚠ Kurulum hatası: {ex.Message}", 3200);
+            ShowQuickToast($"! Kurulum hatası: {ex.Message}", 3200);
         }
         finally
         {
@@ -4611,7 +4720,7 @@ public partial class MainWindow : Window
             {
                 var captured = ext;
                 manifestMap.TryGetValue(ext.Name, out var info);
-                object btnContent = string.IsNullOrWhiteSpace(ext.Name) ? "🧩" : ext.Name[..1].ToUpperInvariant();
+                object btnContent = string.IsNullOrWhiteSpace(ext.Name) ? "⬡" : ext.Name[..1].ToUpperInvariant();
                 if (!string.IsNullOrEmpty(info?.IconPath) && File.Exists(info.IconPath))
                 {
                     try
@@ -4933,7 +5042,7 @@ public partial class MainWindow : Window
                         if (!string.IsNullOrEmpty(pExe))
                         {
                             try { Process.Start(new ProcessStartInfo(pExe, $"\"{payload}\"") { WorkingDirectory = Path.GetDirectoryName(pExe) ?? "", UseShellExecute = true }); } catch { }
-                            ShowQuickToast("▶ Aether Pulse ile açılıyor...");
+                            ShowQuickToast("▸ Aether Pulse ile açılıyor...");
                         }
                         else ShowQuickToast("Aether Pulse kurulu değil (Setup ile kurabilirsin).");
                     }
@@ -4944,7 +5053,7 @@ public partial class MainWindow : Window
                         MediaCenterPane.Visibility = Visibility.Visible;
                         ManualVideoUrlBox.Text = payload;
                         MediaTabs.SelectedIndex = 0;
-                        ShowQuickToast("⬇ Bağlantı Medya Merkezi'ne aktarıldı.");
+                        ShowQuickToast("↓ Bağlantı Medya Merkezi'ne aktarıldı.");
                     }
                     break;
                 case "copy_image_data":
@@ -4962,12 +5071,12 @@ public partial class MainWindow : Window
                             bmp.EndInit();
                             bmp.Freeze();
                             Clipboard.SetImage(bmp);
-                            ShowQuickToast("📋 Görsel panoya kopyalandı.");
+                            ShowQuickToast("▤ Görsel panoya kopyalandı.");
                         }
                         catch
                         {
                             try { Clipboard.SetText(payload); } catch { }
-                            ShowQuickToast("🔗 Görsel bağlantısı panoya kopyalandı.");
+                            ShowQuickToast("↗ Görsel bağlantısı panoya kopyalandı.");
                         }
                     }
                     break;
@@ -5023,7 +5132,7 @@ public partial class MainWindow : Window
                     await File.WriteAllBytesAsync(fullPath, pngBytes);
                     if (snapBmp != null)
                         try { Clipboard.SetImage(snapBmp); } catch { }
-                    ShowQuickToast($"📸 Harita kaydedildi + panoya kopyalandı: {fileName}", 3200);
+                    ShowQuickToast($"◎ Harita kaydedildi + panoya kopyalandı: {fileName}", 3200);
                     break;
                 }
                 case "maps_download_hd":
@@ -5050,7 +5159,7 @@ public partial class MainWindow : Window
                                 }
                             }
                             if (count > 0)
-                                ShowQuickToast($"🖼 {count} orijinal HD görsel indiriliyor → {Path.GetFileName(outDir)}", 3000);
+                                ShowQuickToast($"▭ {count} orijinal HD görsel indiriliyor → {Path.GetFileName(outDir)}", 3000);
                         }
                         catch { }
                     }
@@ -5395,7 +5504,7 @@ public partial class MainWindow : Window
                 var tmpFile = Path.Combine(tmpDir, $"pl_{DateTime.Now:HHmmss}_{Guid.NewGuid().ToString("N")[..6]}.m3u8");
                 File.WriteAllText(tmpFile, rawPlaylist);
                 _downloads.StartVideoDownload(tmpFile, cleanTitle, effectiveReferer);
-                ShowQuickToast($"⬇ AetherDM -> FFmpeg/yt-dlp ile tek dosya indiriliyor: {cleanTitle}", 3200);
+                ShowQuickToast($"↓ AetherDM -> FFmpeg/yt-dlp ile tek dosya indiriliyor: {cleanTitle}", 3200);
                 return;
             }
 
@@ -5404,22 +5513,22 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(audioUrl) && !audioUrl.Equals(url, StringComparison.OrdinalIgnoreCase))
             {
                 _downloads.StartMuxedAvDownload(url, audioUrl, cleanTitle, effectiveReferer);
-                ShowQuickToast($"⬇ AetherDM -> Video + Ses tek MP4 birleştiriliyor: {cleanTitle}", 3200);
+                ShowQuickToast($"↓ AetherDM -> Video + Ses tek MP4 birleştiriliyor: {cleanTitle}", 3200);
             }
             else if (isHls || category.Equals("HLS", StringComparison.OrdinalIgnoreCase) || category.Equals("DASH", StringComparison.OrdinalIgnoreCase))
             {
                 _downloads.StartVideoDownload(url, cleanTitle, effectiveReferer);
-                ShowQuickToast($"⬇ AetherDM -> Tek dosya video indiriliyor: {cleanTitle}", 3200);
+                ShowQuickToast($"↓ AetherDM -> Tek dosya video indiriliyor: {cleanTitle}", 3200);
             }
             else
             {
                 _downloads.StartDirectFileDownload(url, cleanTitle, category, effectiveReferer);
-                ShowQuickToast($"⬇ AetherDM -> İndirme başlatıldı: {cleanTitle}", 2800);
+                ShowQuickToast($"↓ AetherDM -> İndirme başlatıldı: {cleanTitle}", 2800);
             }
         }
         catch (Exception ex)
         {
-            ShowQuickToast($"⚠ AetherDM aktarım hatası: {ex.Message}", 3200);
+            ShowQuickToast($"! AetherDM aktarım hatası: {ex.Message}", 3200);
         }
     }
 
@@ -5545,7 +5654,7 @@ public partial class MainWindow : Window
             else
             {
                 TranslateBtn.FontFamily = uiFont;
-                TranslateBtn.Content = style == "minimal" ? "文" : "🌐";
+                TranslateBtn.Content = style == "minimal" ? "文" : "◎";
             }
             TranslateBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
             TranslateBtn.ToolTip = "Yerleşik Sayfa & Metin Çevirmeni (Ctrl+Shift+Y)";
@@ -5754,7 +5863,7 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(QuickTranslateOutput.Text))
         {
-            try { Clipboard.SetText(QuickTranslateOutput.Text); TranslateStatusLbl.Text = "📋 Kopyalandı"; }
+            try { Clipboard.SetText(QuickTranslateOutput.Text); TranslateStatusLbl.Text = "▤ Kopyalandı"; }
             catch { }
         }
     }
@@ -5869,7 +5978,7 @@ public partial class MainWindow : Window
     private void UpdateDownloadsTabBadge()
     {
         int cnt = _downloads.Items.Count;
-        TabDownloadsItem.Header = cnt > 0 ? $"⬇ İndir ({cnt})" : "⬇ İndir";
+        TabDownloadsItem.Header = cnt > 0 ? $"↓ İndir ({cnt})" : "↓ İndir";
     }
 
     private void ClearFinishedDownloads_Click(object sender, RoutedEventArgs e)
@@ -6095,7 +6204,7 @@ public partial class MainWindow : Window
         {
             var playBtn = new Button
             {
-                Content = "▶ İzle", ToolTip = "Harici oynatıcıda (VLC / mpv / ffplay) aç",
+                Content = "▸ İzle", ToolTip = "Harici oynatıcıda (VLC / mpv / ffplay) aç",
                 Style = (Style)Application.Current.Resources["PillButton"],
                 Padding = new Thickness(8, 3, 8, 3), FontSize = 11, Margin = new Thickness(0, 0, 5, 0)
             };
@@ -6352,7 +6461,7 @@ public partial class MainWindow : Window
                 return;
             }
             VideoProbeBox.Visibility = Visibility.Visible;
-            VideoProbeTitleLbl.Text = "🔍 Video bilgisi ve boyutu hesaplanıyor...";
+            VideoProbeTitleLbl.Text = "⌕ Video bilgisi ve boyutu hesaplanıyor...";
             VideoProbeInfoLbl.Text = "Lütfen bekleyin...";
             var res = await _downloads.ProbeVideoAsync(targetUrl);
             VideoProbeTitleLbl.Text = res.Title;
@@ -6381,7 +6490,7 @@ public partial class MainWindow : Window
         var st = MediaToolsManager.GetStatus();
         MediaToolsStatusLbl.Text = st.Summary;
         MediaToolsStatusLbl.Foreground = new SolidColorBrush(st.AllReady ? Color.FromRgb(52, 211, 153) : Color.FromRgb(251, 191, 36));
-        MediaToolsInstallBtn.Content = st.AllReady ? "↻ Güncelle" : "⬇ Araçları Kur";
+        MediaToolsInstallBtn.Content = st.AllReady ? "↻ Güncelle" : "↓ Araçları Kur";
     }
 
     private async void InstallMediaTools_Click(object sender, RoutedEventArgs e)
@@ -6395,7 +6504,7 @@ public partial class MainWindow : Window
                 msg => Dispatcher.BeginInvoke(() => MediaToolsStatusLbl.Text = msg),
                 forceUpdate: force);
             RefreshMediaToolsStatusUi();
-            ShowQuickToast(st.AllReady ? "✓ Medya Merkezi araçları (yt-dlp & FFmpeg) hazır!" : "⚠ Bazı araçlar indirilemedi.");
+            ShowQuickToast(st.AllReady ? "✓ Medya Merkezi araçları (yt-dlp & FFmpeg) hazır!" : "! Bazı araçlar indirilemedi.");
         }
         finally
         {
@@ -6414,7 +6523,7 @@ public partial class MainWindow : Window
         var fmt = (MediaFormatCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "mp3";
         _downloads.StartLocalMediaConvert(dlg.FileName, fmt);
         MediaTabs.SelectedIndex = 4;
-        ShowQuickToast($"🔄 FFmpeg dönüştürme başlatıldı → {fmt.ToUpperInvariant()}");
+        ShowQuickToast($"↻ FFmpeg dönüştürme başlatıldı → {fmt.ToUpperInvariant()}");
     }
 
     private void DownloadPageVideoAudio_Click(object sender, RoutedEventArgs e)
@@ -6462,23 +6571,36 @@ public partial class MainWindow : Window
             var manual = (ManualAudioUrlBox?.Text ?? "").Trim();
             var url = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (tab?.CurrentUrl ?? "");
             if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-            if (string.IsNullOrEmpty(manual) && url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase) && tab != null)
+
+            if (url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase))
             {
                 AppendMediaLog("INFO", "Spotify şarkı bilgisi okunuyor...");
-                var query = await tab.ExtractSpotifyTrackAsync();
+                string? query = null;
+
+                // 1. If pasted manually (or a direct /track/ URL), resolve via Spotify oEmbed + metadata first
+                if (!string.IsNullOrEmpty(manual) || url.Contains("/track/", StringComparison.OrdinalIgnoreCase))
+                    query = await DownloadService.ResolveSpotifyTrackQueryAsync(url);
+
+                // 2. Fallback / active-tab DOM extraction (now-playing bar or viewed track page)
+                if (string.IsNullOrWhiteSpace(query) && string.IsNullOrEmpty(manual) && tab != null)
+                    query = await tab.ExtractSpotifyTrackAsync();
+
                 if (string.IsNullOrWhiteSpace(query))
                 {
                     AppendMediaLog("WARN", "Spotify'da açık veya çalan bir şarkı algılanamadı.");
-                    MessageBox.Show("Spotify'da açık veya çalan bir şarkı algılanamadı.", "MP3 İndirici");
+                    MessageBox.Show("Spotify şarkı adı okunamadı. Lütfen bir şarkı sayfası açın, şarkıyı çalın veya doğrudan şarkı bağlantısını (open.spotify.com/track/...) yapıştırın.", "MP3 İndirici");
                     return;
                 }
-                _downloads.StartVideoDownload(query, query, url, audioOnly: true, isSearchQuery: true);
+
+                _downloads.StartVideoDownload(query, query, url, audioOnly: true, isSearchQuery: true, containerFormat: "mp3");
+                if (!string.IsNullOrEmpty(manual)) ManualAudioUrlBox!.Text = "";
                 MediaTabs.SelectedIndex = 4;
                 AppendMediaLog("INFO", $"MP3 indiriliyor: {query}");
                 return;
             }
+
             var title = string.IsNullOrEmpty(manual) ? (tab?.CurrentTitle ?? url) : url;
-            _downloads.StartVideoDownload(url, title, url, audioOnly: true);
+            _downloads.StartVideoDownload(url, title, url, audioOnly: true, containerFormat: "mp3");
             if (!string.IsNullOrEmpty(manual)) ManualAudioUrlBox!.Text = "";
             MediaTabs.SelectedIndex = 4;
             AppendMediaLog("INFO", "MP3 indirmesi başlatıldı.");
@@ -6733,7 +6855,7 @@ public partial class MainWindow : Window
         {
             _dlHadActiveDownloadsForPower = _downloads.Items.Any(d => !d.IsDone && !d.IsError) || _scheduledDownloads.Count > 0;
             var lbl = _dlPostPowerAction == "shutdown" ? "PC'yi Kapat" : "PC'yi Uyut";
-            ShowQuickToast($"⚡ İndirme sonrası güç eylemi ayarlandı: {lbl}");
+            ShowQuickToast($"◈ İndirme sonrası güç eylemi ayarlandı: {lbl}");
         }
     }
 
@@ -6837,7 +6959,7 @@ public partial class MainWindow : Window
                 MediaTabs.SelectedIndex = 4;
                 DlPowerCountdownBanner.Visibility = Visibility.Visible;
                 var verb = _dlPostPowerAction == "shutdown" ? "kapatılacak" : "uyutulacak";
-                ShowQuickToast($"⚡ Tüm indirmeler bitti! PC 15 sn içinde {verb} (İndirme Merkezi'nden iptal edilebilir).");
+                ShowQuickToast($"◈ Tüm indirmeler bitti! PC 15 sn içinde {verb} (İndirme Merkezi'nden iptal edilebilir).");
             }
             else
             {
@@ -6845,7 +6967,7 @@ public partial class MainWindow : Window
             }
 
             var actionLbl = _dlPostPowerAction == "shutdown" ? "kapatılacak" : "uyutulacak";
-            DlPowerCountdownText.Text = $"⚡ Tüm indirmeler tamamlandı! PC {_dlPowerCountdownSec} sn içinde {actionLbl}...";
+            DlPowerCountdownText.Text = $"◈ Tüm indirmeler tamamlandı! PC {_dlPowerCountdownSec} sn içinde {actionLbl}...";
 
             if (_dlPowerCountdownSec <= 0)
             {
@@ -6874,7 +6996,7 @@ public partial class MainWindow : Window
                 _downloads.StartDirectFileDownload(job.Url, job.Title, "Belge", job.Url, targetDir: App.Settings.Data.DownloadsDir);
 
             _dlHadActiveDownloadsForPower = true;
-            ShowQuickToast($"▶ Zamanlı indirme başlatıldı: {job.Title}");
+            ShowQuickToast($"▸ Zamanlı indirme başlatıldı: {job.Title}");
             App.ActivityLog.Log("DL", "SUCCESS", $"Zamanlı indirme başlatıldı: {job.Url}");
         }
         catch (Exception ex)
@@ -7176,7 +7298,7 @@ public partial class MainWindow : Window
             NormalizeContiguousTabGroups();
             if (firstRestored != null) SwitchToTab(_tabs.IndexOf(firstRestored));
             PersistCurrentSession();
-            ShowQuickToast($"🔄 {restored} sekme önceki oturumdan kurtarıldı!");
+            ShowQuickToast($"↻ {restored} sekme önceki oturumdan kurtarıldı!");
         }
         else
         {
@@ -7408,7 +7530,7 @@ public partial class MainWindow : Window
                         break;
                     case "dnsOverHttpsProvider":
                         d.DnsOverHttpsProvider = val.GetString() ?? "system";
-                        ShowQuickToast("🔒 Şifreli DNS (DoH) güncellendi — tam etkinleşmesi için tarayıcıyı yeniden başlatın.");
+                        ShowQuickToast("● Şifreli DNS (DoH) güncellendi — tam etkinleşmesi için tarayıcıyı yeniden başlatın.");
                         break;
                     case "mouseGesturesEnabled":
                         d.MouseGesturesEnabled = val.GetBoolean();
@@ -7562,7 +7684,7 @@ public partial class MainWindow : Window
                     if (t.IsSleeping) { t.WakeTab(); woke++; }
                 }
                 RebuildTabStrips();
-                App.ActivityLog.Log("PERF", "INFO", $"☀ {woke} uyuyan sekme uyandırıldı.");
+                App.ActivityLog.Log("PERF", "INFO", $"○ {woke} uyuyan sekme uyandırıldı.");
             }
             else if (action == "remove_shield_whitelist")
             {
@@ -7590,7 +7712,7 @@ public partial class MainWindow : Window
                 foreach (var tabItem in _tabs) _ = tabItem.RefreshContentFilterScriptAsync();
                 UpdateShieldsButton();
                 _ = RefreshSettingsTabPreservingStateAsync(tab);
-                MessageBox.Show(report.Summary, "🛡 Aether Kalkan Listeleri");
+                MessageBox.Show(report.Summary, "◈ Aether Kalkan Listeleri");
             }
             else if (action == "clear_browsing_data")
             {
@@ -7603,14 +7725,14 @@ public partial class MainWindow : Window
                 {
                     App.Settings.Data.BrowserLockPin = LockSecurityCrypto.HashPin(pin);
                     App.Settings.Save();
-                    MessageBox.Show("Tarayıcı kilidi PIN şifresi SHA-256 ile güvenle kaydedildi!\nCtrl+Shift+L ile tarayıcıyı tam ekran kilitleyebilirsin.", "🔒 Tarayıcı Kilidi");
+                    MessageBox.Show("Tarayıcı kilidi PIN şifresi SHA-256 ile güvenle kaydedildi!\nCtrl+Shift+L ile tarayıcıyı tam ekran kilitleyebilirsin.", "● Tarayıcı Kilidi");
                 }
             }
             else if (action == "clear_lock_pin")
             {
                 App.Settings.Data.BrowserLockPin = "";
                 App.Settings.Save();
-                MessageBox.Show("Tarayıcı kilidi PIN şifresi kaldırıldı.", "🔒 Tarayıcı Kilidi");
+                MessageBox.Show("Tarayıcı kilidi PIN şifresi kaldırıldı.", "● Tarayıcı Kilidi");
             }
             else if (action == "lock_browser")
             {
@@ -7630,12 +7752,12 @@ public partial class MainWindow : Window
                     if (!string.IsNullOrEmpty(pStr)) cfg.LockAlertSmtpPass = LockSecurityCrypto.ProtectSecret(pStr);
                 }
                 App.Settings.Save();
-                MessageBox.Show("Tarayıcı Kilidi güvenlik uyarısı ayarları kaydedildi!", "🚨 Güvenlik Uyarısı");
+                MessageBox.Show("Tarayıcı Kilidi güvenlik uyarısı ayarları kaydedildi!", "! Güvenlik Uyarısı");
             }
             else if (action == "test_lock_alert")
             {
                 var (ok, summary) = await LockAlertService.SendFailedAttemptAlertAsync(App.Settings, 3, isTest: true);
-                MessageBox.Show(summary, ok ? "✅ Test Uyarısı Gönderildi" : "⚠ Test Uyarısı Durumu");
+                MessageBox.Show(summary, ok ? "✓ Test Uyarısı Gönderildi" : "! Test Uyarısı Durumu");
             }
             else if (action == "factory_reset_settings")
             {
@@ -7653,26 +7775,26 @@ public partial class MainWindow : Window
             }
             else if (action == "install_update_pulse")
             {
-                ShowQuickToast("⬇ Aether Pulse indiriliyor / güncelleniyor...");
+                ShowQuickToast("↓ Aether Pulse indiriliyor / güncelleniyor...");
                 var (ok, msg) = await GitHubUpdateService.InstallOrUpdatePulseAsync(App.Settings.Data.GitHubUpdateRepo, s => Dispatcher.BeginInvoke(() => ShowQuickToast(s)));
                 ApplyInstalledComponentVisibility();
-                ShowQuickToast(ok ? $"✓ {msg}" : $"⚠ {msg}", 3800);
+                ShowQuickToast(ok ? $"✓ {msg}" : $"! {msg}", 3800);
                 RefreshOpenSettingsTabs();
             }
             else if (action == "install_update_ytdlp")
             {
-                ShowQuickToast("⬇ yt-dlp indiriliyor / güncelleniyor...");
+                ShowQuickToast("↓ yt-dlp indiriliyor / güncelleniyor...");
                 var path = await MediaToolsManager.EnsureYtDlpAsync(s => Dispatcher.BeginInvoke(() => ShowQuickToast(s)), forceUpdate: true);
                 RefreshMediaToolsStatusUi();
-                ShowQuickToast(path != null ? "✓ yt-dlp kuruldu / güncellendi." : "⚠ yt-dlp indirilemedi.", 3200);
+                ShowQuickToast(path != null ? "✓ yt-dlp kuruldu / güncellendi." : "! yt-dlp indirilemedi.", 3200);
                 RefreshOpenSettingsTabs();
             }
             else if (action == "install_update_ffmpeg")
             {
-                ShowQuickToast("⬇ FFmpeg & FFprobe indiriliyor (~80 MB)...");
+                ShowQuickToast("↓ FFmpeg & FFprobe indiriliyor (~80 MB)...");
                 var path = await MediaToolsManager.EnsureFfmpegAsync(s => Dispatcher.BeginInvoke(() => ShowQuickToast(s)), forceUpdate: true);
                 RefreshMediaToolsStatusUi();
-                ShowQuickToast(path != null ? "✓ FFmpeg & FFprobe kuruldu / güncellendi." : "⚠ FFmpeg indirilemedi.", 3200);
+                ShowQuickToast(path != null ? "✓ FFmpeg & FFprobe kuruldu / güncellendi." : "! FFmpeg indirilemedi.", 3200);
                 RefreshOpenSettingsTabs();
             }
             else if (action == "toggle_folio_component")
@@ -7694,12 +7816,12 @@ public partial class MainWindow : Window
                     ShowQuickToast(folioOn ? "✓ Aether Folio aktifleştirildi." : "Aether Folio devre dışı bırakıldı.");
                     RefreshOpenSettingsTabs();
                 }
-                catch (Exception ex) { ShowQuickToast("⚠ Bileşen ayarı güncellenemedi: " + ex.Message); }
+                catch (Exception ex) { ShowQuickToast("! Bileşen ayarı güncellenemedi: " + ex.Message); }
             }
             else if (action == "install_dotnet9")
             {
                 try { Process.Start(new ProcessStartInfo("https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe") { UseShellExecute = true }); } catch { }
-                ShowQuickToast("⬇ .NET 9 Desktop Runtime indirici açıldı.");
+                ShowQuickToast("↓ .NET 9 Desktop Runtime indirici açıldı.");
             }
             else if (action == "sd_add")
             {
@@ -7752,14 +7874,14 @@ public partial class MainWindow : Window
             {
                 var rawUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "").Trim() : "";
                 var rawName = root.TryGetProperty("name", out var np) ? (np.GetString() ?? "").Trim() : "";
-                var rawIcon = root.TryGetProperty("icon", out var icp) ? (icp.GetString() ?? "").Trim() : "🌐";
+                var rawIcon = root.TryGetProperty("icon", out var icp) ? (icp.GetString() ?? "").Trim() : "◎";
                 bool mob = root.TryGetProperty("mobile", out var mp) && mp.GetBoolean();
                 if (!string.IsNullOrWhiteSpace(rawUrl))
                 {
                     if (!rawUrl.Contains("://")) rawUrl = "https://" + rawUrl;
                     if (string.IsNullOrWhiteSpace(rawName))
                         rawName = Uri.TryCreate(rawUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : rawUrl;
-                    App.Settings.Data.WebPanels.Add(new WebPanelItem { Name = rawName, Icon = string.IsNullOrWhiteSpace(rawIcon) ? "🌐" : rawIcon, Url = rawUrl, MobileMode = mob, ZoomPercent = 100 });
+                    App.Settings.Data.WebPanels.Add(new WebPanelItem { Name = rawName, Icon = string.IsNullOrWhiteSpace(rawIcon) ? "◎" : rawIcon, Url = rawUrl, MobileMode = mob, ZoomPercent = 100 });
                     App.Settings.Save();
                     foreach (var w in App.OpenWindows) w.RebuildWebPanelSwitcher();
                     _ = RefreshSettingsTabPreservingStateAsync(tab);
@@ -7841,7 +7963,7 @@ public partial class MainWindow : Window
                     found.Count == 0
                         ? "Bilgisayarda Steam Wallpaper Engine atölye klasörü (431960) veya uyumlu Video/Web duvar kağıdı bulunamadı.\nİstersen 'Video / HTML / Resim Ekle' ile herhangi bir yerel sahne ekleyebilirsin."
                         : $"Steam Wallpaper Engine taraması tamamlandı!\nBulunan Video/Web sahne: {found.Count}\nKütüphaneye yeni eklenen: {added}",
-                    "🌌 Aether Wallpaper Studio");
+                    "✦ Aether Wallpaper Studio");
             }
             else if (action == "select_wallpaper_item")
             {
@@ -7942,7 +8064,7 @@ public partial class MainWindow : Window
                     if (t != null) await t.ClearAllBrowsingDataAsync();
                     App.History.ClearRange("all");
                     App.ActivityLog.Log("PRIVACY", "SUCCESS", "Ayarlar üzerinden tüm tarama izleri temizlendi.");
-                    ShowQuickToast("🧹 Tüm çerezler, önbellek ve tarama geçmişi temizlendi!");
+                    ShowQuickToast("◌ Tüm çerezler, önbellek ve tarama geçmişi temizlendi!");
                 });
             }
             else if (action == "open_keybindings_editor")
@@ -8022,7 +8144,7 @@ public partial class MainWindow : Window
                 {
                     App.Settings.Data.SyncFolderPath = dlg.FolderName.Trim();
                     App.Settings.Save();
-                    ShowQuickToast($"📁 Senkron klasörü ayarlandı: {App.Settings.Data.SyncFolderPath}");
+                    ShowQuickToast($"▤ Senkron klasörü ayarlandı: {App.Settings.Data.SyncFolderPath}");
                     if (ActiveTab != null && ActiveTab.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
                         _ = RefreshSettingsTabPreservingStateAsync(ActiveTab);
                 }
@@ -8034,12 +8156,12 @@ public partial class MainWindow : Window
                 App.Settings.Save();
                 ShowQuickToast(string.IsNullOrWhiteSpace(pass)
                     ? "Senkron parolası kaldırıldı (varsayılan AES-256 anahtarı aktif)."
-                    : "🔐 Senkron parolası DPAPI korumasıyla kaydedildi.");
+                    : "● Senkron parolası DPAPI korumasıyla kaydedildi.");
             }
             else if (action == "run_folder_sync")
             {
                 var res = ProfileSyncService.SyncBidirectional(App.Settings, isShutdown: false);
-                ShowQuickToast(res.Ok ? $"✓ {res.Message}" : $"⚠ {res.Message}");
+                ShowQuickToast(res.Ok ? $"✓ {res.Message}" : $"! {res.Message}");
                 if (res.Ok)
                 {
                     if (res.NeedsUiRefresh)
@@ -8055,14 +8177,14 @@ public partial class MainWindow : Window
             else if (action == "export_folder_sync")
             {
                 var res = ProfileSyncService.ExportToFolder(App.Settings);
-                ShowQuickToast(res.Ok ? $"⬆ {res.Message}" : $"⚠ {res.Message}");
+                ShowQuickToast(res.Ok ? $"↑ {res.Message}" : $"! {res.Message}");
                 if (res.Ok && ActiveTab != null && ActiveTab.CurrentUrl.Contains("settings.html", StringComparison.OrdinalIgnoreCase))
                     _ = RefreshSettingsTabPreservingStateAsync(ActiveTab);
             }
             else if (action == "import_folder_sync")
             {
                 var res = ProfileSyncService.ImportFromFolder(App.Settings, applyPrefs: true);
-                ShowQuickToast(res.Ok ? $"⬇ {res.Message}" : $"⚠ {res.Message}");
+                ShowQuickToast(res.Ok ? $"↓ {res.Message}" : $"! {res.Message}");
                 if (res.Ok)
                 {
                     RebuildBookmarksBar();
@@ -8579,7 +8701,7 @@ public partial class MainWindow : Window
             int idx = _tabs.IndexOf(t);
             if (idx >= 0) CloseTab(idx);
         }
-        ShowQuickToast($"📦 {toArchive.Count} pasif sekme arşivlendi");
+        ShowQuickToast($"⬡ {toArchive.Count} pasif sekme arşivlendi");
         return toArchive.Count;
     }
 
@@ -8604,7 +8726,7 @@ public partial class MainWindow : Window
                 case "open_notes": OpenNotesAndRssWindow(startOnRss: false); break;
             }
         }
-        ShowQuickToast($"⚡ {chain.Name} çalıştırıldı");
+        ShowQuickToast($"◈ {chain.Name} çalıştırıldı");
     }
 
     private void TabSearchBtn_Click(object sender, RoutedEventArgs e) => OpenCommandPalette();
@@ -8616,62 +8738,62 @@ public partial class MainWindow : Window
         {
             int idx = i;
             var t = _tabs[i];
-            items.Add(new PaletteItem("🗂", t.CurrentTitle, t.CurrentUrl.Replace("https://", ""), "tab", () => SwitchToTab(idx)));
+            items.Add(new PaletteItem("▤", t.CurrentTitle, t.CurrentUrl.Replace("https://", ""), "tab", () => SwitchToTab(idx)));
         }
 
-        items.Add(new PaletteItem("🛡", "uBlock Origin Kalkanını Aç / Kapat", App.Settings.Data.ShieldsAdBlock ? "Şu an AÇIK" : "Şu an KAPALI", "action", () =>
+        items.Add(new PaletteItem("◈", "uBlock Origin Kalkanını Aç / Kapat", App.Settings.Data.ShieldsAdBlock ? "Şu an AÇIK" : "Şu an KAPALI", "action", () =>
         {
             App.Settings.Data.ShieldsAdBlock = !App.Settings.Data.ShieldsAdBlock;
             App.Settings.Save();
             UpdateShieldsButton();
             ActiveTab?.Reload();
         }));
-        items.Add(new PaletteItem("💤", "RAM Temizleyici: Arka Plan Sekmelerini Uyut", "Opera GX / Brave bellek tasarrufu", "action", SleepAllBackgroundTabs));
-        items.Add(new PaletteItem("📖", "Speedreader Temiz Makale Okuma Modu", "Alt+R", "action", () => ActiveTab?.ToggleSpeedreader()));
+        items.Add(new PaletteItem("◌", "RAM Temizleyici: Arka Plan Sekmelerini Uyut", "Opera GX / Brave bellek tasarrufu", "action", SleepAllBackgroundTabs));
+        items.Add(new PaletteItem("▤", "Speedreader Temiz Makale Okuma Modu", "Alt+R", "action", () => ActiveTab?.ToggleSpeedreader()));
         items.Add(new PaletteItem("◧", "Dikey Sekmeleri Aç / Kapat", "Brave Nightly dikey sekme çubuğu", "action", () => ToggleVerticalTabs_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("🕵", "Yeni Gizli Pencere", "Ctrl+Shift+N", "action", () => new MainWindow(isPrivate: true).Show()));
-        items.Add(new PaletteItem("🕘", "Tarama Geçmişi", "Ctrl+H", "action", OpenHistoryWindow));
-        items.Add(new PaletteItem("📥", "İndirmeler & Medya Merkezi", "Ctrl+J", "action", () => MediaCenterPane.Visibility = Visibility.Visible));
-        items.Add(new PaletteItem("📋", "Sistem & Tanı Günlüğü Merkezi", "Browser, Folio, Pulse & Çökme Logları (Ctrl+Alt+L)", "action", OpenDiagnosticsLogWindow));
-        items.Add(new PaletteItem("📚", "Book Reader V2 (CBZ / PDF / EPUB / Novel)", "Ctrl+Shift+R", "action", () => OpenOrFocusWindow(() => new BookReaderV2Window())));
-        items.Add(new PaletteItem("📑", "PDF Not Alma & Vurgulama Stüdyosu", "Fosforlu vurgulama, kalem, sayfa notları & PNG/MD", "action", () => OpenPdfAnnotator(ActiveTab?.CurrentUrl.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true ? ActiveTab.CurrentUrl : null)));
-        items.Add(new PaletteItem("📡", "Yerel Ağ (QR / LAN) Sekme Paylaşımı (Bulutsuz)", "Aynı Wi-Fi'daki telefonla çift yönlü sekme paylaş", "action", OpenLanShareWindow));
-        items.Add(new PaletteItem("🔒", "Tarayıcıyı Kilitle (PIN Ekranı)", "Ctrl+Shift+L", "action", LockBrowser));
+        items.Add(new PaletteItem("◌", "Yeni Gizli Pencere", "Ctrl+Shift+N", "action", () => new MainWindow(isPrivate: true).Show()));
+        items.Add(new PaletteItem("○", "Tarama Geçmişi", "Ctrl+H", "action", OpenHistoryWindow));
+        items.Add(new PaletteItem("↓", "İndirmeler & Medya Merkezi", "Ctrl+J", "action", () => MediaCenterPane.Visibility = Visibility.Visible));
+        items.Add(new PaletteItem("▤", "Sistem & Tanı Günlüğü Merkezi", "Browser, Folio, Pulse & Çökme Logları (Ctrl+Alt+L)", "action", OpenDiagnosticsLogWindow));
+        items.Add(new PaletteItem("▤", "Book Reader V2 (CBZ / PDF / EPUB / Novel)", "Ctrl+Shift+R", "action", () => OpenOrFocusWindow(() => new BookReaderV2Window())));
+        items.Add(new PaletteItem("▤", "PDF Not Alma & Vurgulama Stüdyosu", "Fosforlu vurgulama, kalem, sayfa notları & PNG/MD", "action", () => OpenPdfAnnotator(ActiveTab?.CurrentUrl.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true ? ActiveTab.CurrentUrl : null)));
+        items.Add(new PaletteItem("◎", "Yerel Ağ (QR / LAN) Sekme Paylaşımı (Bulutsuz)", "Aynı Wi-Fi'daki telefonla çift yönlü sekme paylaş", "action", OpenLanShareWindow));
+        items.Add(new PaletteItem("●", "Tarayıcıyı Kilitle (PIN Ekranı)", "Ctrl+Shift+L", "action", LockBrowser));
         items.Add(new PaletteItem("✂", "Çizimli Ekran Görüntüsü (Snip & Annotate)", "Vurgula, sansürle & kopyala", "action", () => _ = OpenSnipAnnotateAsync()));
-        items.Add(new PaletteItem("🔥", "Bu Siteyi Yak (Çerez + Depolamayı Sıfırla)", "Sadece aktif siteyi temizle", "action", () => { if (ActiveTab != null) _ = ActiveTab.BurnCurrentSiteDataAsync(); }));
-        items.Add(new PaletteItem("📱", "QR Kod ile Telefonda Aç", "Aktif sayfa için QR kod oluştur", "action", () => { if (ActiveTab?.CurrentUrl.StartsWith("http") == true) new QrShareWindow(ActiveTab.CurrentUrl) { Owner = this }.ShowDialog(); }));
-        items.Add(new PaletteItem("📺", "Yüzen Video (Picture-in-Picture)", "Aktif videoyu PiP penceresine al", "action", () => { if (ActiveTab != null) _ = ActiveTab.TogglePictureInPictureAsync(); }));
-        items.Add(new PaletteItem("🧹", "Tarama Verilerini Temizle (Geçmiş + Çerez + Önbellek)", "Ctrl+Shift+Delete", "action", () => _ = ClearAllBrowsingDataAsync()));
-        items.Add(new PaletteItem("🛠", "Geliştirici Araçları (DevTools)", "F12", "action", () => ActiveTab?.OpenDevTools()));
-        items.Add(new PaletteItem("🖨", "Sayfayı Yazdır / PDF Kaydet", "Ctrl+P", "action", () => ActiveTab?.PrintPage()));
+        items.Add(new PaletteItem("◆", "Bu Siteyi Yak (Çerez + Depolamayı Sıfırla)", "Sadece aktif siteyi temizle", "action", () => { if (ActiveTab != null) _ = ActiveTab.BurnCurrentSiteDataAsync(); }));
+        items.Add(new PaletteItem("▯", "QR Kod ile Telefonda Aç", "Aktif sayfa için QR kod oluştur", "action", () => { if (ActiveTab?.CurrentUrl.StartsWith("http") == true) new QrShareWindow(ActiveTab.CurrentUrl) { Owner = this }.ShowDialog(); }));
+        items.Add(new PaletteItem("▭", "Yüzen Video (Picture-in-Picture)", "Aktif videoyu PiP penceresine al", "action", () => { if (ActiveTab != null) _ = ActiveTab.TogglePictureInPictureAsync(); }));
+        items.Add(new PaletteItem("◌", "Tarama Verilerini Temizle (Geçmiş + Çerez + Önbellek)", "Ctrl+Shift+Delete", "action", () => _ = ClearAllBrowsingDataAsync()));
+        items.Add(new PaletteItem("⌘", "Geliştirici Araçları (DevTools)", "F12", "action", () => ActiveTab?.OpenDevTools()));
+        items.Add(new PaletteItem("▤", "Sayfayı Yazdır / PDF Kaydet", "Ctrl+P", "action", () => ActiveTab?.PrintPage()));
         items.Add(new PaletteItem("◫", "Bölünmüş Ekranı Aç / Kapat (Split View)", "Yan yana 2 sayfa", "action", () => ToggleSplitView_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("💬", "Kenar Çubuğu Web Panelleri", "WhatsApp, Discord, Spotify, ChatGPT", "action", () => ToggleWebPanel_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("🧩", "Chrome / Edge Eklenti Yöneticisi", ".CRX / Açık eklenti klasörü yükle", "action", () => OpenExtensions_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("🔐", "Şifreli Şifre Kasası (AES-256)", "Yerel şifre yöneticisi & CSV dışa aktar", "action", () => OpenVault_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("🚀", "GX Control — RAM & Ağ Limitörü", "Sekme bellek ölçümü, V8 GC, 3G/4G limit", "action", () => OpenGxControl_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("📸", "Tam Sayfa Ekran Görüntüsü Al (PNG)", "Kaydırmalı tüm web sayfası", "action", () => FullPageScreenshot_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("📄", "Sayfayı Çevrimdışı Arşivle (.mhtml)", "Okuma listesine internetsiz kaydet", "action", () => _ = SaveActivePageOfflineAsync()));
-        items.Add(new PaletteItem("🌙", "Bu Siteyi Karanlık Moda Zorla", "Akıllı medya-korumalı Dark Reader", "action", ToggleForceDarkForActiveSite));
-        items.Add(new PaletteItem("📜", "UserScript & Özel CSS Stüdyosu", "Site bazlı özel CSS/JS enjekte et", "action", OpenUserScripts));
-        items.Add(new PaletteItem("📝", "Notlar & Çevrimdışı Okuma Listesi", "Markdown notlar + arşivlenmiş sayfalar", "action", () => OpenNotes_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("📦", "Chrome/Brave İçe Aktar & E2EE Yedekle", "Yer imi aktar + şifreli .aetherbackup", "action", OpenImportAndBackup));
-        items.Add(new PaletteItem("📡", "RSS / Atom Haber & Manga Takipçisi", "Canlı akış okuyucu", "action", () => OpenRss_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("◇", "Kenar Çubuğu Web Panelleri", "WhatsApp, Discord, Spotify, ChatGPT", "action", () => ToggleWebPanel_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("⬡", "Chrome / Edge Eklenti Yöneticisi", ".CRX / Açık eklenti klasörü yükle", "action", () => OpenExtensions_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("●", "Şifreli Şifre Kasası (AES-256)", "Yerel şifre yöneticisi & CSV dışa aktar", "action", () => OpenVault_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("→", "GX Control — RAM & Ağ Limitörü", "Sekme bellek ölçümü, V8 GC, 3G/4G limit", "action", () => OpenGxControl_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("◎", "Tam Sayfa Ekran Görüntüsü Al (PNG)", "Kaydırmalı tüm web sayfası", "action", () => FullPageScreenshot_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("▫", "Sayfayı Çevrimdışı Arşivle (.mhtml)", "Okuma listesine internetsiz kaydet", "action", () => _ = SaveActivePageOfflineAsync()));
+        items.Add(new PaletteItem("☾", "Bu Siteyi Karanlık Moda Zorla", "Akıllı medya-korumalı Dark Reader", "action", ToggleForceDarkForActiveSite));
+        items.Add(new PaletteItem("▤", "UserScript & Özel CSS Stüdyosu", "Site bazlı özel CSS/JS enjekte et", "action", OpenUserScripts));
+        items.Add(new PaletteItem("✎", "Notlar & Çevrimdışı Okuma Listesi", "Markdown notlar + arşivlenmiş sayfalar", "action", () => OpenNotes_Click(this, new RoutedEventArgs())));
+        items.Add(new PaletteItem("⬡", "Chrome/Brave İçe Aktar & E2EE Yedekle", "Yer imi aktar + şifreli .aetherbackup", "action", OpenImportAndBackup));
+        items.Add(new PaletteItem("◎", "RSS / Atom Haber & Manga Takipçisi", "Canlı akış okuyucu", "action", () => OpenRss_Click(this, new RoutedEventArgs())));
         items.Add(new PaletteItem("✦", "Aether AI Stüdyosu (ChatGPT / Gemini / Claude / DeepSeek)", "Online AI servisleri ve sayfa özeti", "action", () => OpenAi_Click(this, new RoutedEventArgs())));
-        items.Add(new PaletteItem("📸", LocalizationService.T("ss.title") + " (Görünür Alan)", "Ekran görüntüsü al, kırp ve çiz (Ctrl+Shift+S)", "action", () => _ = OpenScreenshotStudioAsync(fullPage: false)));
+        items.Add(new PaletteItem("◎", LocalizationService.T("ss.title") + " (Görünür Alan)", "Ekran görüntüsü al, kırp ve çiz (Ctrl+Shift+S)", "action", () => _ = OpenScreenshotStudioAsync(fullPage: false)));
         items.Add(new PaletteItem("✦", LocalizationService.T("boost.title"), "Aktif site için kalıcı özel CSS (Ctrl+Shift+B)", "action", () => { if (ActiveTab != null) OpenSiteBoostCss(ActiveTab); }));
-        items.Add(new PaletteItem("🛡", LocalizationService.T("perm.title"), "Kamera, mikrofon, konum ve parmak izi koruması", "action", OpenSitePermissionsManager));
-        items.Add(new PaletteItem("⚡", LocalizationService.T("kw.title"), "yt / gh / w / tr adres çubuğu arama kısayolları", "action", () => new SearchKeywordsWindow { Owner = this }.ShowDialog()));
+        items.Add(new PaletteItem("◈", LocalizationService.T("perm.title"), "Kamera, mikrofon, konum ve parmak izi koruması", "action", OpenSitePermissionsManager));
+        items.Add(new PaletteItem("◈", LocalizationService.T("kw.title"), "yt / gh / w / tr adres çubuğu arama kısayolları", "action", () => new SearchKeywordsWindow { Owner = this }.ShowDialog()));
         items.Add(new PaletteItem("⌨", LocalizationService.T("kb.title"), "Tarayıcı klavye kısayollarını özelleştir", "action", () => new KeybindingsEditorWindow { Owner = this }.ShowDialog()));
-        items.Add(new PaletteItem("👤", LocalizationService.T("prof.title"), "İş / Kişisel / Misafir profil değiştir", "action", () => new ProfileSwitcherWindow { Owner = this }.ShowDialog()));
-        items.Add(new PaletteItem("🎬", LocalizationService.T("kb.video_controls"), "0.5x–3x hız, A-B döngü ve PiP çubuğu", "action", () => ActiveTab?.ToggleVideoControlOverlay()));
-        items.Add(new PaletteItem("📱", LocalizationService.T("menu.install_pwa"), "Aktif siteyi masaüstü uygulaması olarak kur", "action", () => { if (ActiveTab != null) InstallActiveSiteAsApp(ActiveTab); }));
-        items.Add(new PaletteItem("🧹", LocalizationService.T("menu.clean_copy"), "UTM/fbclid olmadan temiz link kopyala (Ctrl+Shift+C)", "action", CopyCleanActiveUrl));
-        items.Add(new PaletteItem("📸", LocalizationService.T("snap.save"), "Aktif çalışma alanındaki sekmeleri isimle kaydet", "action", SaveNamedSessionSnapshot));
-        items.Add(new PaletteItem("🗂", LocalizationService.T("snap.manage"), $"{App.Settings.Data.SavedSessions.Count} kayıtlı anlık görüntü", "action", OpenWorkspaceSnapshotsManagerDialog));
+        items.Add(new PaletteItem("○", LocalizationService.T("prof.title"), "İş / Kişisel / Misafir profil değiştir", "action", () => new ProfileSwitcherWindow { Owner = this }.ShowDialog()));
+        items.Add(new PaletteItem("▸", LocalizationService.T("kb.video_controls"), "0.5x–3x hız, A-B döngü ve PiP çubuğu", "action", () => ActiveTab?.ToggleVideoControlOverlay()));
+        items.Add(new PaletteItem("▯", LocalizationService.T("menu.install_pwa"), "Aktif siteyi masaüstü uygulaması olarak kur", "action", () => { if (ActiveTab != null) InstallActiveSiteAsApp(ActiveTab); }));
+        items.Add(new PaletteItem("◌", LocalizationService.T("menu.clean_copy"), "UTM/fbclid olmadan temiz link kopyala (Ctrl+Shift+C)", "action", CopyCleanActiveUrl));
+        items.Add(new PaletteItem("◎", LocalizationService.T("snap.save"), "Aktif çalışma alanındaki sekmeleri isimle kaydet", "action", SaveNamedSessionSnapshot));
+        items.Add(new PaletteItem("▤", LocalizationService.T("snap.manage"), $"{App.Settings.Data.SavedSessions.Count} kayıtlı anlık görüntü", "action", OpenWorkspaceSnapshotsManagerDialog));
         foreach (var snapItem in App.Settings.Data.SavedSessions.Take(10))
         {
             var sc = snapItem;
-            items.Add(new PaletteItem("▶", $"{LocalizationService.T("snap.restore")}: {sc.Name}", $"{sc.Tabs.Count} sekme • {sc.CreatedAt}", "action", () => RestoreNamedSession(sc)));
+            items.Add(new PaletteItem("▸", $"{LocalizationService.T("snap.restore")}: {sc.Name}", $"{sc.Tabs.Count} sekme • {sc.CreatedAt}", "action", () => RestoreNamedSession(sc)));
         }
         items.Add(new PaletteItem("◈", "Okuyucu Modu (F9)", "Sayfayı reklamsız, temiz makale düzenine çevir", "action", () => { if (ActiveTab != null) _ = ActiveTab.ToggleReaderModeAsync(); }));
         items.Add(new PaletteItem("◈", "Sekme & Kapatılan Sekme Ara (Ctrl+Shift+A)", "Açık ve son kapatılan 25 sekmede anında ara", "action", OpenTabAndClosedSearchDialog));
@@ -8680,19 +8802,19 @@ public partial class MainWindow : Window
         items.Add(new PaletteItem("◈", "Chrome / Edge / Brave Yer İmlerini İçe Aktar", "Mevcut tarayıcılardan tek tıkla yer imi aktar", "action", ImportChromiumBookmarks));
         items.Add(new PaletteItem("◈", "GitHub Güncellemelerini Kontrol Et", "GitHub Releases üzerinden yeni sürüm kontrolü", "action", () => _ = CheckGitHubUpdatesAsync(manual: true)));
         items.Add(new PaletteItem("☁", "Şifreli Bulut Senkronizasyonu (E2EE Gist)", "Yer imleri, temalar ve çalışma alanlarını cihazlar arası eşitle", "action", OpenCloudSyncWindow));
-        items.Add(new PaletteItem("📚", "Aynı Sitedeki Sekmeleri Grupla", "Domain bazlı otomatik sekme yığınlama", "action", AutoGroupTabsByDomain));
-        items.Add(new PaletteItem("🧘", "Zen Compact Modu Aç / Kapat", "Ctrl+Alt+C — Dikkat dağıtmayan tam alan", "action", ToggleCompactMode));
-        items.Add(new PaletteItem("🌐", "Tüm Sayfayı Türkçeye Çevir", "Yerinde tam sayfa çeviri", "action", () => ActiveTab?.TranslateFullPage()));
+        items.Add(new PaletteItem("▤", "Aynı Sitedeki Sekmeleri Grupla", "Domain bazlı otomatik sekme yığınlama", "action", AutoGroupTabsByDomain));
+        items.Add(new PaletteItem("◌", "Zen Compact Modu Aç / Kapat", "Ctrl+Alt+C — Dikkat dağıtmayan tam alan", "action", ToggleCompactMode));
+        items.Add(new PaletteItem("◎", "Tüm Sayfayı Türkçeye Çevir", "Yerinde tam sayfa çeviri", "action", () => ActiveTab?.TranslateFullPage()));
         foreach (var ch in App.Settings.Data.CommandChains)
         {
             var chain = ch;
             items.Add(new PaletteItem("⛓", $"Komut Zinciri: {chain.Name}", "Çoklu makro aksiyon", "action", () => RunCommandChain(chain)));
         }
-        items.Add(new PaletteItem("📝", "Hızlı Notlar (Sayfa Bağlantılı Markdown)", "Not al, kaynak bağlantısı ekle ve .md dışa aktar", "action", () => OpenNotesAndRssWindow(startOnRss: false)));
-        items.Add(new PaletteItem("📰", "RSS & Haber Akışı Okuyucu", "Reklamsız RSS / Atom / YouTube besleme takibi", "action", () => OpenNotesAndRssWindow(startOnRss: true)));
-        items.Add(new PaletteItem("📦", "Arşivlenen Sekmeler (Otomatik Sekme Arşivi)", "Pasif sekmeleri arşive taşı ve tek tıkla geri getir", "action", OpenArchivedTabsWindow));
-        items.Add(new PaletteItem("⚡", "Hazır Komut Zincirleri (Makrolar)", "Derin Odak, Temiz Çalışma Alanı, Hızlı Okuma & Not", "action", OpenCommandChainsWindow));
-        items.Add(new PaletteItem("⚙", "Estetik Özelleştirme & Ayarlar", "Ctrl+,", "action", OpenSettingsTab));
+        items.Add(new PaletteItem("✎", "Hızlı Notlar (Sayfa Bağlantılı Markdown)", "Not al, kaynak bağlantısı ekle ve .md dışa aktar", "action", () => OpenNotesAndRssWindow(startOnRss: false)));
+        items.Add(new PaletteItem("▤", "RSS & Haber Akışı Okuyucu", "Reklamsız RSS / Atom / YouTube besleme takibi", "action", () => OpenNotesAndRssWindow(startOnRss: true)));
+        items.Add(new PaletteItem("⬡", "Arşivlenen Sekmeler (Otomatik Sekme Arşivi)", "Pasif sekmeleri arşive taşı ve tek tıkla geri getir", "action", OpenArchivedTabsWindow));
+        items.Add(new PaletteItem("◈", "Hazır Komut Zincirleri (Makrolar)", "Derin Odak, Temiz Çalışma Alanı, Hızlı Okuma & Not", "action", OpenCommandChainsWindow));
+        items.Add(new PaletteItem("⌘", "Estetik Özelleştirme & Ayarlar", "Ctrl+,", "action", OpenSettingsTab));
 
         foreach (var bm in App.Settings.Data.Bookmarks)
         {
@@ -8702,7 +8824,7 @@ public partial class MainWindow : Window
         foreach (var h in App.History.Search("", "all", 20))
         {
             var u = h.Url;
-            items.Add(new PaletteItem("🕘", h.Title, h.Domain, "history", () => AddNewTab(u, true)));
+            items.Add(new PaletteItem("○", h.Title, h.Domain, "history", () => AddNewTab(u, true)));
         }
 
         OpenOrFocusWindow(() => new CommandPaletteWindow(items));
@@ -8718,7 +8840,7 @@ public partial class MainWindow : Window
             count++;
         }
         RebuildTabStrips();
-        App.ActivityLog.Log("PERF", "INFO", $"💤 Manuel RAM temizliği: {count} sekme uyutuldu.");
+        App.ActivityLog.Log("PERF", "INFO", $"◌ Manuel RAM temizliği: {count} sekme uyutuldu.");
     }
 
     private void OpenCloudSyncWindow()
@@ -8749,7 +8871,7 @@ public partial class MainWindow : Window
             Foreground = Brushes.White
         };
         var sp = new StackPanel { Margin = new Thickness(18) };
-        sp.Children.Add(new TextBlock { Text = "🧹 Tarama Verilerini Temizle", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
+        sp.Children.Add(new TextBlock { Text = "◌ Tarama Verilerini Temizle", FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
         sp.Children.Add(new TextBlock { Text = "Temizlenecek zaman aralığını ve veri türlerini seçin:", FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 3, 0, 12) });
 
         var rangeCombo = new ComboBox { Margin = new Thickness(0, 0, 0, 12) };
@@ -9065,8 +9187,8 @@ public partial class MainWindow : Window
 
         if (_lockFailedAttempts >= 3)
         {
-            LockErrorText.Text = $"🚨 {_lockFailedAttempts} kez hatalı PIN girildi! 30 saniye kilitlendi.";
-            LockAlertStatusText.Text = "📨 Güvenlik uyarısı gönderiliyor...";
+            LockErrorText.Text = $"! {_lockFailedAttempts} kez hatalı PIN girildi! 30 saniye kilitlendi.";
+            LockAlertStatusText.Text = "↗ Güvenlik uyarısı gönderiliyor...";
             StartLockCooldown(30);
 
             int count = _lockFailedAttempts;
@@ -9076,13 +9198,13 @@ public partial class MainWindow : Window
                 _ = Dispatcher.BeginInvoke(() =>
                 {
                     if (_isBrowserLocked)
-                        LockAlertStatusText.Text = $"🔔 Uyarı durumu: {summary}";
+                        LockAlertStatusText.Text = $"◉ Uyarı durumu: {summary}";
                 });
             });
         }
         else
         {
-            LockErrorText.Text = $"❌ Hatalı PIN! ({_lockFailedAttempts} / 3 deneme)";
+            LockErrorText.Text = $"× Hatalı PIN! ({_lockFailedAttempts} / 3 deneme)";
         }
     }
 
@@ -9296,7 +9418,7 @@ public partial class MainWindow : Window
         var dlg = new Window
         {
             Owner = this,
-            Title = "🎨 Özel Sekme Grubu & Renk Seçici",
+            Title = "◈ Özel Sekme Grubu & Renk Seçici",
             Width = 410,
             Height = 320,
             ResizeMode = ResizeMode.NoResize,
@@ -9351,7 +9473,7 @@ public partial class MainWindow : Window
 
         var okBtn = new Button
         {
-            Content = "✅ Grubu Kaydet", Height = 36, FontWeight = FontWeights.Bold,
+            Content = "✓ Grubu Kaydet", Height = 36, FontWeight = FontWeights.Bold,
             Background = (Brush)Application.Current.Resources["Accent1Brush"], Foreground = Brushes.White,
             BorderThickness = new Thickness(0), Cursor = Cursors.Hand
         };
@@ -10181,6 +10303,6 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(tab.CurrentUrl) || !tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         var (ok, msg) = PowerSuiteService.InstallSiteAsDesktopApp(tab.CurrentUrl, tab.CurrentTitle);
-        ShowQuickToast(ok ? LocalizationService.T("toast.pwa_installed") : $"⚠ {msg}");
+        ShowQuickToast(ok ? LocalizationService.T("toast.pwa_installed") : $"! {msg}");
     }
 }

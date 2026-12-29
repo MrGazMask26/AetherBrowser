@@ -706,7 +706,7 @@ public class BrowserTab : Grid
                         args.Cancel = true;
                         SetLoadingState(false);
                         BlockedAdsOnPage++;
-                        RecordBlockedLog($"🚨 {threatCat}: {threatHost}");
+                        RecordBlockedLog($"! {threatCat}: {threatHost}");
                         App.ActivityLog.Log("SHIELD", "WARN", $"Tehlikeli site engellendi ({threatCat}): {args.Uri}");
                         var html = PrivacyAndPowerService.BuildPhishingInterstitialHtml(args.Uri, threatHost, threatCat, threatReason);
                         Dispatcher.BeginInvoke(() =>
@@ -1053,7 +1053,7 @@ public class BrowserTab : Grid
                     args.Handled = true;
                     BlockedPopupsOnPage++;
                     var h = Uri.TryCreate(uri, UriKind.Absolute, out var bu) ? bu.Host : (string.IsNullOrWhiteSpace(uri) ? "about:blank" : uri);
-                    RecordBlockedLog($"🪟 Pop-up: {h}");
+                    RecordBlockedLog($"◫ Pop-up: {h}");
                     App.ActivityLog.Log("SHIELD", "INFO", $"Pop-up engellendi: {h}");
                     Dispatcher.BeginInvoke(() => AdBlocked?.Invoke(this, uri));
                     return;
@@ -2027,7 +2027,7 @@ public class BrowserTab : Grid
             Topmost = true
         };
         var sp = new StackPanel { Margin = new Thickness(18) };
-        sp.Children.Add(new TextBlock { Text = $"🔐 {host}", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = System.Windows.Media.Brushes.White });
+        sp.Children.Add(new TextBlock { Text = $"● {host}", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = System.Windows.Media.Brushes.White });
         sp.Children.Add(new TextBlock
         {
             Text = string.IsNullOrWhiteSpace(challenge) ? "Bu site kullanıcı adı ve şifre gerektiriyor." : $"Kimlik doğrulama gerekiyor ({challenge}).",
@@ -3293,7 +3293,7 @@ public class BrowserTab : Grid
                   } catch(_) {}
                 })();
                 """);
-            App.ActivityLog.Log("PRIVACY", "SUCCESS", $"🔥 Site yakıldı ({u.Host}): {deletedCookies} çerez + depolama temizlendi.");
+            App.ActivityLog.Log("PRIVACY", "SUCCESS", $"◆ Site yakıldı ({u.Host}): {deletedCookies} çerez + depolama temizlendi.");
             Reload();
         }
         catch { }
@@ -3345,23 +3345,49 @@ public class BrowserTab : Grid
         if (core == null) return null;
         const string js = """
             (function(){
-                const np = document.querySelector('[data-testid="now-playing-widget"]');
-                if (np) {
-                    const t = np.querySelector('[data-testid="context-item-link"]')?.textContent?.trim() || '';
-                    const a = Array.from(np.querySelectorAll('[data-testid="context-item-info-subtitles"] a')).map(x => x.textContent.trim()).join(', ');
-                    if (t) return a ? `${a} - ${t}` : t;
+                const isTrackPage = /\/track\//i.test(location.pathname || '');
+                function readTrackPage() {
+                    const h1 = (document.querySelector('main [data-testid="entityTitle"] h1, main h1, [data-testid="entityTitle"]')?.textContent || '').trim();
+                    const artists = Array.from(document.querySelectorAll('main [data-testid="creator-link"], main section a[href*="/artist/"], main a[href*="/artist/"]'))
+                        .map(x => (x.textContent || '').trim()).filter(Boolean);
+                    const uniqueArtists = [...new Set(artists)].slice(0, 3).join(', ');
+                    if (h1 && !/^spotify$/i.test(h1) && !/kitaplığın|your library/i.test(h1)) {
+                        return uniqueArtists ? `${uniqueArtists} - ${h1}` : h1;
+                    }
+                    const ogT = document.querySelector('meta[property="og:title"]')?.getAttribute('content')?.trim() || '';
+                    const ogD = document.querySelector('meta[property="og:description"]')?.getAttribute('content')?.trim() || '';
+                    if (ogT) {
+                        const m = ogD.match(/^(.+?)\s*[·•]\s*(?:Song|Şarkı|Track|Single)/i);
+                        if (m && m[1]) return `${m[1].trim()} - ${ogT}`;
+                        return ogT;
+                    }
+                    return '';
                 }
-                const h1 = document.querySelector('h1')?.textContent?.trim() || '';
-                const artist = document.querySelector('[data-testid="creator-link"]')?.textContent?.trim() || '';
-                if (h1 && !h1.toLowerCase().includes('spotify')) return artist ? `${artist} - ${h1}` : h1;
-                const docTitle = (document.title || '').replace(/\s*[-•|]\s*Spotify.*$/i, '').trim();
-                return docTitle || null;
+                function readNowPlaying() {
+                    const np = document.querySelector('[data-testid="now-playing-widget"], [data-testid="now-playing-bar"]');
+                    if (!np) return '';
+                    const t = (np.querySelector('[data-testid="context-item-link"], a[href*="/track/"], a[href*="/album/"]')?.textContent || '').trim();
+                    const a = [...new Set(Array.from(np.querySelectorAll('[data-testid="context-item-info-subtitles"] a, a[href*="/artist/"]'))
+                        .map(x => (x.textContent || '').trim()).filter(Boolean))].slice(0, 3).join(', ');
+                    if (t) return a ? `${a} - ${t}` : t;
+                    return '';
+                }
+                const first = isTrackPage ? readTrackPage() : readNowPlaying();
+                if (first) return first;
+                const second = isTrackPage ? readNowPlaying() : readTrackPage();
+                if (second) return second;
+                const docTitle = (document.title || '')
+                    .replace(/\s*[-•|]\s*(song and lyrics by|şarkısı ve şarkı sözleri|Spotify).*$/i, '')
+                    .replace(/\s*[-•|]\s*Spotify.*$/i, '')
+                    .trim();
+                return (docTitle && !/^spotify$/i.test(docTitle)) ? docTitle : null;
             })();
             """;
         try
         {
             var raw = await core.ExecuteScriptAsync(js);
-            return JsonSerializer.Deserialize<string>(raw);
+            var val = JsonSerializer.Deserialize<string>(raw);
+            return string.IsNullOrWhiteSpace(val) ? null : val.Trim();
         }
         catch { return null; }
     }
@@ -3738,9 +3764,9 @@ public class BrowserTab : Grid
                 CurrentUrl.Contains("/maps", StringComparison.OrdinalIgnoreCase))
             {
                 menu.Insert(0, MakeSep());
-                menu.Insert(0, MakeCmd("🖼 Google Maps Orijinal HD Görselleri Aç", () =>
+                menu.Insert(0, MakeCmd("▭ Google Maps Orijinal HD Görselleri Aç", () =>
                     _ = SafeCore?.ExecuteScriptAsync("window.__aetherMapsOpenGallery && window.__aetherMapsOpenGallery();")));
-                menu.Insert(0, MakeCmd("📸 Google Maps Temiz Fotoğraf Çek (PNG)", () =>
+                menu.Insert(0, MakeCmd("◎ Google Maps Temiz Fotoğraf Çek (PNG)", () =>
                     ContextActionRequested?.Invoke(this, "maps_clean_snap", CurrentTitle)));
             }
 
@@ -3759,14 +3785,14 @@ public class BrowserTab : Grid
             {
                 var link = t.LinkUri;
                 menu.Add(MakeSep());
-                menu.Add(MakeCmd("➕ Bağlantıyı Yeni Sekmede Aç", () => NewTabRequested?.Invoke(this, link, true)));
-                menu.Add(MakeCmd("📑 Arka Plan Sekmesinde Aç", () => NewTabRequested?.Invoke(this, link, false)));
-                menu.Add(MakeCmd("🕵 Gizli Pencerede Aç", () => ContextActionRequested?.Invoke(this, "open_private", link)));
+                menu.Add(MakeCmd("+ Bağlantıyı Yeni Sekmede Aç", () => NewTabRequested?.Invoke(this, link, true)));
+                menu.Add(MakeCmd("▤ Arka Plan Sekmesinde Aç", () => NewTabRequested?.Invoke(this, link, false)));
+                menu.Add(MakeCmd("◌ Gizli Pencerede Aç", () => ContextActionRequested?.Invoke(this, "open_private", link)));
                 menu.Add(MakeCmd("◫ Bölünmüş Ekranda Aç", () => ContextActionRequested?.Invoke(this, "split", link)));
-                menu.Add(MakeCmd("👁 Hızlı Önizlemede Aç", () => PeekLinkRequested?.Invoke(this, link)));
-                menu.Add(MakeCmd("▶ Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", link)));
-                menu.Add(MakeCmd("⬇ Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", link)));
-                var containerSub = env.CreateContextMenuItem("📦 Bağlantıyı Konteynerde Aç", null, CoreWebView2ContextMenuItemKind.Submenu);
+                menu.Add(MakeCmd("◎ Hızlı Önizlemede Aç", () => PeekLinkRequested?.Invoke(this, link)));
+                menu.Add(MakeCmd("▸ Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", link)));
+                menu.Add(MakeCmd("↓ Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", link)));
+                var containerSub = env.CreateContextMenuItem("⬡ Bağlantıyı Konteynerde Aç", null, CoreWebView2ContextMenuItemKind.Submenu);
                 foreach (var cDef in App.Settings.Data.Containers)
                 {
                     var cn = cDef.Name;
@@ -3774,11 +3800,11 @@ public class BrowserTab : Grid
                         ContextActionRequested?.Invoke(this, "open_in_container|" + cn, link)));
                 }
                 menu.Add(containerSub);
-                menu.Add(MakeCmd("🧹 Temiz Bağlantıyı Kopyala", () =>
+                menu.Add(MakeCmd("◌ Temiz Bağlantıyı Kopyala", () =>
                 {
                     try { System.Windows.Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(link)); } catch { }
                 }));
-                menu.Add(MakeCmd("📱 QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", link)));
+                menu.Add(MakeCmd("▯ QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", link)));
             }
 
             // 3. Contextual Image Actions
@@ -3786,19 +3812,19 @@ public class BrowserTab : Grid
             {
                 var imgUrl = t.SourceUri;
                 menu.Add(MakeSep());
-                menu.Add(MakeCmd("🖼 Görseli Yeni Sekmede Aç", () =>
+                menu.Add(MakeCmd("▭ Görseli Yeni Sekmede Aç", () =>
                     NewTabRequested?.Invoke(this, imgUrl, true)));
-                menu.Add(MakeCmd("📑 Görseli Arka Planda Aç", () =>
+                menu.Add(MakeCmd("▤ Görseli Arka Planda Aç", () =>
                     NewTabRequested?.Invoke(this, imgUrl, false)));
-                menu.Add(MakeCmd("📋 Görseli Panoya Kopyala", () =>
+                menu.Add(MakeCmd("▤ Görseli Panoya Kopyala", () =>
                     ContextActionRequested?.Invoke(this, "copy_image_data", imgUrl)));
-                menu.Add(MakeCmd("💾 Görseli İndir", () =>
+                menu.Add(MakeCmd("↓ Görseli İndir", () =>
                     ContextActionRequested?.Invoke(this, "download_image", imgUrl)));
-                menu.Add(MakeCmd("🔗 Görsel Bağlantısını Kopyala", () =>
+                menu.Add(MakeCmd("↗ Görsel Bağlantısını Kopyala", () =>
                 {
                     try { System.Windows.Clipboard.SetText(imgUrl); } catch { }
                 }));
-                menu.Add(MakeCmd("🔍 Google Lens ile Ara", () =>
+                menu.Add(MakeCmd("⌕ Google Lens ile Ara", () =>
                     NewTabRequested?.Invoke(this, "https://lens.google.com/uploadbyurl?url=" + Uri.EscapeDataString(imgUrl), true)));
             }
 
@@ -3811,14 +3837,14 @@ public class BrowserTab : Grid
                 menu.Add(MakeSep());
                 if (!string.IsNullOrWhiteSpace(targetForApps))
                 {
-                    menu.Add(MakeCmd("▶ Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", targetForApps)));
-                    menu.Add(MakeCmd("⬇ Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", targetForApps)));
+                    menu.Add(MakeCmd("▸ Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", targetForApps)));
+                    menu.Add(MakeCmd("↓ Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", targetForApps)));
                 }
                 if (!string.IsNullOrWhiteSpace(mediaUrl))
                 {
-                    menu.Add(MakeCmd("🎬 Medyayı Yeni Sekmede Aç", () =>
+                    menu.Add(MakeCmd("▸ Medyayı Yeni Sekmede Aç", () =>
                         NewTabRequested?.Invoke(this, mediaUrl, true)));
-                    menu.Add(MakeCmd("🔗 Medya Bağlantısını Kopyala", () =>
+                    menu.Add(MakeCmd("↗ Medya Bağlantısını Kopyala", () =>
                     {
                         try { System.Windows.Clipboard.SetText(mediaUrl); } catch { }
                     }));
@@ -3826,7 +3852,7 @@ public class BrowserTab : Grid
                 if (t.Kind == CoreWebView2ContextMenuTargetKind.Video)
                 {
                     menu.Add(MakeCmd("⧉ Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
-                    menu.Add(MakeCmd("📸 Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+                    menu.Add(MakeCmd("◎ Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
                 }
             }
 
@@ -3834,31 +3860,31 @@ public class BrowserTab : Grid
             menu.Add(MakeSep());
             var aetherSub = env.CreateContextMenuItem("Aether Araçları", null, CoreWebView2ContextMenuItemKind.Submenu);
             var ch = aetherSub.Children;
-            ch.Add(MakeCmd("🖼 Görseli Yeni Sekmede Aç (CSS / Overlay)", () => _ = OpenImageAtPointInNewTabAsync(args.Location.X, args.Location.Y)));
-            ch.Add(MakeCmd("▶ Bu Sayfayı Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", CurrentUrl)));
-            ch.Add(MakeCmd("⬇ Bu Sayfayı Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", CurrentUrl)));
+            ch.Add(MakeCmd("▭ Görseli Yeni Sekmede Aç (CSS / Overlay)", () => _ = OpenImageAtPointInNewTabAsync(args.Location.X, args.Location.Y)));
+            ch.Add(MakeCmd("▸ Bu Sayfayı Aether Pulse ile Aç", () => ContextActionRequested?.Invoke(this, "open_in_pulse", CurrentUrl)));
+            ch.Add(MakeCmd("↓ Bu Sayfayı Medya Merkezi ile İndir", () => ContextActionRequested?.Invoke(this, "download_in_mc", CurrentUrl)));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("📸 Ekran Görüntüsü (Görünür Alan)", () => ContextActionRequested?.Invoke(this, "viewport_screenshot", "")));
-            ch.Add(MakeCmd("📜 Tam Sayfa Ekran Görüntüsü", () => ContextActionRequested?.Invoke(this, "full_screenshot", "")));
+            ch.Add(MakeCmd("◎ Ekran Görüntüsü (Görünür Alan)", () => ContextActionRequested?.Invoke(this, "viewport_screenshot", "")));
+            ch.Add(MakeCmd("▤ Tam Sayfa Ekran Görüntüsü", () => ContextActionRequested?.Invoke(this, "full_screenshot", "")));
             ch.Add(MakeCmd("✂ Ekran Alıntısı ve Çizim", () => ContextActionRequested?.Invoke(this, "snip", "")));
-            ch.Add(MakeCmd("📸 Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+            ch.Add(MakeCmd("◎ Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("📖 Okuyucu Modu (F9)", () => _ = ToggleReaderModeAsync()));
-            ch.Add(MakeCmd("🌐 Sayfayı Çevir", () => ContextActionRequested?.Invoke(this, "translate_page", "")));
+            ch.Add(MakeCmd("▤ Okuyucu Modu (F9)", () => _ = ToggleReaderModeAsync()));
+            ch.Add(MakeCmd("◎ Sayfayı Çevir", () => ContextActionRequested?.Invoke(this, "translate_page", "")));
             ch.Add(MakeCmd("⧉ Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
             ch.Add(MakeCmd("↻ Önbelleksiz Yenile (Hard Reload)", () => _ = SafeCore?.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}")));
-            ch.Add(MakeCmd("📄 Sayfa Kaynağını Görüntüle", () => NewTabRequested?.Invoke(this, "view-source:" + CurrentUrl, true)));
-            ch.Add(MakeCmd("🛠 Öğeyi İncele (DevTools)", () => OpenDevTools()));
-            ch.Add(MakeCmd("💾 Çevrimdışı Kaydet (.mhtml)", () => ContextActionRequested?.Invoke(this, "save_offline", "")));
+            ch.Add(MakeCmd("▫ Sayfa Kaynağını Görüntüle", () => NewTabRequested?.Invoke(this, "view-source:" + CurrentUrl, true)));
+            ch.Add(MakeCmd("⌘ Öğeyi İncele (DevTools)", () => OpenDevTools()));
+            ch.Add(MakeCmd("↓ Çevrimdışı Kaydet (.mhtml)", () => ContextActionRequested?.Invoke(this, "save_offline", "")));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("⚙ Site Profili (Zoom, Ses, İzinler)", () => ContextActionRequested?.Invoke(this, "site_profile", "")));
-            ch.Add(MakeCmd("🌙 Karanlık Modu Zorla", () => ContextActionRequested?.Invoke(this, "force_dark", "")));
-            ch.Add(MakeCmd("🧹 Site Verilerini Temizle", () => _ = BurnCurrentSiteDataAsync()));
+            ch.Add(MakeCmd("⌘ Site Profili (Zoom, Ses, İzinler)", () => ContextActionRequested?.Invoke(this, "site_profile", "")));
+            ch.Add(MakeCmd("☾ Karanlık Modu Zorla", () => ContextActionRequested?.Invoke(this, "force_dark", "")));
+            ch.Add(MakeCmd("◌ Site Verilerini Temizle", () => _ = BurnCurrentSiteDataAsync()));
             ch.Add(MakeSep());
-            ch.Add(MakeCmd("📋 Pano Geçmişi (Ctrl+Shift+V)", () => ContextActionRequested?.Invoke(this, "clipboard_history", "")));
-            ch.Add(MakeCmd("📊 Görev Yöneticisi (Shift+Esc)", () => ContextActionRequested?.Invoke(this, "task_manager", "")));
-            ch.Add(MakeCmd("📱 QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", CurrentUrl)));
-            ch.Add(MakeCmd("🧹 Temiz Sayfa Bağlantısını Kopyala", () =>
+            ch.Add(MakeCmd("▤ Pano Geçmişi (Ctrl+Shift+V)", () => ContextActionRequested?.Invoke(this, "clipboard_history", "")));
+            ch.Add(MakeCmd("▤ Görev Yöneticisi (Shift+Esc)", () => ContextActionRequested?.Invoke(this, "task_manager", "")));
+            ch.Add(MakeCmd("▯ QR Kod ile Paylaş", () => ContextActionRequested?.Invoke(this, "qr", CurrentUrl)));
+            ch.Add(MakeCmd("◌ Temiz Sayfa Bağlantısını Kopyala", () =>
             {
                 try { System.Windows.Clipboard.SetText(PrivacyAndPowerService.StripTrackingParameters(CurrentUrl)); } catch { }
             }));
@@ -4525,7 +4551,7 @@ public class BrowserTab : Grid
             ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#12141a;color:#e6e8f0;overflow-y:auto;padding:48px 24px 96px;font-family:Georgia,"Segoe UI",serif;line-height:1.78;';
             const w = document.createElement('div'); w.style.cssText = 'max-width:740px;margin:0 auto;';
             const bar = document.createElement('div'); bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;padding-bottom:12px;border-bottom:1px solid #323648;font-family:"Segoe UI",sans-serif;';
-            bar.innerHTML = '<span style="color:#c084fc;font-weight:700;font-size:13px;">📖 Aether Speedreader</span>';
+            bar.innerHTML = '<span style="color:#c084fc;font-weight:700;font-size:13px;">▤ Aether Speedreader</span>';
             const cb = document.createElement('button'); cb.textContent = '✕ Orijinal Sayfa (Alt+R)';
             cb.style.cssText = 'background:#262936;color:#fff;border:1px solid #323648;border-radius:8px;padding:6px 12px;cursor:pointer;';
             cb.onclick = () => { ov.remove(); document.documentElement.style.overflow = ''; };
@@ -4674,13 +4700,13 @@ public class BrowserTab : Grid
 
           bar.append(
             btnLink, btnMath, dynSep,
-            mkBtn('🌐', 'translate'),
+            mkBtn('◎', 'translate'),
             mkBtn('⌕', 'search'),
             mkBtn('⎘', 'copy'),
             mkSep(),
             mkBtn('✎', 'note'),
             mkBtn('✦', 'highlight', '#FDE047'),
-            mkBtn('🔊', 'read')
+            mkBtn('♫', 'read')
           );
           document.documentElement.appendChild(bar);
 

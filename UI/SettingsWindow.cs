@@ -29,7 +29,7 @@ public class SettingsWindow : Window
 
         stack.Children.Add(new TextBlock
         {
-            Text = "🎨 Estetik Özelleştirme & Ayarlar",
+            Text = "◈ Estetik Özelleştirme & Ayarlar",
             FontSize = 20,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(0, 0, 0, 14)
@@ -129,7 +129,7 @@ public class SettingsWindow : Window
             b.Click += (_, _) => { App.Settings.Data.OmniboxRadius = r; App.Settings.Save(); App.ApplyTheme(App.Settings.Data.Theme); };
             geomRow.Children.Add(b);
         }
-        foreach (var (den, label) in new[] { ("compact", "📐 Kompakt Bar"), ("normal", "📐 Standart"), ("comfy", "📐 Rahat Geniş") })
+        foreach (var (den, label) in new[] { ("compact", "◫ Kompakt Bar"), ("normal", "◫ Standart"), ("comfy", "◫ Rahat Geniş") })
         {
             var b = new Button { Content = label, Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 6) };
             var d = den;
@@ -142,17 +142,17 @@ public class SettingsWindow : Window
         stack.Children.Add(SectionLabel("5. Görünüm & Kalkanlar"));
         AddCheck(stack, "★ Yer İmleri Çubuğunu Göster", App.Settings.Data.ShowBookmarksBar, v => { App.Settings.Data.ShowBookmarksBar = v; App.Settings.Save(); App.ApplyTheme(App.Settings.Data.Theme); });
         AddCheck(stack, "◨ Sağ Brave Kenar Çubuğunu Göster", App.Settings.Data.ShowSidebarRail, v => { App.Settings.Data.ShowSidebarRail = v; App.Settings.Save(); App.ApplyTheme(App.Settings.Data.Theme); });
-        AddCheck(stack, "🛡 Reklam & İzleyici Engelleyici (uBlock Kalkanı)", App.Settings.Data.ShieldsAdBlock, v => { App.Settings.Data.ShieldsAdBlock = v; App.Settings.Save(); });
-        AddCheck(stack, "🚫 Pop-up Engelleyici", App.Settings.Data.ShieldsPopups, v => { App.Settings.Data.ShieldsPopups = v; App.Settings.Save(); });
-        AddCheck(stack, "🔒 Sadece HTTPS Modu", App.Settings.Data.ShieldsHttpsOnly, v => { App.Settings.Data.ShieldsHttpsOnly = v; App.Settings.Save(); });
+        AddCheck(stack, "◈ Reklam & İzleyici Engelleyici (uBlock Kalkanı)", App.Settings.Data.ShieldsAdBlock, v => { App.Settings.Data.ShieldsAdBlock = v; App.Settings.Save(); });
+        AddCheck(stack, "⊘ Pop-up Engelleyici", App.Settings.Data.ShieldsPopups, v => { App.Settings.Data.ShieldsPopups = v; App.Settings.Save(); });
+        AddCheck(stack, "● Sadece HTTPS Modu", App.Settings.Data.ShieldsHttpsOnly, v => { App.Settings.Data.ShieldsHttpsOnly = v; App.Settings.Save(); });
 
         // 6. Startup Mode ("Kaldığın Yerden Devam Et"), Search Engine & Privacy
         stack.Children.Add(SectionLabel("6. Başlangıç Davranışı (Kaldığın Yerden Devam Et) & Gizlilik"));
         var startupRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         foreach (var (mode, label) in new[]
         {
-            ("restore", "▶ Kaldığım Yerden Devam Et (Önerilen)"),
-            ("speed_dial", "✨ Hızlı Başlangıç Sayfası"),
+            ("restore", "▸ Kaldığım Yerden Devam Et (Önerilen)"),
+            ("speed_dial", "✦ Hızlı Başlangıç Sayfası"),
             ("home_url", "⌂ Ana Sayfa (Google)")
         })
         {
@@ -182,7 +182,7 @@ public class SettingsWindow : Window
         }
         stack.Children.Add(engRow);
 
-        var winBtn = new Button { Content = "🪟 Aether v2'yi Windows Varsayılan Tarayıcı Olarak Kaydet", Style = (Style)Application.Current.Resources["PillButton"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 14) };
+        var winBtn = new Button { Content = "◫ Aether v2'yi Windows Varsayılan Tarayıcı Olarak Kaydet", Style = (Style)Application.Current.Resources["PillButton"], HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 14) };
         winBtn.Click += (_, _) =>
         {
             var exe = Environment.ProcessPath ?? "";

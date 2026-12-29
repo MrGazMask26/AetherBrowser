@@ -37,7 +37,7 @@ public class PeekPreviewWindow : Window
             Padding = new Thickness(12, 6, 12, 6)
         };
         var bar = new DockPanel();
-        var urlLbl = new TextBlock { Text = $"👁 Peek: {url}", Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#CBD5E1")), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var urlLbl = new TextBlock { Text = $"◎ Peek: {url}", Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#CBD5E1")), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var openBtn = new Button { Content = "↗ Sekmede Aç", Style = (Style)Application.Current.Resources["PillButton"], Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0) };
         openBtn.Click += (_, _) => { OpenInFullTabRequested?.Invoke(_tab?.CurrentUrl ?? url); Close(); };
         DockPanel.SetDock(openBtn, Dock.Right);
@@ -47,7 +47,7 @@ public class PeekPreviewWindow : Window
         DockPanel.SetDock(top, Dock.Top);
 
         _tab = new BrowserTab(profileDir, url);
-        _tab.UrlChanged += (_, u) => urlLbl.Text = $"👁 Peek: {u}";
+        _tab.UrlChanged += (_, u) => urlLbl.Text = $"◎ Peek: {u}";
         root.Children.Add(top);
         root.Children.Add(_tab);
         Content = root;
@@ -1226,9 +1226,9 @@ public class NotesAndReadingWindow : Window
         var tbTitle = new TextBox { Text = currentTitle, Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 6), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White };
         var tbBody = new TextBox { AcceptsReturn = true, Height = 90, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White };
         var nBtns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        var bSave = new Button { Content = "💾 Notu Kaydet", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 0) };
+        var bSave = new Button { Content = "↓ Notu Kaydet", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 6, 0) };
         bSave.Click += (_, _) => { App.Vault.SaveNote(tbTitle.Text, tbBody.Text, currentUrl); tbBody.Clear(); RefreshNotes(); };
-        var bDel = new Button { Content = "🗑 Seçili Notu Sil", Style = (Style)Application.Current.Resources["PillButton"] };
+        var bDel = new Button { Content = "× Seçili Notu Sil", Style = (Style)Application.Current.Resources["PillButton"] };
         bDel.Click += (_, _) => { if (_notesList?.SelectedItem is ListBoxItem li && li.Tag is NoteEntry n) { App.Vault.DeleteNote(n.Id); RefreshNotes(); } };
         nBtns.Children.Add(bSave); nBtns.Children.Add(bDel);
         var topN = new StackPanel(); topN.Children.Add(tbTitle); topN.Children.Add(tbBody); topN.Children.Add(nBtns);
@@ -1244,7 +1244,7 @@ public class NotesAndReadingWindow : Window
             }
         };
         noteDock.Children.Add(topN); noteDock.Children.Add(_notesList);
-        tabs.Items.Add(new TabItem { Header = "📝 Notlar", Content = noteDock });
+        tabs.Items.Add(new TabItem { Header = "✎ Notlar", Content = noteDock });
 
         // Tab 2: Offline Reading List
         var readDock = new DockPanel { Margin = new Thickness(4) };
@@ -1261,7 +1261,7 @@ public class NotesAndReadingWindow : Window
             }
         };
         readDock.Children.Add(_readList);
-        tabs.Items.Add(new TabItem { Header = "📚 Çevrimdışı Okuma Listesi", Content = readDock });
+        tabs.Items.Add(new TabItem { Header = "▤ Çevrimdışı Okuma Listesi", Content = readDock });
 
         Content = tabs;
         RefreshNotes();
@@ -1281,7 +1281,7 @@ public class NotesAndReadingWindow : Window
             var left = new StackPanel();
             left.Children.Add(new TextBlock
             {
-                Text = $"📝 {entry.Title}  •  {entry.UpdatedAt}",
+                Text = $"✎ {entry.Title}  •  {entry.UpdatedAt}",
                 FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -1303,7 +1303,7 @@ public class NotesAndReadingWindow : Window
 
             var del = new Button
             {
-                Content = "🗑", ToolTip = "Notu sil",
+                Content = "×", ToolTip = "Notu sil",
                 Style = (Style)Application.Current.Resources["PillButton"],
                 Padding = new Thickness(7, 2, 7, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0)
@@ -1329,7 +1329,7 @@ public class NotesAndReadingWindow : Window
             var left = new StackPanel();
             left.Children.Add(new TextBlock
             {
-                Text = $"📄 {item.Title}  •  {item.SavedAt}",
+                Text = $"▫ {item.Title}  •  {item.SavedAt}",
                 FontWeight = FontWeights.SemiBold, FontSize = 12.5, Foreground = Brushes.White,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -1345,7 +1345,7 @@ public class NotesAndReadingWindow : Window
 
             var del = new Button
             {
-                Content = "🗑", ToolTip = "Listeden kaldır",
+                Content = "×", ToolTip = "Listeden kaldır",
                 Style = (Style)Application.Current.Resources["PillButton"],
                 Padding = new Thickness(7, 2, 7, 2), FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0)
@@ -1387,7 +1387,7 @@ public class UserScriptsWindow : Window
             App.Settings.Save();
             Refresh();
         };
-        var bDel = new Button { Content = "🗑 Seçiliyi Sil", Style = (Style)Application.Current.Resources["PillButton"] };
+        var bDel = new Button { Content = "× Seçiliyi Sil", Style = (Style)Application.Current.Resources["PillButton"] };
         bDel.Click += (_, _) =>
         {
             if (_list?.SelectedItem is ListBoxItem li && li.Tag is UserScriptItem u)
@@ -1411,7 +1411,7 @@ public class UserScriptsWindow : Window
     {
         _list.Items.Clear();
         foreach (var s in App.Settings.Data.UserScripts)
-            _list.Items.Add(new ListBoxItem { Content = $"📜 {s.Name}  [{s.DomainPattern}]  ({(s.Enabled ? "Aktif" : "Pasif")})", Tag = s });
+            _list.Items.Add(new ListBoxItem { Content = $"▤ {s.Name}  [{s.DomainPattern}]  ({(s.Enabled ? "Aktif" : "Pasif")})", Tag = s });
     }
 }
 
@@ -1428,12 +1428,12 @@ public class ImportAndBackupWindow : Window
         SourceInitialized += (_, _) => Win11Dwm.ApplyWin11Frame(this, false);
 
         var sp = new StackPanel { Margin = new Thickness(18) };
-        sp.Children.Add(new TextBlock { Text = "📥 Diğer Tarayıcılardan Yer İmlerini İçe Aktar", FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 0, 0, 10) });
+        sp.Children.Add(new TextBlock { Text = "↓ Diğer Tarayıcılardan Yer İmlerini İçe Aktar", FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 0, 0, 10) });
         var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 20) };
         foreach (var bName in new[] { "Chrome", "Brave", "Brave Nightly", "Edge", "Opera", "Opera GX" })
         {
             var bn = bName;
-            var btn = new Button { Content = $"⬇ {bn}", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 8, 8) };
+            var btn = new Button { Content = $"↓ {bn}", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 8, 8) };
             btn.Click += (_, _) =>
             {
                 var (_, msg) = VaultAndDataService.ImportBookmarksFromChromiumBrowser(bn, App.Settings);
@@ -1444,12 +1444,12 @@ public class ImportAndBackupWindow : Window
         }
         sp.Children.Add(row);
 
-        sp.Children.Add(new TextBlock { Text = "🔐 Uçtan Uca Şifreli (AES-256-GCM) Profil Yedeği", FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) });
+        sp.Children.Add(new TextBlock { Text = "● Uçtan Uca Şifreli (AES-256-GCM) Profil Yedeği", FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) });
         var pb = new PasswordBox { Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 10), Background = (Brush)Application.Current.Resources["SurfaceBrush"], Foreground = Brushes.White, ToolTip = "Yedekleme parolası" };
         sp.Children.Add(pb);
 
         var bkRow = new StackPanel { Orientation = Orientation.Horizontal };
-        var bExport = new Button { Content = "💾 Şifreli Yedek Al (.aetherbackup)", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 8, 0) };
+        var bExport = new Button { Content = "↓ Şifreli Yedek Al (.aetherbackup)", Style = (Style)Application.Current.Resources["PillButton"], Margin = new Thickness(0, 0, 8, 0) };
         bExport.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(pb.Password)) { MessageBox.Show("Önce bir şifreleme parolası girin.", "Yedekleme"); return; }
@@ -1460,7 +1460,7 @@ public class ImportAndBackupWindow : Window
                 MessageBox.Show("Şifreli yedek başarıyla oluşturuldu!", "E2EE Yedek");
             }
         };
-        var bImport = new Button { Content = "📂 Şifreli Yedekten Geri Yükle", Style = (Style)Application.Current.Resources["PillButton"] };
+        var bImport = new Button { Content = "▤ Şifreli Yedekten Geri Yükle", Style = (Style)Application.Current.Resources["PillButton"] };
         bImport.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(pb.Password)) { MessageBox.Show("Yedeğin parolasını girin.", "Geri Yükle"); return; }
@@ -1519,7 +1519,7 @@ public class RssReaderWindow : Window
     private async Task RefreshAsync()
     {
         _list.Items.Clear();
-        _list.Items.Add(new ListBoxItem { Content = "📡 Akışlar güncelleniyor..." });
+        _list.Items.Add(new ListBoxItem { Content = "◎ Akışlar güncelleniyor..." });
         var items = await VaultAndDataService.FetchRssFeedsAsync(App.Settings.Data.RssFeeds);
         _list.Items.Clear();
         foreach (var a in items)

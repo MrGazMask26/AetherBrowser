@@ -128,7 +128,7 @@ public sealed class StudioWindow : Window
         eqHeaderRow.Children.Add(_eqEnableChk);
         eqHeaderRow.Children.Add(new TextBlock
         {
-            Text = "🎛 10-Bant Ekolayzır (Audio EQ)",
+            Text = "≡ 10-Bant Ekolayzır (Audio EQ)",
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Color.FromRgb(192, 132, 252)),
@@ -250,7 +250,7 @@ public sealed class StudioWindow : Window
         _eqEnableChk.Unchecked += (_, _) => { PushEqNow(string.IsNullOrWhiteSpace(sData.EqPresetName) ? "Düz (Flat)" : sData.EqPresetName); KeepFocusInside(); };
 
         // ── Section 2: Aspect Ratio, Letterbox Crop, Rotate & Clip Export ──
-        root.Children.Add(MakeHeader("📐 Çerçeve, Döndürme & Klip Dışa Aktarma"));
+        root.Children.Add(MakeHeader("◫ Çerçeve, Döndürme & Klip Dışa Aktarma"));
         var aspectRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         (string Label, string? Aspect, string? Crop)[] frameModes =
         [
@@ -287,13 +287,13 @@ public sealed class StudioWindow : Window
         clipMp4Btn.Click += (_, _) => { onExportClip?.Invoke(false); KeepFocusInside(); };
         aspectRow.Children.Add(clipMp4Btn);
 
-        var clipGifBtn = new Button { Content = "🎞 A-B GIF Yap", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4), Focusable = false };
+        var clipGifBtn = new Button { Content = "▤ A-B GIF Yap", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Padding = new Thickness(10, 4, 10, 4), Focusable = false };
         clipGifBtn.Click += (_, _) => { onExportClip?.Invoke(true); KeepFocusInside(); };
         aspectRow.Children.Add(clipGifBtn);
         root.Children.Add(aspectRow);
 
         // ── Section 3: Live Video Color Studio ──
-        root.Children.Add(MakeHeader("🎨 Canlı Görüntü & Renk Stüdyosu"));
+        root.Children.Add(MakeHeader("◈ Canlı Görüntü & Renk Stüdyosu"));
         var curCol = getColorState();
         void PushColorNow()
         {
@@ -333,7 +333,7 @@ public sealed class StudioWindow : Window
         root.Children.Add(resetVidBtn);
 
         // ── Section 4: Subtitle & Audio Sync + Dual Subtitle ──
-        root.Children.Add(MakeHeader("💬 Çift Altyazı & Ses/Altyazı Senkron Ayarı"));
+        root.Children.Add(MakeHeader("◇ Çift Altyazı & Ses/Altyazı Senkron Ayarı"));
         var subRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
         var loadDual = new Button { Content = "+ İkincil Altyazı Yükle (TR+EN)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6), Focusable = false };
         loadDual.Click += (_, _) =>
@@ -350,7 +350,7 @@ public sealed class StudioWindow : Window
         var delayPlus = new Button { Content = "Altyazı +50ms (H)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 6, 6), Focusable = false };
         delayPlus.Click += (_, _) => { onSubDelayDelta(+50); KeepFocusInside(); };
 
-        var onlineSubBtn = new Button { Content = "🌐 Online Altyazı Ara (Ctrl+D)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6), Focusable = false };
+        var onlineSubBtn = new Button { Content = "◎ Online Altyazı Ara (Ctrl+D)", Style = (Style)Application.Current.Resources["PillBtn"], Margin = new Thickness(0, 0, 8, 6), Focusable = false };
         onlineSubBtn.Click += (_, _) => onOpenSubSearch?.Invoke();
         subRow.Children.Add(onlineSubBtn);
         subRow.Children.Add(loadDual);
@@ -371,7 +371,7 @@ public sealed class StudioWindow : Window
         // ── Section 5: Live Dual Subtitle Style Studio (with live preview pill!) ──
         if (onSubtitleStyleChanged != null)
         {
-            root.Children.Add(MakeHeader("✨ İkincil (Çift) Altyazı Stili (Boyut • Renk • Arka Plan)"));
+            root.Children.Add(MakeHeader("✦ İkincil (Çift) Altyazı Stili (Boyut • Renk • Arka Plan)"));
             var previewText = new TextBlock
             {
                 Text = "Örnek Altyazı Önizlemesi — Aether Pulse",
@@ -416,10 +416,10 @@ public sealed class StudioWindow : Window
             var colorRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 10) };
             (string Label, string Hex)[] subColors =
             [
-                ("⚪ Beyaz", "#FFFFFF"),
-                ("🟡 Sarı (Sinema)", "#FDE68A"),
-                ("🔵 Buz Mavisi", "#7DD3FC"),
-                ("🟢 Nane Yeşili", "#86EFAC")
+                ("○ Beyaz", "#FFFFFF"),
+                ("◐ Sarı (Sinema)", "#FDE68A"),
+                ("● Buz Mavisi", "#7DD3FC"),
+                ("● Nane Yeşili", "#86EFAC")
             ];
             foreach (var sc in subColors)
             {

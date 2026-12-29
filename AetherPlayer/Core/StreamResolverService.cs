@@ -89,7 +89,7 @@ public static class StreamResolverService
         if (uri.Host.Contains("open.spotify.com", StringComparison.OrdinalIgnoreCase) &&
             (pathLower.Contains("/show/") || pathLower.Contains("/episode/")))
         {
-            onStatus?.Invoke("🎙 Spotify podcastinin açık RSS beslemesi aranıyor...");
+            onStatus?.Invoke("◉ Spotify podcastinin açık RSS beslemesi aranıyor...");
             var spRes = await ResolveSpotifyPublicPodcastAsync(url);
             if (spRes != null) return spRes;
             var embedUrl = url.Replace("open.spotify.com/", "open.spotify.com/embed/", StringComparison.OrdinalIgnoreCase);
@@ -101,7 +101,7 @@ public static class StreamResolverService
         // 1a-2. Apple Podcasts page -> resolve official RSS feedUrl via iTunes Lookup API
         if (uri.Host.Contains("podcasts.apple.com", StringComparison.OrdinalIgnoreCase))
         {
-            onStatus?.Invoke("🎙 Apple Podcasts RSS beslemesi bulunuyor...");
+            onStatus?.Invoke("◉ Apple Podcasts RSS beslemesi bulunuyor...");
             var rssUrl = await ResolveApplePodcastRssAsync(url);
             if (!string.IsNullOrEmpty(rssUrl))
             {
@@ -117,7 +117,7 @@ public static class StreamResolverService
         // 1b. Extensionless open streams: Icecast/Shoutcast radio, HLS/DASH manifests, podcast RSS feeds, and web radio pages
         if ((uri.Scheme is "http" or "https") && !IsKnownPlatform(uri))
         {
-            onStatus?.Invoke("🔎 Bağlantı türü ve canlı yayın akışı taranıyor...");
+            onStatus?.Invoke("⌕ Bağlantı türü ve canlı yayın akışı taranıyor...");
             var probe = await ProbeAsync(uri);
             if (probe.Status is 404 or 410)
                 return new(false, "", null, "", false, FriendlyHttp(probe.Status));
@@ -168,7 +168,7 @@ public static class StreamResolverService
             // Open Radio-Browser Directory fallback for radio pages (e.g. canliradyodinle.fm/kafa-radyo-dinle.html)
             if (LooksLikeRadioUrl(uri))
             {
-                onStatus?.Invoke("📻 Radyo dizininden canlı akış aranıyor...");
+                onStatus?.Invoke("◎ Radyo dizininden canlı akış aranıyor...");
                 var radioRes = await TryResolveRadioDirectoryAsync(uri, null);
                 if (radioRes != null)
                 {
@@ -185,7 +185,7 @@ public static class StreamResolverService
             return new(false, "", null, "", false, "Akış çözücü (yt-dlp) indirilemedi. İnternet bağlantısını kontrol edip tekrar deneyin.");
         }
 
-        onStatus?.Invoke("🌐 Yayın bağlantısı çözümleniyor...");
+        onStatus?.Invoke("◎ Yayın bağlantısı çözümleniyor...");
         try
         {
             // Request single progressive MP4/WebM first, falling back to separate bestvideo+bestaudio (LibVLC :input-slave!)
@@ -265,7 +265,7 @@ public static class StreamResolverService
             {
                 if (pl.EndsWith(".pls") || pl.EndsWith(".m3u"))
                 {
-                    onStatus?.Invoke("📻 Radyo listesi okunuyor...");
+                    onStatus?.Invoke("◎ Radyo listesi okunuyor...");
                     var text = await Http.GetStringAsync(pUri);
                     var radio = ParseRadioPlaylist(text, pl.EndsWith(".pls"));
                     if (radio.Count > 0) return (true, radio, "");
@@ -274,7 +274,7 @@ public static class StreamResolverService
                 if (probe.Status is 401 or 403 or 404 or 410) return (false, [], FriendlyHttp(probe.Status));
                 if (IsFeedType(probe.ContentType) || pl.EndsWith(".rss") || pl.EndsWith(".xml") || pl.Contains("/feed"))
                 {
-                    onStatus?.Invoke("🎙 Podcast beslemesi okunuyor...");
+                    onStatus?.Invoke("◉ Podcast beslemesi okunuyor...");
                     var eps = await LoadPodcastAsync(pUri.ToString());
                     if (eps.Count > 0) return (true, eps, "");
                 }
@@ -286,7 +286,7 @@ public static class StreamResolverService
         if (string.IsNullOrEmpty(ytdlp))
             return (false, [], "yt-dlp bulunamadı veya indirilemedi.");
 
-        onStatus?.Invoke("🌐 Online oynatma listesi çekiliyor...");
+        onStatus?.Invoke("◎ Online oynatma listesi çekiliyor...");
         try
         {
             var psi = new ProcessStartInfo
@@ -952,7 +952,7 @@ public static class StreamResolverService
             var target = Path.Combine(toolsDir, "yt-dlp.exe");
             var tmp = target + ".downloading";
 
-            onStatus?.Invoke("⬇ Akış çözücü (yt-dlp) ilk kez indiriliyor...");
+            onStatus?.Invoke("↓ Akış çözücü (yt-dlp) ilk kez indiriliyor...");
             using var dlClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
             using var req = new HttpRequestMessage(HttpMethod.Get, YtDlpDownloadUrl);
             req.Headers.UserAgent.ParseAdd("AetherPlayer/1.3");
