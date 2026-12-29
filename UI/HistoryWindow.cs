@@ -11,9 +11,16 @@ public class HistoryWindow : Window
     private readonly TextBox _searchBox;
     private readonly ListBox _list;
     private readonly TextBlock _countLbl;
+    private readonly DockPanel _pillsBar;
+    private readonly Button _tabHistoryBtn;
+    private readonly Button _tabSessionsBtn;
+    private readonly ScrollViewer _sessionsScroll;
+    private readonly StackPanel _sessionsPanel;
     private string _dateFilter = "all";
+    private bool _showingSessions;
 
     public event Action<string, bool>? OpenUrlRequested;
+    public event Action<SessionSnapshot>? RestoreSessionRequested;
 
     public HistoryWindow()
     {
@@ -30,9 +37,8 @@ public class HistoryWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Header
+        // Header with History / Saved Sessions tabs
         var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        hdr.Children.Add(new TextBlock { Text = "🕘 Tarama Geçmişi", FontSize = 17, FontWeight = FontWeights.Bold });
         var clearBtn = new Button { Content = "🧹 Tümünü Temizle", Style = (Style)Application.Current.Resources["PillButton"] };
         DockPanel.SetDock(clearBtn, Dock.Right);
         clearBtn.Click += (_, _) =>
@@ -44,6 +50,28 @@ public class HistoryWindow : Window
             }
         };
         hdr.Children.Add(clearBtn);
+
+        var titleTabs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _tabHistoryBtn = new Button
+        {
+            Content = "🕘 Tarama Geçmişi",
+            Style = (Style)Application.Current.Resources["PillButton"],
+            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(12, 6, 12, 6),
+            Margin = new Thickness(0, 0, 6, 0)
+        };
+        _tabSessionsBtn = new Button
+        {
+            Content = "🗂 Önceki Oturumlar (Kurtarma)",
+            Style = (Style)Application.Current.Resources["PillButton"],
+            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(12, 6, 12, 6)
+        };
+        _tabHistoryBtn.Click += (_, _) => SwitchView(showSessions: false);
+        _tabSessionsBtn.Click += (_, _) => SwitchView(showSessions: true);
+        titleTabs.Children.Add(_tabHistoryBtn);
+        titleTabs.Children.Add(_tabSessionsBtn);
+        hdr.Children.Add(titleTabs);
         Grid.SetRow(hdr, 0);
         root.Children.Add(hdr);
 
@@ -63,7 +91,8 @@ public class HistoryWindow : Window
         root.Children.Add(_searchBox);
 
         // Date pills
-        var pills = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        _pillsBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var pills = _pillsBar;
         var pillStack = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (key, label) in new[] { ("all", "Tümü"), ("today", "Bugün"), ("yesterday", "Dün"), ("week", "Son 7 Gün"), ("month", "Son 30 Gün") })
         {
@@ -113,9 +142,151 @@ public class HistoryWindow : Window
         Grid.SetRow(_list, 3);
         root.Children.Add(_list);
 
+        // Saved Session Snapshots Recovery View
+        _sessionsPanel = new StackPanel();
+        _sessionsScroll = new ScrollViewer
+        {
+            Visibility = Visibility.Collapsed,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = _sessionsPanel
+        };
+        Grid.SetRow(_sessionsScroll, 3);
+        root.Children.Add(_sessionsScroll);
+
         Content = root;
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        Loaded += (_, _) => { RefreshList(); _searchBox.Focus(); };
+        Loaded += (_, _) => { SwitchView(false); _searchBox.Focus(); };
+    }
+
+    private void SwitchView(bool showSessions)
+    {
+        _showingSessions = showSessions;
+        _searchBox.Visibility = showSessions ? Visibility.Collapsed : Visibility.Visible;
+        _pillsBar.Visibility = showSessions ? Visibility.Collapsed : Visibility.Visible;
+        _list.Visibility = showSessions ? Visibility.Collapsed : Visibility.Visible;
+        _sessionsScroll.Visibility = showSessions ? Visibility.Visible : Visibility.Collapsed;
+
+        var accent = (Brush)Application.Current.Resources["Accent1Brush"];
+        var surface = (Brush)Application.Current.Resources["SurfaceBrush"];
+        _tabHistoryBtn.Background = showSessions ? surface : accent;
+        _tabSessionsBtn.Background = showSessions ? accent : surface;
+
+        if (showSessions) RefreshSessionsList();
+        else RefreshList();
+    }
+
+    private void RefreshSessionsList()
+    {
+        _sessionsPanel.Children.Clear();
+        var snaps = App.Settings.LoadSessionSnapshots();
+        if (snaps.Count == 0)
+        {
+            _sessionsPanel.Children.Add(new TextBlock
+            {
+                Text = "Henüz kaydedilmiş geçmiş oturum yedeği yok. Sekmeler açıkken tarayıcı otomatik olarak oturum yedeği alır.",
+                Foreground = Brushes.Gray,
+                FontSize = 13,
+                Margin = new Thickness(8, 24, 8, 8),
+                TextWrapping = TextWrapping.Wrap
+            });
+            return;
+        }
+
+        foreach (var snap in snaps)
+        {
+            var s = snap;
+            var dt = DateTimeOffset.FromUnixTimeSeconds(s.SavedAtUnix).ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+            var card = new Border
+            {
+                Background = (Brush)Application.Current.Resources["SurfaceBrush"],
+                BorderBrush = (Brush)Application.Current.Resources["LineBrush"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 10, 14, 10),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var stack = new StackPanel();
+
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var delBtn = new Button
+            {
+                Content = "🗑",
+                ToolTip = "Bu oturum yedeğini sil",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(8, 4, 8, 4),
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            delBtn.Click += (_, _) => { App.Settings.DeleteSessionSnapshot(s.Id); RefreshSessionsList(); };
+            DockPanel.SetDock(delBtn, Dock.Right);
+            top.Children.Add(delBtn);
+
+            var restoreBtn = new Button
+            {
+                Content = $"🔄 {s.Tabs.Count} Sekmeyi Geri Yükle",
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Background = (Brush)Application.Current.Resources["Accent1Brush"],
+                Foreground = Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            restoreBtn.Click += (_, _) =>
+            {
+                RestoreSessionRequested?.Invoke(s);
+                Close();
+            };
+            DockPanel.SetDock(restoreBtn, Dock.Right);
+            top.Children.Add(restoreBtn);
+
+            var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            meta.Children.Add(new TextBlock
+            {
+                Text = $"{s.Reason}  •  v{s.AppVersion}  •  {s.Tabs.Count} sekme",
+                Foreground = Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13
+            });
+            meta.Children.Add(new TextBlock
+            {
+                Text = dt,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                FontSize = 11
+            });
+            top.Children.Add(meta);
+            stack.Children.Add(top);
+
+            var previewList = new StackPanel { Margin = new Thickness(2, 2, 0, 0) };
+            foreach (var tab in s.Tabs.Take(5))
+            {
+                var tUrl = tab.Url;
+                var tBtn = new Button
+                {
+                    Content = $"• {(string.IsNullOrWhiteSpace(tab.Title) ? tUrl : tab.Title)}",
+                    ToolTip = tUrl,
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    FontSize = 11.5,
+                    Padding = new Thickness(2, 1, 2, 1),
+                    Cursor = Cursors.Hand
+                };
+                tBtn.Click += (_, _) => OpenUrlRequested?.Invoke(tUrl, true);
+                previewList.Children.Add(tBtn);
+            }
+            if (s.Tabs.Count > 5)
+            {
+                previewList.Children.Add(new TextBlock
+                {
+                    Text = $"   +{s.Tabs.Count - 5} sekme daha...",
+                    Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                    FontSize = 11,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            stack.Children.Add(previewList);
+            card.Child = stack;
+            _sessionsPanel.Children.Add(card);
+        }
     }
 
     public void RefreshList()

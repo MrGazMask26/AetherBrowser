@@ -358,6 +358,9 @@ public partial class MainWindow : Window
             AddNewTab(App.Settings.WriteSpeedDialHtml(), switchTo: true);
         }
 
+        if (!IsPrivate && App.OpenWindows.Count <= 1)
+            CheckAndOfferSessionRecovery();
+
         // Auto-open 3D What's New Slide Deck once after every version update!
         if (!IsPrivate && !string.Equals(App.Settings.Data.LastSeenReleaseId, WhatsNewPageGenerator.CurrentReleaseId, StringComparison.Ordinal))
         {
@@ -6990,8 +6993,97 @@ public partial class MainWindow : Window
         {
             var hw = new HistoryWindow();
             hw.OpenUrlRequested += (u, newTab) => { if (newTab) AddNewTab(u, true); else ActiveTab?.Navigate(u); };
+            hw.RestoreSessionRequested += snap => RestoreSessionSnapshot(snap);
             return hw;
         });
+    }
+
+    private SessionSnapshot? _pendingRecoverySnapshot;
+
+    private void CheckAndOfferSessionRecovery()
+    {
+        try
+        {
+            var curVer = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "2.38.0";
+            var prevVer = App.Settings.Data.LastKnownVersion ?? "";
+            bool wasUpdated = !string.IsNullOrEmpty(prevVer) && !string.Equals(prevVer, curVer, StringComparison.OrdinalIgnoreCase);
+            bool wasCrash = !App.Settings.Data.LastShutdownWasClean;
+
+            App.Settings.Data.LastKnownVersion = curVer;
+            App.Settings.Data.LastShutdownWasClean = false;
+            App.Settings.Save();
+
+            if (!wasUpdated && !wasCrash) return;
+
+            var snaps = App.Settings.LoadSessionSnapshots();
+            var candidate = snaps.FirstOrDefault(s => s.Tabs.Count > 0);
+            if (candidate == null) return;
+
+            // Check if those tabs are NOT already restored in this window
+            var openUrls = new HashSet<string>(_tabs.Select(t => t.CurrentUrl), StringComparer.OrdinalIgnoreCase);
+            int missingCount = candidate.Tabs.Count(t => !openUrls.Contains(t.Url));
+            if (missingCount == 0) return;
+
+            _pendingRecoverySnapshot = candidate;
+            SessionRecoveryText.Text = wasUpdated
+                ? $"Aether v{curVer} sürümüne güncellendi — önceki oturumdaki {missingCount} sekme kurtarılsın mı?"
+                : $"Aether beklenmedik şekilde kapandı — önceki oturumdaki {missingCount} sekme geri yüklensin mi?";
+            SessionRecoveryBar.Visibility = Visibility.Visible;
+        }
+        catch { }
+    }
+
+    private void SessionRecoveryRestore_Click(object sender, RoutedEventArgs e)
+    {
+        SessionRecoveryBar.Visibility = Visibility.Collapsed;
+        if (_pendingRecoverySnapshot != null)
+        {
+            RestoreSessionSnapshot(_pendingRecoverySnapshot);
+            _pendingRecoverySnapshot = null;
+        }
+    }
+
+    private void SessionRecoveryDismiss_Click(object sender, RoutedEventArgs e)
+    {
+        SessionRecoveryBar.Visibility = Visibility.Collapsed;
+        _pendingRecoverySnapshot = null;
+    }
+
+    private void RestoreSessionSnapshot(SessionSnapshot snap)
+    {
+        if (snap == null || snap.Tabs.Count == 0) return;
+        var openUrls = new HashSet<string>(_tabs.Select(t => t.CurrentUrl), StringComparer.OrdinalIgnoreCase);
+        int restored = 0;
+        BrowserTab? firstRestored = null;
+        foreach (var st in snap.Tabs)
+        {
+            if (string.IsNullOrWhiteSpace(st.Url) || openUrls.Contains(st.Url)) continue;
+            var t = AddNewTab(
+                st.Url,
+                switchTo: false,
+                containerName: st.ContainerName,
+                startSleeping: restored > 0 && App.Settings.Data.SleepOnStartup,
+                initialTitle: st.Title,
+                suppressAutoplayOnce: true);
+            t.IsPinned = st.IsPinned;
+            t.GroupName = st.GroupName;
+            t.GroupColor = st.GroupColor;
+            t.WorkspaceId = string.IsNullOrWhiteSpace(st.WorkspaceId) ? "default" : st.WorkspaceId;
+            t.RestoreNavHistory(st.NavHistory, st.NavHistoryIndex);
+            firstRestored ??= t;
+            restored++;
+        }
+        if (restored > 0)
+        {
+            NormalizeContiguousTabGroups();
+            if (firstRestored != null) SwitchToTab(_tabs.IndexOf(firstRestored));
+            PersistCurrentSession();
+            ShowQuickToast($"🔄 {restored} sekme önceki oturumdan kurtarıldı!");
+        }
+        else
+        {
+            ShowQuickToast("Bu oturumdaki tüm sekmeler zaten açık.");
+        }
     }
 
     private void OpenHistory_Click(object sender, RoutedEventArgs e) => OpenHistoryWindow();
@@ -9762,6 +9854,22 @@ public partial class MainWindow : Window
         {
             CaptureWindowBoundsToSettings();
             PersistCurrentSession();
+            var closingStates = _tabs
+                .Where(t => !string.IsNullOrWhiteSpace(t.CurrentUrl) && t.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                .Select(t => new SavedTabState
+                {
+                    Url = t.CurrentUrl,
+                    Title = t.CurrentTitle,
+                    IsPinned = t.IsPinned,
+                    GroupName = t.GroupName,
+                    GroupColor = t.GroupColor,
+                    WorkspaceId = t.WorkspaceId,
+                    ContainerName = t.ContainerName
+                }).ToList();
+            if (closingStates.Count > 0)
+                App.Settings.SaveSessionSnapshot("Önceki Oturum", closingStates, Math.Max(0, _activeIndex));
+            if (App.OpenWindows.Count == 0)
+                App.Settings.Data.LastShutdownWasClean = true;
             App.Settings.Save();
             if (App.Settings.Data.AutoSyncOnStartStop && !string.IsNullOrWhiteSpace(App.Settings.Data.SyncFolderPath))
             {

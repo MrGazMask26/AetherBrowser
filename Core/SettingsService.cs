@@ -194,6 +194,8 @@ public class SettingsData
     public string LockAlertWebhookUrl { get; set; } = "";
     public List<SnoozedTabItem> SnoozedTabs { get; set; } = [];
     public string LastSeenReleaseId { get; set; } = "";
+    public string LastKnownVersion { get; set; } = "";
+    public bool LastShutdownWasClean { get; set; } = true;
     public double UiFontSize { get; set; } = 12.5; // 11.5 | 12.5 | 13.5
     public string CornerStyle { get; set; } = "subtle"; // sharp | subtle | rounded
     public string CustomNewTabCss { get; set; } = "";
@@ -530,6 +532,16 @@ public class SessionData
     public List<SavedClosedTab> ClosedTabs { get; set; } = [];
 }
 
+public class SessionSnapshot
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Reason { get; set; } = "Önceki Oturum";
+    public string AppVersion { get; set; } = "";
+    public long SavedAtUnix { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    public int ActiveIndex { get; set; } = 0;
+    public List<SavedTabState> Tabs { get; set; } = [];
+}
+
 public class SettingsService
 {
     public static readonly Dictionary<string, string> SearchEngines = new()
@@ -581,6 +593,7 @@ public class SettingsService
     public string WebView2ProfileDir { get; }
     public string SettingsPath { get; }
     public string SessionPath { get; }
+    public string SessionSnapshotsPath { get; }
     public string HistoryDbPath { get; }
     public string FaviconCacheDir { get; }
     public string NewTabHtmlPath { get; }
@@ -597,6 +610,7 @@ public class SettingsService
         WebView2ProfileDir = Path.Combine(ProfileDir, "webview2_profile");
         SettingsPath = Path.Combine(ProfileDir, "settings.json");
         SessionPath = Path.Combine(ProfileDir, "session.json");
+        SessionSnapshotsPath = Path.Combine(ProfileDir, "session_snapshots.json");
         HistoryDbPath = Path.Combine(ProfileDir, "history.db");
         FaviconCacheDir = Path.Combine(ProfileDir, "favicons");
         NewTabHtmlPath = Path.Combine(ProfileDir, "newtab.html");
@@ -893,6 +907,77 @@ public class SettingsService
                 ClosedTabs = closedTabs?.ToList() ?? []
             };
             LocalDataCrypto.WriteEncryptedTextAtomic(SessionPath, JsonSerializer.Serialize(s, new JsonSerializerOptions { WriteIndented = true }));
+            if (list.Count > 0)
+                SaveSessionSnapshot("Otomatik Yedek", list, activeIndex, replaceLive: true);
+        }
+        catch { }
+    }
+
+    public List<SessionSnapshot> LoadSessionSnapshots()
+    {
+        try
+        {
+            if (File.Exists(SessionSnapshotsPath))
+            {
+                var json = LocalDataCrypto.ReadDecryptedText(SessionSnapshotsPath, out _);
+                return JsonSerializer.Deserialize<List<SessionSnapshot>>(json) ?? [];
+            }
+        }
+        catch { }
+        return [];
+    }
+
+    public void SaveSessionSnapshot(string reason, IEnumerable<SavedTabState> tabs, int activeIndex, bool replaceLive = false)
+    {
+        try
+        {
+            var validTabs = tabs.Where(t => !string.IsNullOrWhiteSpace(t.Url) && t.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (validTabs.Count == 0) return;
+
+            var list = LoadSessionSnapshots();
+            var curVer = typeof(SettingsService).Assembly.GetName().Version?.ToString(3) ?? "2.38.0";
+
+            if (replaceLive && list.Count > 0 && list[0].Reason == "Otomatik Yedek" && list[0].AppVersion == curVer)
+            {
+                list[0].Tabs = validTabs;
+                list[0].ActiveIndex = Math.Clamp(activeIndex, 0, validTabs.Count - 1);
+                list[0].SavedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            }
+            else
+            {
+                // Avoid duplicate consecutive snapshot with identical URLs & reason
+                if (list.Count > 0 &&
+                    list[0].Reason == reason &&
+                    list[0].Tabs.Select(x => x.Url).SequenceEqual(validTabs.Select(x => x.Url), StringComparer.OrdinalIgnoreCase))
+                {
+                    list[0].SavedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                }
+                else
+                {
+                    list.Insert(0, new SessionSnapshot
+                    {
+                        Reason = reason,
+                        AppVersion = curVer,
+                        SavedAtUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                        ActiveIndex = Math.Clamp(activeIndex, 0, validTabs.Count - 1),
+                        Tabs = validTabs
+                    });
+                }
+            }
+
+            if (list.Count > 12) list = list.Take(12).ToList();
+            LocalDataCrypto.WriteEncryptedTextAtomic(SessionSnapshotsPath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    public void DeleteSessionSnapshot(string id)
+    {
+        try
+        {
+            var list = LoadSessionSnapshots();
+            if (list.RemoveAll(x => x.Id == id) > 0)
+                LocalDataCrypto.WriteEncryptedTextAtomic(SessionSnapshotsPath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
     }

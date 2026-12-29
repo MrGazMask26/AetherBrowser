@@ -292,6 +292,26 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
+                <!-- Brave-Style Session Recovery Banner (Post-Update or Unexpected Close) -->
+                <Border x:Name="SessionRecoveryBar" Grid.Row="0" Visibility="Collapsed"
+                        Background="#171C2E" BorderBrush="{DynamicResource Accent1Brush}"
+                        BorderThickness="0,0,0,1.5" Padding="14,7">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="SessionRecoveryRestoreBtn" Content="✓ Sekmeleri Kurtar" Height="27" Padding="12,0"
+                                    Background="{DynamicResource Accent1Brush}" Foreground="White" FontWeight="SemiBold"
+                                    FontSize="12" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="SessionRecoveryRestore_Click"/>
+                            <Button Content="✕ Kapat" Style="{StaticResource PillButton}" Height="27" Padding="10,0"
+                                    FontSize="11.5" Click="SessionRecoveryDismiss_Click"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="🔄" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock x:Name="SessionRecoveryText" Text="Önceki oturumdaki sekmeler kurtarılsın mı?"
+                                       Foreground="#F1F5F9" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
                 <!-- In-Page Find Bar (Ctrl+F) docked cleanly above WebView2 (zero airspace clipping!) -->
                 <Border x:Name="FindBarBorder" Grid.Row="0" Visibility="Collapsed"
                         Background="{DynamicResource SurfaceBrush}"
