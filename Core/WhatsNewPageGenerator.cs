@@ -24,11 +24,17 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.36.5";
+    public const string CurrentReleaseId = "2.36.6";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.36.5", "2026-12-29", "Kapsamlı Ekosistem Hata Denetimi & 43 Kararlılık Düzeltmesi", "Güncel",
+        new("2.36.6", "2026-12-29", "2. Tur Derin Hata & Tasarım Denetimi (45 Yeni Düzeltme)", "Güncel",
+        [
+            "Aether Browser (12 Düzeltme): Yeni sekme açıldığında adres çubuğu anında odaklanır (yazmaya hazır); canlı video duvar kağıdı adres çubuğu odaklandığında artık donmaz; ffmpeg/yt-dlp indirme pipe kilitlenmeleri, JumpList --settings/--new-tab, 5 canlı arayüz ayarı, TabAccentLine, Shift+Tık çalışma alanı filtresi ve Medya Merkezi hata korumaları giderildi.",
+            "Aether Folio (16 Düzeltme): Uzun EPUB içindekiler listesi için kaydırılabilir menü, ortak klasördeki tekil EPUB/PDF kitapların vitrinde görünmesi, Çift Sayfa %100 tamamlama, Tam Ekran Odak Modu geçişi, Pamuk/Sepya tema kontrastı, Panel Büyüteç kapanma ve kapak önbelleği eklendi.",
+            "Aether Pulse v1.3.15 (17 Düzeltme): Tüm uygulama genelinde koyu Obsidian ToolTip & menü ayırıcıları, küçük/yüksek DPI ekranlar için WindowShade taşma düzeltmesi, canlı altyazı stil önizlemesi, asenkron Durdurma yarış koruması, Tekrar Modu OSD temizliği ve akışta kare yakalama eklendi."
+        ]),
+        new("2.36.5", "2026-12-29", "Kapsamlı Ekosistem Hata Denetimi & 43 Kararlılık Düzeltmesi", "Önceki",
         [
             "Aether Browser (10 Düzeltme): Taşınabilir .aetherbackup yedekleri artık başka bilgisayarda da şifre çözebiliyor; MP3 toplu indirme pipe kilitlenmesi giderildi; çoklu pencere güncelleme yeniden başlatmasında tüm sekmeler korunuyor; profil senkronizasyonunda dil/anahtar kelime ayarları eklendi ve zamanlayıcı sızıntıları kapatıldı.",
             "Aether Folio (17 Düzeltme): 4 renkli Vurgula alt menüsü açılma hatası, hızlı sayfa çevirmede CBZ/ZIP yarış durumu, bağımsız güncelleme sonrası --reader ile geri açılma, TTS süreç koruması, Pamuk/Sepya tema kontrastı ve tekil pencere odaklaması giderildi.",

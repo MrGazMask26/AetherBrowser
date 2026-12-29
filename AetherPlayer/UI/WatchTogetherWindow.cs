@@ -62,8 +62,11 @@ public sealed class WatchTogetherWindow : Window
             {
                 var addr = _service.StartHost(47820);
                 _addrBox!.Text = addr;
-                Clipboard.SetText(addr);
-                _statusText!.Text = $"✓ Oda kuruldu ({addr}) — adres panoya kopyalandı!";
+                bool copied = false;
+                try { Clipboard.SetText(addr); copied = true; } catch { }
+                _statusText!.Text = copied
+                    ? $"✓ Oda kuruldu ({addr}) — adres panoya kopyalandı!"
+                    : $"✓ Oda kuruldu ({addr})";
                 _statusText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
             }
             catch (Exception ex)

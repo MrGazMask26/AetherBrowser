@@ -1,20 +1,21 @@
-﻿# Aether Browser `v2.36.4`
+﻿# Aether Browser `v2.36.6`
 
 Modern, lightweight, privacy-first **Windows desktop browser** built natively with **.NET 9, WPF, Microsoft Edge WebView2 and SQLite** — shipped as a small ecosystem with two optional companion apps:
 
 | App | Version | What it is |
 |---|---|---|
-| **Aether Browser** | `2.36.4` | The browser itself (always installed) |
-| **Aether Folio** | `2.36.4` | Book / manga / comic reader (EPUB, PDF, CBZ, TXT) — optional |
-| **Aether Pulse** | `1.3.13` | Media player for video, music, radio and podcasts (LibVLC) — optional |
+| **Aether Browser** | `2.36.6` | The browser itself (always installed) |
+| **Aether Folio** | `2.36.6` | Book / manga / comic reader (EPUB, PDF, CBZ, TXT) — optional |
+| **Aether Pulse** | `1.3.15` | Media player for video, music, radio and podcasts (LibVLC) — optional |
 
 ---
 
-## What's New in v2.36.4
+## What's New in v2.36.6
 
-- **Update reliability fix:** closing the last window no longer leaves a hidden, windowless `Aether.exe` running in the background. That ghost process locked `Aether.exe` / `Aether.dll` and caused in-place updates to roll back.
-- **Safer in-place updater:** waits until *every* Aether instance has exited (up to ~60 s). If files are still locked it leaves the install untouched and retries on the next start — no half-applied updates.
-- **Aether Pulse 1.3.12:** auto-detects extensionless Icecast/Shoutcast radio, HLS and DASH streams, plays open podcast/RSS feeds (or pulls every episode into a playlist), reads `.pls` / `.m3u` radio lists, and shows clear error messages (access restricted, not found, expired, network).
+- **Second-Pass Ecosystem Polish & Bug Audit (45 Verified Fixes):**
+  - **Aether Browser (12 fixes):** instant address bar focus on New Tab (`Ctrl+T` / `+`), live video wallpaper no longer freezes when omnibox is focused, 3 remaining `ffmpeg`/`yt-dlp` pipe deadlocks resolved, JumpList `--settings`/`--new-tab`, 5 live settings toggles + `TabAccentLine`, Shift+Click workspace filtering, `import_style_profile` completeness, and Media Center `async void` guards.
+  - **Aether Folio (16 fixes):** scrollable long EPUB TOC/highlight menus, standalone EPUB/PDF/TXT shelf visibility, DoublePage 100% completion, Focus Mode from Maximized, Paper/Sepia contrast & custom button hover templates, Panel Lens auto-dismiss, and cached cover shelf decoding.
+  - **Aether Pulse 1.3.15 (17 fixes):** global Obsidian `ToolTip` & `Separator` styles, high-DPI/compact WindowShade & Music Stage layout fixes, live dual-subtitle style preview, async `Stop()` race guard, stream snapshot support, and `ThumbnailScrubService` cancellation hardening.
 
 Full history: open the version badge in the browser toolbar, or `aether://whatsnew`.
 
@@ -50,7 +51,7 @@ Full history: open the version badge in the browser toolbar, or `aether://whatsn
 
 ## Installation
 
-1. Download **`AetherBrowser-v2.36.4-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
+1. Download **`AetherBrowser-v2.36.6-Setup.exe`** from the [Releases](https://github.com/MrGazMask26/AetherBrowser/releases) page.
 2. Run it and tick the optional components you want (**Aether Folio**, **Aether Pulse**). Leaving both unticked installs only the browser.
 3. Everything installs per-user into `%LocalAppData%` with Start Menu and Desktop shortcuts. Fresh installs start completely empty — no bookmarks, history or settings are bundled.
 

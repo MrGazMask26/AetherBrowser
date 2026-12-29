@@ -33,8 +33,8 @@ public sealed class ThumbnailScrubService
 
     public void CancelPending()
     {
-        try { _cts?.Cancel(); _cts?.Dispose(); } catch { }
-        _cts = null;
+        var old = Interlocked.Exchange(ref _cts, null);
+        try { old?.Cancel(); } catch { }
     }
 
     public async Task<BitmapImage?> GetFrameAsync(string filePath, double seconds)
@@ -47,9 +47,9 @@ public sealed class ThumbnailScrubService
         if (_cache.TryGetValue(key, out var cached))
             return cached;
 
-        CancelPending();
         var cts = new CancellationTokenSource();
-        _cts = cts;
+        var prev = Interlocked.Exchange(ref _cts, cts);
+        try { prev?.Cancel(); } catch { }
         Process? proc = null;
 
         try
@@ -71,6 +71,10 @@ public sealed class ThumbnailScrubService
             proc = Process.Start(psi);
             if (proc == null) return null;
 
+            using var killReg = cts.Token.Register(() =>
+            {
+                try { if (proc != null && !proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            });
             using var ms = new MemoryStream();
             await proc.StandardOutput.BaseStream.CopyToAsync(ms, cts.Token);
             await proc.WaitForExitAsync(cts.Token);
@@ -97,6 +101,8 @@ public sealed class ThumbnailScrubService
         finally
         {
             try { proc?.Dispose(); } catch { }
+            Interlocked.CompareExchange(ref _cts, null, cts);
+            try { cts.Dispose(); } catch { }
         }
     }
 

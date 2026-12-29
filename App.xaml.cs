@@ -175,7 +175,6 @@ public partial class App : Application
             if (arg.Equals("--settings", StringComparison.OrdinalIgnoreCase))
             {
                 cliAction = "__SETTINGS__";
-                cliUrl = "aether://settings";
                 continue;
             }
             positionalArgs.Add(arg);
@@ -278,6 +277,8 @@ public partial class App : Application
         win.Show();
         if (cliAction == "__AI__")
             _ = Dispatcher.BeginInvoke(() => win.OpenAiStudioFromExternal());
+        else if (cliAction == "__SETTINGS__")
+            _ = Dispatcher.BeginInvoke(() => win.OpenSettingsTab());
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -420,7 +421,7 @@ public partial class App : Application
                             if (payload == "__ACTIVATE__") return;
                             if (payload == "__NEW_TAB__")
                             {
-                                target.AddNewTab("", switchTo: true);
+                                target.AddNewTab(Settings.WriteSpeedDialHtml(advancePlaylist: true), switchTo: true);
                                 return;
                             }
                             if (payload == "__AI__")
@@ -428,9 +429,9 @@ public partial class App : Application
                                 target.OpenAiStudioFromExternal();
                                 return;
                             }
-                            if (payload == "__SETTINGS__")
+                            if (payload == "__SETTINGS__" || payload.Equals("aether://settings", StringComparison.OrdinalIgnoreCase))
                             {
-                                target.AddNewTab("aether://settings", switchTo: true);
+                                target.OpenSettingsTab();
                                 return;
                             }
 

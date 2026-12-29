@@ -359,6 +359,11 @@ public sealed class BookChapterSession : IDisposable
         {
             if (lockTaken)
             {
+                if (_disposed)
+                {
+                    try { _zip?.Dispose(); } catch { }
+                    _zip = null;
+                }
                 try { _ioLock.Release(); } catch (ObjectDisposedException) { }
             }
         }

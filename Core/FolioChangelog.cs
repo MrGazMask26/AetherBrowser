@@ -15,6 +15,12 @@ public static class FolioChangelog
 {
     public static readonly IReadOnlyList<FolioReleaseEntry> Entries =
     [
+        new("2.36.6", "2026-12-29", "2. Tur Tasarım & Okuyucu Denetimi (16 Düzeltme)",
+        [
+            new("TASARIM", "Uzun EPUB İçindekiler (TOC) ve vurgu menülerine kaydırma çubuğu eklendi; Yama Günlüğü ve vitrin yıldız butonlarındaki beyaz Aero hover bozulması ile Pamuk/Sepya kontrastları düzeltildi."),
+            new("DÜZELTME", "Ortak klasördeki (İndirilenler vb.) tekil EPUB/PDF/TXT kitaplar artık vitrinde birbirini gizlemiyor; Çift Sayfa modunda son sayfa %100 tamamlandı olarak işleniyor."),
+            new("DÜZELTME", "Büyütülmüş pencereden Odak Modu geçişi, % ile sayfaya gitme, Panel Büyüteç Alt+Tab kapanması, Escape diyalogları ve kapak önbelleği eklendi.")
+        ]),
         new("2.36.5", "2026-12-29", "Kapsamlı Okuyucu Hata Denetimi (17 Düzeltme)",
         [
             new("DÜZELTME", "Metin sağ tık menüsündeki 'Vurgula (4 Renk)' alt menüsü artık düzgün açılıyor; çok paragraflı vurgular kalıcı olarak kaydediliyor."),

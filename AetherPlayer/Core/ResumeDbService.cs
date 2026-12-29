@@ -144,9 +144,9 @@ public sealed class ResumeDbService
                 conn.Open();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = "SELECT file_path, title, position_ms, duration_ms, updated_utc FROM playback_history ORDER BY updated_utc DESC LIMIT $lim;";
-                cmd.Parameters.AddWithValue("$lim", limit);
+                cmd.Parameters.AddWithValue("$lim", Math.Max(limit * 4, 32));
                 using var r = cmd.ExecuteReader();
-                while (r.Read())
+                while (r.Read() && list.Count < limit)
                 {
                     var fp = r.GetString(0);
                     if (File.Exists(fp))

@@ -435,7 +435,7 @@
                                         CornerRadius="6" Background="#2810B981" BorderBrush="#6610B981" BorderThickness="1">
                                     <TextBlock x:Name="SyncBadgeText" FontSize="10.5" Foreground="#6EE7B7"/>
                                 </Border>
-                                <Button x:Name="PulseVersionBtn" Content="v1.3.14" Style="{StaticResource PillBtn}"
+                                <Button x:Name="PulseVersionBtn" Content="v1.3.15" Style="{StaticResource PillBtn}"
                                         Margin="6,0,0,0" Padding="7,1.5" FontSize="10"
                                         Background="#1CFFFFFF" BorderBrush="#2EFFFFFF" Foreground="#CBD5E1"
                                         shell:WindowChrome.IsHitTestVisibleInChrome="True"
@@ -608,8 +608,8 @@
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="1.4*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShadeHTimeText" Grid.Column="0" Text="00:00 / 00:00"
                                                FontFamily="Consolas" FontSize="11.5" FontWeight="SemiBold" Foreground="#C084FC"
@@ -617,9 +617,9 @@
                                                ToolTip="Geçen / Kalan süre" MouseLeftButtonUp="TimeText_MouseLeftButtonUp"/>
                                     <TextBlock x:Name="ShadeHTitleText" Grid.Column="1" Text="Aether Pulse"
                                                FontSize="12" FontWeight="SemiBold" Foreground="#F8FAFC"
-                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" Margin="0,0,12,0"/>
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="300" Margin="0,0,10,0"/>
                                     <Slider x:Name="ShadeHSeekSlider" Grid.Column="2" Style="{StaticResource CinemaSeekSlider}"
-                                            Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" MinWidth="110"
+                                            Minimum="0" Maximum="1000" Value="0" VerticalAlignment="Center" MinWidth="90"
                                             PreviewMouseLeftButtonDown="ShadeSeekSlider_MouseDown"
                                             PreviewMouseLeftButtonUp="ShadeSeekSlider_MouseUp"
                                             LostMouseCapture="ShadeSeekSlider_LostMouseCapture"

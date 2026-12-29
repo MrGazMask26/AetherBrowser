@@ -85,15 +85,6 @@ public sealed class ShortcutsWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Focusable = false
         };
-        resetBtn.Click += (_, _) =>
-        {
-            _recordingActionId = null;
-            _settings.ResetDefaults();
-            RefreshAllButtons();
-            _conflictText!.Text = "✓ Tüm kısayollar ve fare ayarları varsayılana sıfırlandı.";
-            _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
-            KeepFocusInside();
-        };
         DockPanel.SetDock(resetBtn, Dock.Right);
         hdr.Children.Add(resetBtn);
         DockPanel.SetDock(hdr, Dock.Top);
@@ -118,9 +109,10 @@ public sealed class ShortcutsWindow : Window
             [("fullscreen", "Tam Ekran"), ("play_pause", "Oynat / Duraklat")],
             _settings.Data.DoubleClickAction,
             _settings.Data.DoubleClickEnabled,
-            v => { _settings.Data.DoubleClickAction = v; _settings.Save(); KeepFocusInside(); },
+            v => { if (_suppressCheckEvents) return; _settings.Data.DoubleClickAction = v; _settings.Save(); KeepFocusInside(); },
             en =>
             {
+                if (_suppressCheckEvents) return;
                 _settings.Data.DoubleClickEnabled = en;
                 _settings.Save();
                 _conflictText!.Text = en ? "✓ Çift tık kontrolü etkinleştirildi." : "⏸ Çift tık kontrolü devre dışı bırakıldı.";
@@ -132,9 +124,10 @@ public sealed class ShortcutsWindow : Window
             [("volume", "Ses Seviyesi"), ("seek", "Zaman Çizelgesi Sar")],
             _settings.Data.WheelAction,
             _settings.Data.WheelEnabled,
-            v => { _settings.Data.WheelAction = v; _settings.Save(); KeepFocusInside(); },
+            v => { if (_suppressCheckEvents) return; _settings.Data.WheelAction = v; _settings.Save(); KeepFocusInside(); },
             en =>
             {
+                if (_suppressCheckEvents) return;
                 _settings.Data.WheelEnabled = en;
                 _settings.Save();
                 _conflictText!.Text = en ? "✓ Fare tekerleği kontrolü etkinleştirildi." : "⏸ Fare tekerleği kontrolü devre dışı bırakıldı.";
@@ -145,7 +138,7 @@ public sealed class ShortcutsWindow : Window
         var seekBox = MakeLabeledCombo("Kısa Sarma Süresi",
             [("3", "±3 saniye"), ("5", "±5 saniye"), ("10", "±10 saniye")],
             _settings.Data.ShortSeekSeconds.ToString(),
-            v => { if (int.TryParse(v, out var s)) { _settings.Data.ShortSeekSeconds = s; _settings.Save(); KeepFocusInside(); } }, out var seekCb);
+            v => { if (_suppressCheckEvents) return; if (int.TryParse(v, out var s)) { _settings.Data.ShortSeekSeconds = s; _settings.Save(); KeepFocusInside(); } }, out var seekCb);
 
         Grid.SetColumn(dblBox, 0);
         Grid.SetColumn(wheelBox, 1);
@@ -164,17 +157,28 @@ public sealed class ShortcutsWindow : Window
             Cursor = Cursors.Hand,
             Focusable = false
         };
-        autoSkipChk.Checked += (_, _) => { _settings.Data.AutoSkipIntro = true; _settings.Save(); KeepFocusInside(); };
-        autoSkipChk.Unchecked += (_, _) => { _settings.Data.AutoSkipIntro = false; _settings.Save(); KeepFocusInside(); };
+        autoSkipChk.Checked += (_, _) => { if (_suppressCheckEvents) return; _settings.Data.AutoSkipIntro = true; _settings.Save(); KeepFocusInside(); };
+        autoSkipChk.Unchecked += (_, _) => { if (_suppressCheckEvents) return; _settings.Data.AutoSkipIntro = false; _settings.Save(); KeepFocusInside(); };
 
         resetBtn.Click += (_, _) =>
         {
-            dblChk.IsChecked = true;
-            wheelChk.IsChecked = true;
-            dblCb.SelectedIndex = 0;
-            wheelCb.SelectedIndex = 0;
-            seekCb.SelectedIndex = 1;
-            autoSkipChk.IsChecked = false;
+            _recordingActionId = null;
+            _settings.ResetDefaults();
+            _suppressCheckEvents = true;
+            try
+            {
+                dblChk.IsChecked = true;
+                wheelChk.IsChecked = true;
+                dblCb.SelectedIndex = 0;
+                wheelCb.SelectedIndex = 0;
+                seekCb.SelectedIndex = 1;
+                autoSkipChk.IsChecked = false;
+            }
+            finally { _suppressCheckEvents = false; }
+            RefreshAllButtons();
+            _conflictText!.Text = "✓ Tüm kısayollar ve fare ayarları varsayılana sıfırlandı.";
+            _conflictText.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+            KeepFocusInside();
         };
 
         var mouseStack = new StackPanel();

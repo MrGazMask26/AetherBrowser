@@ -257,6 +257,11 @@ public sealed class PulseChangelogWindow : Window
                 : (avail ? Color.FromRgb(253, 186, 116) : Color.FromRgb(148, 163, 184)));
             if (ready) _applyBtn.Visibility = Visibility.Visible;
         }
+        catch (Exception ex)
+        {
+            _updateStatusText.Text = $"⚠ Güncelleme kontrol hatası: {ex.Message}";
+            _updateStatusText.Foreground = new SolidColorBrush(Color.FromRgb(251, 146, 60));
+        }
         finally
         {
             _checkBtn.IsEnabled = true;

@@ -501,6 +501,7 @@ public class DownloadService
         using var proc = new Process { StartInfo = psi };
         proc.Start();
         using var reg = item.Cts.Token.Register(() => { try { proc.Kill(true); } catch { } });
+        var stderrTask = proc.StandardError.ReadToEndAsync();
 
         string lastErr = "";
         while (!proc.StandardOutput.EndOfStream)
@@ -532,7 +533,7 @@ public class DownloadService
             }
         }
 
-        var stderr = await proc.StandardError.ReadToEndAsync();
+        var stderr = await stderrTask;
         await proc.WaitForExitAsync();
 
         if (item.Cts.IsCancellationRequested)
@@ -895,11 +896,12 @@ public class DownloadService
                     var mp3Path = IdmFileName.UniquePath(destDir, title, ".mp3");
                     var psi = new ProcessStartInfo(ffmpegPath, $"-y -hide_banner -loglevel error -i \"{finalPath}\" -vn -c:a libmp3lame -q:a 2 \"{mp3Path}\"")
                     {
-                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = false, RedirectStandardOutput = false
                     };
                     using var p = Process.Start(psi);
                     if (p != null)
                     {
+                        using var killReg = item.Cts.Token.Register(() => { try { p.Kill(true); } catch { } });
                         await p.WaitForExitAsync(item.Cts.Token);
                         if (p.ExitCode == 0 && File.Exists(mp3Path) && new FileInfo(mp3Path).Length > 0)
                         {
@@ -1184,14 +1186,18 @@ public class DownloadService
 
                 item.Percent = 94;
                 item.Status = "Ses ve görüntü birleştiriliyor (MP4)...";
-                var psi = new ProcessStartInfo(ffmpeg, $"-y -i \"{tmpVid}\" -i \"{tmpAud}\" -c copy -movflags +faststart \"{outFile}\"")
+                var psi = new ProcessStartInfo(ffmpeg, $"-y -hide_banner -loglevel error -i \"{tmpVid}\" -i \"{tmpAud}\" -c copy -movflags +faststart \"{outFile}\"")
                 {
                     UseShellExecute = false,
-                    RedirectStandardError = true,
+                    RedirectStandardError = false,
                     CreateNoWindow = true
                 };
                 using var proc = Process.Start(psi);
-                if (proc != null) await proc.WaitForExitAsync(ct);
+                if (proc != null)
+                {
+                    using var killReg = ct.Register(() => { try { proc.Kill(true); } catch { } });
+                    await proc.WaitForExitAsync(ct);
+                }
 
                 if (File.Exists(outFile) && new FileInfo(outFile).Length > 0)
                 {

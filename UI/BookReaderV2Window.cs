@@ -115,6 +115,11 @@ public class BookReaderV2Window : Window
     private readonly TextBlock _brightnessLbl;
     private readonly Dictionary<string, Button> _shelfFilterBtns = new(StringComparer.OrdinalIgnoreCase);
     private TextBox? _shelfSearchBox;
+    private DispatcherTimer? _shelfSearchDebounceTimer;
+    private CancellationTokenSource? _shelfCoverCts;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, BitmapImage> _shelfCoverCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<int> _countedStatsPages = [];
+    private double _savedLibWidth = 264;
     private string _activeShelfFilter = "all"; // all | fav | reading | done
     private readonly Border _zenToast;
     private readonly TextBlock _zenToastText;
@@ -943,6 +948,7 @@ public class BookReaderV2Window : Window
         _viewportHost.PreviewMouseMove += OnViewportLensMove;
         _viewportHost.PreviewMouseLeftButtonDown += OnViewportLensLeftDown;
         _viewportHost.MouseLeave += (_, _) => { if (!_lensPinned) HideLensZoom(); };
+        Deactivated += (_, _) => HideLensZoom();
 
         // 3.8 Editorial Aa Reading & Typography Studio Popover + Click-Outside Backdrop
         _aaPopover = BuildAaStudioPopover();
@@ -1213,10 +1219,13 @@ public class BookReaderV2Window : Window
             Margin = new Thickness(10, 6, 0, 0),
             IsHitTestVisible = false
         };
+        _shelfSearchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _shelfSearchDebounceTimer.Tick += (_, _) => { _shelfSearchDebounceTimer.Stop(); PopulateCoverShelf(); };
         _shelfSearchBox.TextChanged += (_, _) =>
         {
             shelfSearchHint.Visibility = string.IsNullOrEmpty(_shelfSearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-            PopulateCoverShelf();
+            _shelfSearchDebounceTimer.Stop();
+            _shelfSearchDebounceTimer.Start();
         };
         shelfSearchWrap.Children.Add(_shelfSearchBox);
         shelfSearchWrap.Children.Add(shelfSearchHint);
@@ -1273,10 +1282,13 @@ public class BookReaderV2Window : Window
     private void PopulateCoverShelf()
     {
         if (_welcomeStatsTb != null) _welcomeStatsTb.Text = FormatReadingStatsLine();
+        _shelfCoverCts?.Cancel();
+        _shelfCoverCts = new CancellationTokenSource();
+        var shelfCt = _shelfCoverCts.Token;
         _coverShelfPanel.Children.Clear();
         var shelfQuery = (_shelfSearchBox?.Text ?? "").Trim();
 
-        // Group recent history by series folder so the same manhwa/book doesn't flood the shelf
+        // Only group multi-chapter manga/comic archives by series folder; keep standalone EPUB/PDF/TXT books and root-folder files distinct!
         var recentBySeries = _store.Books
             .Where(kv => File.Exists(kv.Key) || Directory.Exists(kv.Key))
             .OrderByDescending(kv => _store.FavoriteBooks.Contains(kv.Key))
@@ -1284,8 +1296,17 @@ public class BookReaderV2Window : Window
             .GroupBy(kv =>
             {
                 var p = kv.Key;
+                var ext = Path.GetExtension(p).ToLowerInvariant();
+                bool isStandaloneBook = ext is ".epub" or ".pdf" or ".txt";
+                if (isStandaloneBook) return p;
                 var dir = Path.GetDirectoryName(p);
-                return string.IsNullOrWhiteSpace(dir) ? p : dir;
+                if (string.IsNullOrWhiteSpace(dir)) return p;
+                var dirName = Path.GetFileName(dir).ToLowerInvariant();
+                if (dirName is "downloads" or "desktop" or "documents" or "manhwa" or "manga" or "e-kitap" or "novel" or "kitap" or "books")
+                    return p;
+                if (_store.CustomRoots.Any(r => string.Equals(r.TrimEnd('\\', '/'), dir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)))
+                    return p;
+                return dir;
             }, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
             .Where(kv =>
@@ -1412,7 +1433,7 @@ public class BookReaderV2Window : Window
             coverHost.Children.Add(fallback);
             coverHost.Children.Add(img);
 
-            // Subtle Corner Favorite Star Toggle
+            // Subtle Corner Favorite Star Toggle (custom template avoids white-on-blue Aero hover)
             var starBtn = new Button
             {
                 Content = isFav ? "★" : "☆",
@@ -1420,13 +1441,14 @@ public class BookReaderV2Window : Window
                 Height = 26,
                 FontSize = 13,
                 Foreground = MakeBrush(isFav ? "#F59E0B" : "#D6CFC6"),
-                Background = new SolidColorBrush(Color.FromArgb(165, 18, 16, 14)),
+                Background = new SolidColorBrush(Color.FromArgb(175, 18, 16, 14)),
                 BorderThickness = new Thickness(0),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 6, 6, 0),
                 Cursor = Cursors.Hand,
-                ToolTip = isFav ? "Favorilerden çıkar" : "Favorilere ekle"
+                ToolTip = isFav ? "Favorilerden çıkar" : "Favorilere ekle",
+                Style = (Style)Resources["EditorialIconButtonStyle"]
             };
             starBtn.Click += (_, ev) =>
             {
@@ -1472,18 +1494,30 @@ public class BookReaderV2Window : Window
             card.Child = stack;
             _coverShelfPanel.Children.Add(card);
 
-            _ = Task.Run(() => BookReaderEngine.ExtractCoverThumbnailAsync(path)).ContinueWith(t =>
+            if (_shelfCoverCache.TryGetValue(path, out var cachedCover))
             {
-                if (t.IsCompletedSuccessfully && t.Result != null)
+                img.Source = cachedCover;
+                img.Visibility = Visibility.Visible;
+                fallback.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _ = Task.Run(() => shelfCt.IsCancellationRequested ? null : BookReaderEngine.ExtractCoverThumbnailAsync(path), shelfCt).ContinueWith(t =>
                 {
-                    Dispatcher.BeginInvoke(() =>
+                    if (!shelfCt.IsCancellationRequested && t.IsCompletedSuccessfully && t.Result != null)
                     {
-                        img.Source = t.Result;
-                        img.Visibility = Visibility.Visible;
-                        fallback.Visibility = Visibility.Collapsed;
-                    });
-                }
-            });
+                        if (_shelfCoverCache.Count > 64) _shelfCoverCache.Clear();
+                        _shelfCoverCache[path] = t.Result;
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            if (shelfCt.IsCancellationRequested) return;
+                            img.Source = t.Result;
+                            img.Visibility = Visibility.Visible;
+                            fallback.Visibility = Visibility.Collapsed;
+                        });
+                    }
+                }, TaskScheduler.Default);
+            }
         }
     }
 
@@ -1584,6 +1618,9 @@ public class BookReaderV2Window : Window
         _decodeDebounceTimer.Stop();
         _smoothScrollVelocity = 0;
         _suppressProgressSave = true;
+        HideLensZoom();
+        ToggleInlineSearchBar(open: false);
+        _countedStatsPages.Clear();
 
         _chapterCts?.Cancel();
         _chapterCts = new CancellationTokenSource();
@@ -1619,6 +1656,11 @@ public class BookReaderV2Window : Window
         if (ct.IsCancellationRequested || nextSession == null)
         {
             nextSession?.Dispose();
+            if (!ct.IsCancellationRequested)
+            {
+                _suppressProgressSave = false;
+                _statusLbl.Text = "Dosya açılamadı veya desteklenmiyor.";
+            }
             return;
         }
 
@@ -1922,6 +1964,13 @@ public class BookReaderV2Window : Window
         Resources["FolioTreeFg"] = MakeBrush(isLight ? "#2C2824" : "#D6CFC6");
         Resources["FolioTreeSelFg"] = MakeBrush(isLight ? "#1F1B18" : "#FFFFFF");
         Resources["FolioScrollThumb"] = MakeBrush(isLight ? "#55443C34" : "#36E3DDD3");
+        _preloadLbl.Foreground = MakeBrush(isLight ? "#4D6B3C" : "#9AA88A");
+        if (_shelfSearchBox != null)
+        {
+            _shelfSearchBox.Background = MakeBrush(isLight ? "#FFFFFF" : "#1D1A18");
+            _shelfSearchBox.Foreground = MakeBrush(isLight ? "#1F1B18" : "#EFE9E0");
+            _shelfSearchBox.BorderBrush = MakeBrush(isLight ? "#CFC7BA" : "#332E2A");
+        }
 
         foreach (var ib in _chromeIconBtns)
             if (!ReferenceEquals(ib, _bookmarkBtn) && !ReferenceEquals(ib, _favBookBtn))
@@ -2242,6 +2291,7 @@ public class BookReaderV2Window : Window
         row.Children.Add(save);
         sp.Children.Add(row);
         dlg.Content = sp;
+        dlg.PreviewKeyDown += (_, ke) => { if (ke.Key == Key.Escape) { dlg.DialogResult = false; ke.Handled = true; } };
         dlg.Loaded += (_, _) => tb.Focus();
         return dlg.ShowDialog() == true ? tb.Text.Trim() : null;
     }
@@ -2751,6 +2801,7 @@ public class BookReaderV2Window : Window
 
     private void SwitchReadingMode(BookReadingMode newMode)
     {
+        HideLensZoom();
         if (_mode == newMode)
         {
             SyncAaStudioVisualStates();
@@ -3021,20 +3072,26 @@ public class BookReaderV2Window : Window
     private void StepPage(int delta)
     {
         if (_session == null || _session.IsNovel || _mode == BookReadingMode.Webtoon) return;
+        int total = _session.PageEntries.Count;
         int next;
-        if (_mode == BookReadingMode.DoublePage && _coverOffset)
+        if (_mode == BookReadingMode.DoublePage)
         {
             if (delta > 0)
-                next = _currentPageIndex == 0 ? 1 : _currentPageIndex + 2;
+            {
+                int step = (_coverOffset && _currentPageIndex == 0) ? 1 : 2;
+                if (_currentPageIndex + step >= total) return;
+                next = _currentPageIndex + step;
+            }
             else
-                next = _currentPageIndex <= 1 ? 0 : _currentPageIndex - 2;
+            {
+                next = (_coverOffset && _currentPageIndex <= 1) ? 0 : _currentPageIndex - 2;
+            }
         }
         else
         {
-            int step = _mode == BookReadingMode.DoublePage ? 2 : 1;
-            next = _currentPageIndex + (delta * step);
+            next = _currentPageIndex + delta;
         }
-        next = Math.Clamp(next, 0, Math.Max(0, _session.PageEntries.Count - 1));
+        next = Math.Clamp(next, 0, Math.Max(0, total - 1));
         if (next == _currentPageIndex) return;
         _currentPageIndex = next;
         RecordPageRead(_currentPageIndex);
@@ -3070,11 +3127,13 @@ public class BookReaderV2Window : Window
 
     private void SetLibraryVisible(bool visible)
     {
+        if (!visible && _libCol.Width.IsAbsolute && _libCol.Width.Value >= 140)
+            _savedLibWidth = _libCol.Width.Value;
         _libToggleBtn.IsChecked = visible;
         _libraryPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         _splitter.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        _libCol.Width = visible ? new GridLength(270) : new GridLength(0);
-        _splitterCol.Width = visible ? new GridLength(4) : new GridLength(0);
+        _libCol.Width = visible ? new GridLength(_savedLibWidth) : new GridLength(0);
+        _splitterCol.Width = visible ? new GridLength(1) : new GridLength(0);
     }
 
     private void ToggleFocusMode()
@@ -3089,6 +3148,7 @@ public class BookReaderV2Window : Window
             SetLibraryVisible(false);
             if (_webtoonScrollViewer != null) _webtoonScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
             _singleAndNovelScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
             WindowStyle = WindowStyle.None;
             WindowState = WindowState.Maximized;
             ShowZenToast("Odak Okuma Modu  •  Çıkmak için ESC  •  Bölüm: [ / ] veya Ctrl+←/→");
@@ -3101,6 +3161,7 @@ public class BookReaderV2Window : Window
             SetLibraryVisible(_preFocusLibVisible);
             if (_webtoonScrollViewer != null) _webtoonScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             _singleAndNovelScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
             WindowStyle = WindowStyle.SingleBorderWindow;
             WindowState = _preFocusWindowState;
         }
@@ -3502,8 +3563,10 @@ public class BookReaderV2Window : Window
         }
         else if (total > 0)
         {
-            ratio = total > 1 ? Math.Clamp((double)_currentPageIndex / (total - 1), 0, 1) : 1.0;
-            pct = (int)Math.Round(((_currentPageIndex + 1.0) / total) * 100);
+            bool hasSecondPage = _mode == BookReadingMode.DoublePage && !(_coverOffset && _currentPageIndex == 0) && (_currentPageIndex + 1 < total);
+            double furthestVisible = hasSecondPage ? (_currentPageIndex + 2.0) : (_currentPageIndex + 1.0);
+            ratio = total > 1 ? Math.Clamp((furthestVisible - 1.0) / (total - 1), 0, 1) : 1.0;
+            pct = (int)Math.Round((furthestVisible / total) * 100);
         }
 
         _store.Books[_session.SourcePath] = new BookProgressRecord
@@ -3532,6 +3595,7 @@ public class BookReaderV2Window : Window
             Foreground = MakeBrush("#EAE4DC"),
             ResizeMode = ResizeMode.NoResize
         };
+        dlg.PreviewKeyDown += (_, ke) => { if (ke.Key == Key.Escape) { dlg.Close(); ke.Handled = true; } };
 
         var sections = new (string Title, (string Key, string Desc)[] Rows)[]
         {
@@ -3719,6 +3783,12 @@ public class BookReaderV2Window : Window
     private void JumpToPageOrRatio(int pageIndex, double? scrollRatio)
     {
         if (_session == null) return;
+        int total = _session.PageEntries.Count;
+        if (!_session.IsNovel && _mode != BookReadingMode.Webtoon && scrollRatio.HasValue && total > 0)
+        {
+            pageIndex = (int)Math.Round(Math.Clamp(scrollRatio.Value, 0, 1) * (total - 1));
+            scrollRatio = null;
+        }
         if (_session.IsNovel || scrollRatio.HasValue)
         {
             if (ActiveScrollViewer is { } sv && sv.ScrollableHeight > 0)
@@ -3729,7 +3799,6 @@ public class BookReaderV2Window : Window
             return;
         }
 
-        int total = _session.PageEntries.Count;
         if (total <= 0) return;
         int target = Math.Clamp(pageIndex, 0, total - 1);
         _currentPageIndex = target;
@@ -3747,6 +3816,7 @@ public class BookReaderV2Window : Window
         {
             var ct = _chapterCts?.Token ?? CancellationToken.None;
             _ = RenderSingleOrDoublePageAsync(ct);
+            SaveCurrentProgress();
         }
         ShowZenToast($"Sayfa {target + 1} / {total}");
     }
@@ -3990,12 +4060,17 @@ public class BookReaderV2Window : Window
     private void RecordPageRead(int pageIdx)
     {
         if (_session == null) return;
-        if (_lastStatsSessionPath.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase) && _lastStatsPage == pageIdx)
+        if (!_lastStatsSessionPath.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastStatsSessionPath = _session.SourcePath;
+            _lastStatsPage = pageIdx;
+            _countedStatsPages.Clear();
+            _countedStatsPages.Add(pageIdx);
             return;
-        bool isSubsequent = _lastStatsSessionPath.Equals(_session.SourcePath, StringComparison.OrdinalIgnoreCase) && _lastStatsPage >= 0;
-        _lastStatsSessionPath = _session.SourcePath;
+        }
+        if (_lastStatsPage == pageIdx) return;
         _lastStatsPage = pageIdx;
-        if (!isSubsequent) return;
+        if (!_countedStatsPages.Add(pageIdx)) return;
         EnsureStatsDateFresh();
         _store.PagesReadToday++;
         _store.TotalPagesRead++;
@@ -4036,6 +4111,15 @@ public class BookReaderV2Window : Window
         if (pageIdx == _lastScrubPage && _thumbScrubImg.Source != null) return;
         _lastScrubPage = pageIdx;
 
+        if (session.TryGetCached(pageIdx, out var fastBmp) && fastBmp != null)
+        {
+            _thumbScrubImg.Source = fastBmp;
+            _thumbScrubImg.Opacity = 1.0;
+            _thumbScrubImg.Visibility = Visibility.Visible;
+            return;
+        }
+        _thumbScrubImg.Opacity = 0.35;
+
         _thumbScrubCts?.Cancel();
         _thumbScrubCts = new CancellationTokenSource();
         var ct = _thumbScrubCts.Token;
@@ -4046,7 +4130,13 @@ public class BookReaderV2Window : Window
         if (bmp != null)
         {
             _thumbScrubImg.Source = bmp;
+            _thumbScrubImg.Opacity = 1.0;
             _thumbScrubImg.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _thumbScrubImg.Source = null;
+            _thumbScrubImg.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -4999,7 +5089,7 @@ public class BookReaderV2Window : Window
                                                         <Thumb>
                                                             <Thumb.Template>
                                                                 <ControlTemplate TargetType="Thumb">
-                                                                    <Border x:Name="tb" Background="#36E3DDD3" CornerRadius="3"/>
+                                                                    <Border x:Name="tb" Background="{DynamicResource FolioScrollThumb}" CornerRadius="3"/>
                                                                     <ControlTemplate.Triggers>
                                                                         <Trigger Property="IsMouseOver" Value="True">
                                                                             <Setter TargetName="tb" Property="Background" Value="#AAC86D44"/>
@@ -5130,7 +5220,9 @@ public class BookReaderV2Window : Window
                             <Setter.Value>
                                 <ControlTemplate TargetType="ContextMenu">
                                     <Border Background="#F51E1B19" BorderBrush="#3D3631" BorderThickness="1" CornerRadius="6" Padding="4">
-                                        <StackPanel IsItemsHost="True"/>
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="440">
+                                            <StackPanel IsItemsHost="True"/>
+                                        </ScrollViewer>
                                     </Border>
                                 </ControlTemplate>
                             </Setter.Value>

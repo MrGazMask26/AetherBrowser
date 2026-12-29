@@ -138,9 +138,6 @@ public sealed class PlayerSettingsService
         Data.WheelAction = "volume";
         Data.WheelEnabled = true;
         Data.AutoSkipIntro = false;
-        Data.SubFontSize = 19.0;
-        Data.SubTextColor = "#FDE68A";
-        Data.SubBgOpacity = 0.80;
         Data.Shortcuts.Clear();
         Data.DisabledShortcuts.Clear();
         EnsureDefaults();

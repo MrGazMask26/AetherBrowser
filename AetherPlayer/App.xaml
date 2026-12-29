@@ -931,6 +931,36 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+
+            <!-- Global Obsidian ToolTip & ContextMenu Separator (zero native white Win32 boxes!) -->
+            <Style TargetType="ToolTip">
+                <Setter Property="Foreground" Value="#F1F5F9"/>
+                <Setter Property="FontSize" Value="11.5"/>
+                <Setter Property="HasDropShadow" Value="True"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToolTip">
+                            <Border Background="#F212121C" BorderBrush="#44C084FC" BorderThickness="1"
+                                    CornerRadius="8" Padding="10,5">
+                                <ContentPresenter/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+                <Setter Property="Height" Value="1"/>
+                <Setter Property="Margin" Value="8,4"/>
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Separator">
+                            <Border Height="1" Background="#24FFFFFF" SnapsToDevicePixels="True"/>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

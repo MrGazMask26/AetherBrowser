@@ -246,8 +246,8 @@ public sealed class StudioWindow : Window
         }
         root.Children.Add(eqGrid);
 
-        _eqEnableChk.Checked += (_, _) => { PushEqNow(sData.EqPresetName); KeepFocusInside(); };
-        _eqEnableChk.Unchecked += (_, _) => { PushEqNow("Düz (Flat)"); KeepFocusInside(); };
+        _eqEnableChk.Checked += (_, _) => { PushEqNow(string.IsNullOrWhiteSpace(sData.EqPresetName) ? "Özel" : sData.EqPresetName); KeepFocusInside(); };
+        _eqEnableChk.Unchecked += (_, _) => { PushEqNow(string.IsNullOrWhiteSpace(sData.EqPresetName) ? "Düz (Flat)" : sData.EqPresetName); KeepFocusInside(); };
 
         // ── Section 2: Aspect Ratio, Letterbox Crop, Rotate & Clip Export ──
         root.Children.Add(MakeHeader("📐 Çerçeve, Döndürme & Klip Dışa Aktarma"));
@@ -368,20 +368,48 @@ public sealed class StudioWindow : Window
         }
         root.Children.Add(subRow);
 
-        // ── Section 5: Live Subtitle Style Studio (isolated from video Reset!) ──
+        // ── Section 5: Live Dual Subtitle Style Studio (with live preview pill!) ──
         if (onSubtitleStyleChanged != null)
         {
-            root.Children.Add(MakeHeader("✨ Canlı Altyazı Stili (Boyut • Renk • Arka Plan)"));
+            root.Children.Add(MakeHeader("✨ İkincil (Çift) Altyazı Stili (Boyut • Renk • Arka Plan)"));
+            var previewText = new TextBlock
+            {
+                Text = "Örnek Altyazı Önizlemesi — Aether Pulse",
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            var previewPill = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Child = previewText
+            };
+            void UpdateSubPreview()
+            {
+                previewText.FontSize = Math.Clamp(App.Settings.Data.SubFontSize, 14, 24);
+                try { previewText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(App.Settings.Data.SubTextColor)); }
+                catch { previewText.Foreground = Brushes.White; }
+                byte alpha = (byte)Math.Clamp(Math.Round(App.Settings.Data.SubBgOpacity * 255), 0, 255);
+                previewPill.Background = new SolidColorBrush(Color.FromArgb(alpha, 10, 10, 16));
+            }
+            UpdateSubPreview();
+            root.Children.Add(previewPill);
+
             root.Children.Add(MakeSliderRow("Yazı Boyutu", 14, 36, Math.Clamp(App.Settings.Data.SubFontSize, 14, 36), "0", out _, v =>
             {
                 App.Settings.Data.SubFontSize = Math.Round(v, 0);
                 App.Settings.Save();
+                UpdateSubPreview();
                 onSubtitleStyleChanged();
             }));
             root.Children.Add(MakeSliderRow("Kutu Opaklığı", 0.0, 1.0, Math.Clamp(App.Settings.Data.SubBgOpacity, 0.0, 1.0), "0.00", out _, v =>
             {
                 App.Settings.Data.SubBgOpacity = Math.Round(v, 2);
                 App.Settings.Save();
+                UpdateSubPreview();
                 onSubtitleStyleChanged();
             }));
 
@@ -408,6 +436,7 @@ public sealed class StudioWindow : Window
                 {
                     App.Settings.Data.SubTextColor = colHex;
                     App.Settings.Save();
+                    UpdateSubPreview();
                     onSubtitleStyleChanged();
                     KeepFocusInside();
                 };

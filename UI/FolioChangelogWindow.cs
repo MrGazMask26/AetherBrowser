@@ -237,17 +237,42 @@ public sealed class FolioChangelogWindow : Window
         }
     }
 
-    private static Button MakeBtn(string text, string bg, string bd, string fg) => new()
+    private static Button MakeBtn(string text, string bg, string bd, string fg)
     {
-        Content = text,
-        Background = MakeBrush(bg),
-        BorderBrush = MakeBrush(bd),
-        BorderThickness = new Thickness(1),
-        Foreground = MakeBrush(fg),
-        Padding = new Thickness(12, 5, 12, 5),
-        FontSize = 11.5,
-        Cursor = Cursors.Hand
-    };
+        var btn = new Button
+        {
+            Content = text,
+            Background = MakeBrush(bg),
+            BorderBrush = MakeBrush(bd),
+            BorderThickness = new Thickness(1),
+            Foreground = MakeBrush(fg),
+            Padding = new Thickness(12, 5, 12, 5),
+            FontSize = 11.5,
+            Cursor = Cursors.Hand
+        };
+        const string tplXaml = """
+            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
+                <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="bd" Property="Opacity" Value="0.86"/>
+                    </Trigger>
+                    <Trigger Property="IsPressed" Value="True">
+                        <Setter TargetName="bd" Property="Opacity" Value="0.72"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                        <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+            """;
+        try { btn.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(tplXaml); } catch { }
+        return btn;
+    }
 
     private static SolidColorBrush MakeBrush(string hex) =>
         new((Color)ColorConverter.ConvertFromString(hex));

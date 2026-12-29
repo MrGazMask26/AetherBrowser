@@ -1335,7 +1335,6 @@ public partial class MainWindow : Window
         bool deferHidePrevForAutoPip = false;
         if (prevTab != null && prevTab != _tabs[index] && !prevTab.IsSleeping)
         {
-            _ = prevTab.CaptureThumbnailAsync();
             if (App.Settings.Data.AutoPipOnTabSwitch && prevTab.IsAudible)
             {
                 deferHidePrevForAutoPip = true;
@@ -2543,10 +2542,16 @@ public partial class MainWindow : Window
                 }
                 else if (active)
                 {
-                    var accStart = (Application.Current.TryFindResource("Accent1Brush") as SolidColorBrush)?.Color ?? Color.FromRgb(139, 92, 246);
-                    var accEnd = (Application.Current.TryFindResource("HighlightBrush") as SolidColorBrush)?.Color ?? Color.FromRgb(249, 115, 22);
-                    tabBorderBrush = new LinearGradientBrush(accStart, accEnd, 0);
-                    tabBorderThick = new Thickness(0, 0, 0, 2);
+                    if (tabStyle == "pill" || !string.Equals(App.Settings.Data.TabAccentLine, "none", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var accStart = (Application.Current.TryFindResource("Accent1Brush") as SolidColorBrush)?.Color ?? Color.FromRgb(139, 92, 246);
+                        var accEnd = (Application.Current.TryFindResource("HighlightBrush") as SolidColorBrush)?.Color ?? Color.FromRgb(249, 115, 22);
+                        tabBorderBrush = new LinearGradientBrush(accStart, accEnd, 0);
+                    }
+                    else
+                    {
+                        tabBorderBrush = Brushes.Transparent;
+                    }
                 }
             }
 
@@ -2697,7 +2702,11 @@ public partial class MainWindow : Window
                 if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && _activeIndex >= 0)
                 {
                     int a = Math.Min(_activeIndex, idx), b = Math.Max(_activeIndex, idx);
-                    for (int k = a; k <= b; k++) _selectedTabs.Add(_tabs[k]);
+                    for (int k = a; k <= b; k++)
+                    {
+                        if (_tabs[k].WorkspaceId == _activeWorkspaceId)
+                            _selectedTabs.Add(_tabs[k]);
+                    }
                     RebuildTabStrips();
                     e.Handled = true;
                     return;
@@ -3487,10 +3496,19 @@ public partial class MainWindow : Window
             _ = Dispatcher.BeginInvoke(async () =>
             {
                 await Task.Delay(180);
-                if (!UrlBox.IsKeyboardFocusWithin && !OmniboxSuggestList.IsMouseOver && OmniboxPopup.IsOpen)
+                if (!UrlBox.IsKeyboardFocusWithin && !OmniboxSuggestList.IsMouseOver)
                 {
-                    OmniboxPopup.IsOpen = false;
-                    RevertUrlBoxToActiveTab();
+                    OmniboxBorder.Opacity = 0.84;
+                    OmniboxBorder.BorderBrush = (Brush)Application.Current.Resources["LineBrush"];
+                    OmniboxBorder.BorderThickness = new Thickness(1);
+                    OmniboxBorder.Effect = null;
+                    UrlBox.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+                    _inlineAutocompletedUrl = null;
+                    if (OmniboxPopup.IsOpen)
+                    {
+                        OmniboxPopup.IsOpen = false;
+                        RevertUrlBoxToActiveTab();
+                    }
                 }
             });
             return;
@@ -6210,20 +6228,28 @@ public partial class MainWindow : Window
 
     private async void ProbePageVideo_Click(object sender, RoutedEventArgs e)
     {
-        var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
-        var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
-        if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            AppendMediaLog("WARN", "Geçerli bir video sayfası veya linki yok.");
-            return;
+            var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
+            var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
+            if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                AppendMediaLog("WARN", "Geçerli bir video sayfası veya linki yok.");
+                return;
+            }
+            VideoProbeBox.Visibility = Visibility.Visible;
+            VideoProbeTitleLbl.Text = "🔍 Video bilgisi ve boyutu hesaplanıyor...";
+            VideoProbeInfoLbl.Text = "Lütfen bekleyin...";
+            var res = await _downloads.ProbeVideoAsync(targetUrl);
+            VideoProbeTitleLbl.Text = res.Title;
+            VideoProbeInfoLbl.Text = res.Summary;
+            AppendMediaLog(res.Ok ? "SUCCESS" : "WARN", res.Ok ? $"İncelendi: {res.Title}" : res.Error);
         }
-        VideoProbeBox.Visibility = Visibility.Visible;
-        VideoProbeTitleLbl.Text = "🔍 Video bilgisi ve boyutu hesaplanıyor...";
-        VideoProbeInfoLbl.Text = "Lütfen bekleyin...";
-        var res = await _downloads.ProbeVideoAsync(targetUrl);
-        VideoProbeTitleLbl.Text = res.Title;
-        VideoProbeInfoLbl.Text = res.Summary;
-        AppendMediaLog(res.Ok ? "SUCCESS" : "WARN", res.Ok ? $"İncelendi: {res.Title}" : res.Error);
+        catch (Exception ex)
+        {
+            App.LogError("ProbePageVideo_Click", ex);
+            AppendMediaLog("WARN", $"Video incelenemedi: {ex.Message}");
+        }
     }
 
     private void VideoQualityCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -6264,75 +6290,93 @@ public partial class MainWindow : Window
 
     private async void DownloadPageMp3_Click(object sender, RoutedEventArgs e)
     {
-        var manual = (ManualAudioUrlBox?.Text ?? "").Trim();
-        var url = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
-        if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-        if (string.IsNullOrEmpty(manual) && url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase) && ActiveTab != null)
+        try
         {
-            AppendMediaLog("INFO", "Spotify şarkı bilgisi okunuyor...");
-            var query = await ActiveTab.ExtractSpotifyTrackAsync();
-            if (string.IsNullOrWhiteSpace(query))
+            var tab = ActiveTab;
+            var manual = (ManualAudioUrlBox?.Text ?? "").Trim();
+            var url = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (tab?.CurrentUrl ?? "");
+            if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+            if (string.IsNullOrEmpty(manual) && url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase) && tab != null)
             {
-                AppendMediaLog("WARN", "Spotify'da açık veya çalan bir şarkı algılanamadı.");
-                MessageBox.Show("Spotify'da açık veya çalan bir şarkı algılanamadı.", "MP3 İndirici");
+                AppendMediaLog("INFO", "Spotify şarkı bilgisi okunuyor...");
+                var query = await tab.ExtractSpotifyTrackAsync();
+                if (string.IsNullOrWhiteSpace(query))
+                {
+                    AppendMediaLog("WARN", "Spotify'da açık veya çalan bir şarkı algılanamadı.");
+                    MessageBox.Show("Spotify'da açık veya çalan bir şarkı algılanamadı.", "MP3 İndirici");
+                    return;
+                }
+                _downloads.StartVideoDownload(query, query, url, audioOnly: true, isSearchQuery: true);
+                MediaTabs.SelectedIndex = 4;
+                AppendMediaLog("INFO", $"MP3 indiriliyor: {query}");
                 return;
             }
-            _downloads.StartVideoDownload(query, query, url, audioOnly: true, isSearchQuery: true);
+            var title = string.IsNullOrEmpty(manual) ? (tab?.CurrentTitle ?? url) : url;
+            _downloads.StartVideoDownload(url, title, url, audioOnly: true);
+            if (!string.IsNullOrEmpty(manual)) ManualAudioUrlBox!.Text = "";
             MediaTabs.SelectedIndex = 4;
-            AppendMediaLog("INFO", $"MP3 indiriliyor: {query}");
-            return;
+            AppendMediaLog("INFO", "MP3 indirmesi başlatıldı.");
         }
-        var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? url) : url;
-        _downloads.StartVideoDownload(url, title, url, audioOnly: true);
-        if (!string.IsNullOrEmpty(manual)) ManualAudioUrlBox!.Text = "";
-        MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("INFO", "MP3 indirmesi başlatıldı.");
+        catch (Exception ex)
+        {
+            App.LogError("DownloadPageMp3_Click", ex);
+            AppendMediaLog("WARN", $"MP3 indirme hatası: {ex.Message}");
+        }
     }
 
     private async void ScanSpotifyPlaylist_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveTab == null || !ActiveTab.CurrentUrl.StartsWith("http"))
+        try
         {
-            MessageBox.Show("Lütfen önce bir çalma listesi veya albüm sayfası açın (YouTube, YouTube Music, Spotify, SoundCloud, Bandcamp...).", "MP3 Liste İndirici");
-            return;
+            var tab = ActiveTab;
+            if (tab == null || !tab.CurrentUrl.StartsWith("http"))
+            {
+                MessageBox.Show("Lütfen önce bir çalma listesi veya albüm sayfası açın (YouTube, YouTube Music, Spotify, SoundCloud, Bandcamp...).", "MP3 Liste İndirici");
+                return;
+            }
+
+            var url = tab.CurrentUrl;
+            string plTitle;
+            List<(string Title, string Input, bool IsSearch)> tracks;
+
+            if (url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase))
+            {
+                AppendMediaLog("INFO", "Açık Spotify listesi taranıyor (sadece mevcut liste)...");
+                var scan = await tab.ScanSpotifyPlaylistAsync(cnt => AppendMediaLog("INFO", $"Liste taranıyor: {cnt} parça bulundu..."));
+                plTitle = scan.PlaylistTitle;
+                tracks = scan.Tracks.Select(t => (t, t, true)).ToList();
+            }
+            else
+            {
+                AppendMediaLog("INFO", "Çalma listesi yt-dlp ile taranıyor (YouTube / SoundCloud / Bandcamp)...");
+                var probe = await _downloads.ProbePlaylistAsync(url);
+                plTitle = probe.PlaylistTitle;
+                tracks = probe.Entries.Select(x => (x.Title, x.Url, false)).ToList();
+            }
+
+            if (tracks.Count == 0)
+            {
+                AppendMediaLog("WARN", "Bu sayfada çalma listesi bulunamadı.");
+                MessageBox.Show("Bu sayfada çalma listesi / parça bulunamadı.\nTek şarkı için 'Aktif Sayfayı MP3 İndir' butonunu kullanabilirsin.", "MP3 Liste İndirici");
+                return;
+            }
+
+            var res = MessageBox.Show(
+                $"'{plTitle}' listesinde {tracks.Count} parça bulundu!\n\nİlk 5 parça:\n• " +
+                string.Join("\n• ", tracks.Take(5).Select(x => x.Title)) +
+                "\n\nTümünü MP3 olarak indirmek istiyor musunuz?",
+                "Toplu MP3 İndir", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (res != MessageBoxResult.Yes) return;
+
+            _downloads.StartUniversalPlaylistMp3Download(plTitle, tracks);
+            MediaTabs.SelectedIndex = 4;
+            AppendMediaLog("SUCCESS", $"Toplu MP3 indirmesi başladı ({tracks.Count} parça).");
         }
-
-        var url = ActiveTab.CurrentUrl;
-        string plTitle;
-        List<(string Title, string Input, bool IsSearch)> tracks;
-
-        if (url.Contains("spotify.com", StringComparison.OrdinalIgnoreCase))
+        catch (Exception ex)
         {
-            AppendMediaLog("INFO", "Açık Spotify listesi taranıyor (sadece mevcut liste)...");
-            var scan = await ActiveTab.ScanSpotifyPlaylistAsync(cnt => AppendMediaLog("INFO", $"Liste taranıyor: {cnt} parça bulundu..."));
-            plTitle = scan.PlaylistTitle;
-            tracks = scan.Tracks.Select(t => (t, t, true)).ToList();
+            App.LogError("ScanSpotifyPlaylist_Click", ex);
+            AppendMediaLog("WARN", $"Liste tarama hatası: {ex.Message}");
         }
-        else
-        {
-            AppendMediaLog("INFO", "Çalma listesi yt-dlp ile taranıyor (YouTube / SoundCloud / Bandcamp)...");
-            var probe = await _downloads.ProbePlaylistAsync(url);
-            plTitle = probe.PlaylistTitle;
-            tracks = probe.Entries.Select(x => (x.Title, x.Url, false)).ToList();
-        }
-
-        if (tracks.Count == 0)
-        {
-            AppendMediaLog("WARN", "Bu sayfada çalma listesi bulunamadı.");
-            MessageBox.Show("Bu sayfada çalma listesi / parça bulunamadı.\nTek şarkı için 'Aktif Sayfayı MP3 İndir' butonunu kullanabilirsin.", "MP3 Liste İndirici");
-            return;
-        }
-
-        var res = MessageBox.Show(
-            $"'{plTitle}' listesinde {tracks.Count} parça bulundu!\n\nİlk 5 parça:\n• " +
-            string.Join("\n• ", tracks.Take(5).Select(x => x.Title)) +
-            "\n\nTümünü MP3 olarak indirmek istiyor musunuz?",
-            "Toplu MP3 İndir", MessageBoxButton.YesNo, MessageBoxImage.Question);
-        if (res != MessageBoxResult.Yes) return;
-
-        _downloads.StartUniversalPlaylistMp3Download(plTitle, tracks);
-        MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("SUCCESS", $"Toplu MP3 indirmesi başladı ({tracks.Count} parça).");
     }
 
     private void ClearCapturedMedia_Click(object sender, RoutedEventArgs e)
@@ -6344,41 +6388,62 @@ public partial class MainWindow : Window
 
     private async void ScanManhwaCbz_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveTab == null) return;
-        int minW = int.TryParse(ManhwaMinWBox.Text, out var w) ? Math.Clamp(w, 50, 2000) : 280;
-        int minH = int.TryParse(ManhwaMinHBox.Text, out var h) ? Math.Clamp(h, 50, 2000) : 280;
-        AppendMediaLog("INFO", $"Sayfadaki Manhwa/Manga görselleri taranıyor (min {minW}×{minH})...");
-        var imgs = await ActiveTab.ScanManhwaImagesAsync(minW, minH);
-        if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.", "Tarama"); return; }
-        _downloads.StartManhwaCbzDownload(ActiveTab.CurrentTitle, imgs, ActiveTab.CurrentUrl,
-            packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true);
-        MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("SUCCESS", $"{imgs.Count} görsel bulundu — indiriliyor.");
+        try
+        {
+            var tab = ActiveTab;
+            if (tab == null) return;
+            var tabTitle = tab.CurrentTitle;
+            var tabUrl = tab.CurrentUrl;
+            int minW = int.TryParse(ManhwaMinWBox.Text, out var w) ? Math.Clamp(w, 50, 2000) : 280;
+            int minH = int.TryParse(ManhwaMinHBox.Text, out var h) ? Math.Clamp(h, 50, 2000) : 280;
+            AppendMediaLog("INFO", $"Sayfadaki Manhwa/Manga görselleri taranıyor (min {minW}×{minH})...");
+            var imgs = await tab.ScanManhwaImagesAsync(minW, minH);
+            if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.", "Tarama"); return; }
+            _downloads.StartManhwaCbzDownload(tabTitle, imgs, tabUrl,
+                packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true);
+            MediaTabs.SelectedIndex = 4;
+            AppendMediaLog("SUCCESS", $"{imgs.Count} görsel bulundu — indiriliyor.");
+        }
+        catch (Exception ex)
+        {
+            App.LogError("ScanManhwaCbz_Click", ex);
+            AppendMediaLog("WARN", $"Görsel tarama hatası: {ex.Message}");
+        }
     }
 
     private string _lastScannedSeriesTitle = "Seri";
     private async void ScanSeriesChapters_Click(object sender, RoutedEventArgs e)
     {
-        if (ActiveTab == null || !ActiveTab.CurrentUrl.StartsWith("http")) return;
-        SeriesChaptersList.Items.Clear();
-        _lastScannedSeriesTitle = ActiveTab.CurrentTitle;
-        AppendMediaLog("INFO", "Seri bölümleri taranıyor...");
-
-        List<(string Title, string Url)> chapters;
-        if (ActiveTab.CurrentUrl.Contains("webtoons.com", StringComparison.OrdinalIgnoreCase) && ActiveTab.CurrentUrl.Contains("/list", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            chapters = await _downloads.FetchWebtoonsEpisodesAsync(ActiveTab.CurrentUrl);
-        }
-        else
-        {
-            var found = await ActiveTab.ScanSeriesChaptersAsync();
-            chapters = found.Select(c => (c.Title, c.Url)).ToList();
-        }
+            var tab = ActiveTab;
+            if (tab == null || !tab.CurrentUrl.StartsWith("http")) return;
+            var tabUrl = tab.CurrentUrl;
+            SeriesChaptersList.Items.Clear();
+            _lastScannedSeriesTitle = tab.CurrentTitle;
+            AppendMediaLog("INFO", "Seri bölümleri taranıyor...");
 
-        foreach (var ch in chapters)
-            SeriesChaptersList.Items.Add(new ListBoxItem { Content = ch.Title, Tag = ch });
-        SeriesStatusLbl.Text = $"Taranan Bölümler ({chapters.Count}) — Ctrl+A ile tümünü seç";
-        AppendMediaLog(chapters.Count > 0 ? "SUCCESS" : "WARN", chapters.Count > 0 ? $"{chapters.Count} bölüm bulundu." : "Bölüm linki bulunamadı.");
+            List<(string Title, string Url)> chapters;
+            if (tabUrl.Contains("webtoons.com", StringComparison.OrdinalIgnoreCase) && tabUrl.Contains("/list", StringComparison.OrdinalIgnoreCase))
+            {
+                chapters = await _downloads.FetchWebtoonsEpisodesAsync(tabUrl);
+            }
+            else
+            {
+                var found = await tab.ScanSeriesChaptersAsync();
+                chapters = found.Select(c => (c.Title, c.Url)).ToList();
+            }
+
+            foreach (var ch in chapters)
+                SeriesChaptersList.Items.Add(new ListBoxItem { Content = ch.Title, Tag = ch });
+            SeriesStatusLbl.Text = $"Taranan Bölümler ({chapters.Count}) — Ctrl+A ile tümünü seç";
+            AppendMediaLog(chapters.Count > 0 ? "SUCCESS" : "WARN", chapters.Count > 0 ? $"{chapters.Count} bölüm bulundu." : "Bölüm linki bulunamadı.");
+        }
+        catch (Exception ex)
+        {
+            App.LogError("ScanSeriesChapters_Click", ex);
+            AppendMediaLog("WARN", $"Bölüm tarama hatası: {ex.Message}");
+        }
     }
 
     private void DownloadSelectedChapters_Click(object sender, RoutedEventArgs e)
@@ -7157,10 +7222,12 @@ public partial class MainWindow : Window
                     "toolbarPosition" or "showHomeBtn" or "showShieldsBtn" or "showMediaCtrlBtn" or "showVolumeBtn" or
                     "showMediaPanelBtn" or "showBackForwardBtns" or "showReloadBtn" or "showTranslateBtn" or "showStarBtn" or
                     "showWorkspaceBtn" or "autoHideTopChrome" or "verticalTabs" or "verticalTabsWidth" or "autoCollapseVerticalTabs" or
-                    "autoThemeSchedule" or "dayTheme" or "nightTheme")
+                    "autoThemeSchedule" or "dayTheme" or "nightTheme" or
+                    "showBookmarksBar" or "showSidebarRail" or "omniboxAlign" or "tabMaxWidth" or "tabAccentLine")
                 {
                     App.ApplyTheme(d.Theme);
-                    ApplyAestheticPreferences();
+                    foreach (var w in App.OpenWindows.ToList())
+                        w.ApplyAestheticPreferences();
                 }
             }
             else if (action == "apply_sleep_preset")
@@ -7809,12 +7876,32 @@ public partial class MainWindow : Window
                         if (pr.TryGetProperty("OmniboxRadius", out v)) cfg.OmniboxRadius = v.GetInt32();
                         if (pr.TryGetProperty("FontFamily", out v)) cfg.FontFamily = v.GetString() ?? cfg.FontFamily;
                         if (pr.TryGetProperty("BackdropMode", out v)) cfg.BackdropMode = v.GetString() ?? cfg.BackdropMode;
+                        if (pr.TryGetProperty("AccentWindowBorder", out v)) cfg.AccentWindowBorder = v.GetBoolean();
+                        if (pr.TryGetProperty("AnimationStyle", out v)) cfg.AnimationStyle = v.GetString() ?? cfg.AnimationStyle;
+                        if (pr.TryGetProperty("SoundPack", out v)) cfg.SoundPack = v.GetString() ?? cfg.SoundPack;
                         if (pr.TryGetProperty("TabBarPosition", out v)) cfg.TabBarPosition = v.GetString() ?? cfg.TabBarPosition;
                         if (pr.TryGetProperty("NewTabStyle", out v)) cfg.NewTabStyle = v.GetString() ?? cfg.NewTabStyle;
+                        if (pr.TryGetProperty("NewTabTileSize", out v)) cfg.NewTabTileSize = v.GetInt32();
+                        if (pr.TryGetProperty("NewTabCardOpacity", out v)) cfg.NewTabCardOpacity = v.GetInt32();
                         if (pr.TryGetProperty("CustomNewTabCss", out v)) cfg.CustomNewTabCss = v.GetString() ?? "";
+                        if (pr.TryGetProperty("ShowBookmarksBar", out v)) cfg.ShowBookmarksBar = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowSidebarRail", out v)) cfg.ShowSidebarRail = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowBackForwardBtns", out v)) cfg.ShowBackForwardBtns = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowReloadBtn", out v)) cfg.ShowReloadBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowHomeBtn", out v)) cfg.ShowHomeBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowTranslateBtn", out v)) cfg.ShowTranslateBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowStarBtn", out v)) cfg.ShowStarBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowWorkspaceBtn", out v)) cfg.ShowWorkspaceBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowShieldsBtn", out v)) cfg.ShowShieldsBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowMediaCtrlBtn", out v)) cfg.ShowMediaCtrlBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowVolumeBtn", out v)) cfg.ShowVolumeBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowMediaPanelBtn", out v)) cfg.ShowMediaPanelBtn = v.GetBoolean();
+                        if (pr.TryGetProperty("ShowStatusPill", out v)) cfg.ShowStatusPill = v.GetBoolean();
                         App.Settings.Save();
                         App.ApplyTheme(cfg.Theme);
-                        ApplyAestheticPreferences();
+                        foreach (var w in App.OpenWindows.ToList()) w.ApplyAestheticPreferences();
+                        App.Settings.WriteSpeedDialHtml();
+                        RefreshOpenNewTabs();
                         _ = RefreshSettingsTabPreservingStateAsync(tab);
                         App.ActivityLog.Log("SYS", "SUCCESS", $"Stil profili içe aktarıldı: {dlg.FileName}");
                     }
@@ -9418,9 +9505,11 @@ public partial class MainWindow : Window
                     };
                     using var proc = Process.Start(psi);
                     if (proc == null) return (false, "dotnet başlatılamadı.");
-                    string stdout = proc.StandardOutput.ReadToEnd();
-                    string stderr = proc.StandardError.ReadToEnd();
+                    var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                    var stderrTask = proc.StandardError.ReadToEndAsync();
                     proc.WaitForExit();
+                    string stdout = stdoutTask.GetAwaiter().GetResult();
+                    string stderr = stderrTask.GetAwaiter().GetResult();
                     return proc.ExitCode == 0
                         ? (true, "")
                         : (false, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);

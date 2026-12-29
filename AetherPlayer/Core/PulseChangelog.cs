@@ -16,6 +16,12 @@ public static class PulseChangelog
 {
     public static readonly IReadOnlyList<PulseReleaseEntry> Entries =
     [
+        new("1.3.15", "2026-12-29", "2. Tur Tasarım & Oynatıcı Denetimi (17 Düzeltme)",
+        [
+            new("TASARIM", "Tüm uygulama genelinde koyu Obsidian ToolTip ve ContextMenu ayırıcıları eklendi; WindowShade yatay/dikey şerit ve Müzik Sahnesi küçük/yüksek DPI ekranlarda artık taşmıyor."),
+            new("YENİ", "Ses & Görüntü Stüdyosu'na canlı ikincil altyazı önizleme kutusu eklendi; URL/yayın akışlarında kare yakalama (Shift+S) etkinleştirildi."),
+            new("DÜZELTME", "Asenkron durdurma yarış koruması, WindowShade zaman etiketi tıklama, Kısayol Sıfırlama çakışması, Tekrar Modu sahte OSD ve hızlı taramada ffmpeg iptali giderildi.")
+        ]),
         new("1.3.14", "2026-12-29", "Kapsamlı Kararlılık Denetimi (16 Düzeltme)",
         [
             new("DÜZELTME", "Durdurma işlemi arka plana alınarak UI donmaları giderildi; soğuk açılışta URL/akış bağlantıları doğrudan oynatılır ve eski akış çözümlemeleri iptal edilir."),
