@@ -110,8 +110,8 @@ public static class AppBarService
             if (_callbackMsg == 0)
                 _callbackMsg = RegisterWindowMessage("AetherPulse_AppBarCallback");
 
-            // If switching edges or re-registering, remove old reservation first so work area recalculates cleanly
-            if (_registeredHwnd != IntPtr.Zero)
+            // Reuse existing AppBar registration if same HWND so Explorer never lags behind an async ABM_REMOVE!
+            if (_registeredHwnd != IntPtr.Zero && _registeredHwnd != hwnd)
                 Unregister();
 
             var abd = new APPBARDATA
@@ -120,8 +120,11 @@ public static class AppBarService
                 hWnd = hwnd,
                 uCallbackMessage = _callbackMsg
             };
-            SHAppBarMessage(ABM_NEW, ref abd);
-            _registeredHwnd = hwnd;
+            if (_registeredHwnd == IntPtr.Zero)
+            {
+                SHAppBarMessage(ABM_NEW, ref abd);
+                _registeredHwnd = hwnd;
+            }
 
             var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
@@ -135,8 +138,9 @@ public static class AppBarService
             int thickPxX = Math.Max(24, (int)Math.Round(thicknessDip * scaleX));
             int thickPxY = Math.Max(24, (int)Math.Round(thicknessDip * scaleY));
 
-            var work = mi.rcWork;
-            abd.rc = work;
+            // CRITICAL: Always start from full rcMonitor (NEVER rcWork, which already excludes our own previous AppBar!)
+            // ABM_QUERYPOS automatically trims around the Windows Taskbar and other AppBars while ignoring our own hWnd.
+            abd.rc = mi.rcMonitor;
             switch (edge.ToLowerInvariant())
             {
                 case "bottom":
@@ -169,6 +173,12 @@ public static class AppBarService
             }
 
             SHAppBarMessage(ABM_SETPOS, ref abd);
+
+            // Lock our window to the exact reserved physical pixels immediately
+            SetWindowPos(hwnd, IntPtr.Zero, abd.rc.Left, abd.rc.Top,
+                Math.Max(40, abd.rc.Right - abd.rc.Left),
+                Math.Max(36, abd.rc.Bottom - abd.rc.Top),
+                SWP_NOZORDER | SWP_NOACTIVATE);
 
             // Also gently nudge any non-maximized normal windows whose title bar would sit under a Top AppBar
             if (abd.uEdge == ABE_TOP)

@@ -283,8 +283,11 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _pipeCts?.Cancel();
+        try { _pipeCts?.Cancel(); } catch { }
+        try { Settings?.Save(); } catch { }
         base.OnExit(e);
+        // Ensure no stray COM/WinRT/WebView2 thread ever leaves a 1-thread zombie Aether.exe behind
+        Environment.Exit(0);
     }
 
     public static void ApplyTheme(string themeName)

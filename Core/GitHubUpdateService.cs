@@ -545,24 +545,19 @@ public static class GitHubUpdateService
             sb.AppendLine($"set \"LOG={logPath}\"");
             sb.AppendLine($"echo [%DATE% %TIME%] Starting atomic in-place update to v{cleanVer} > \"%LOG%\"");
 
-            // 1. Wait for EVERY Aether.exe instance (not only this PID) to exit - real ~1s sleeps, up to ~60s.
-            //    NOTE: 'ping -n 1 127.0.0.1' returns instantly, so use '-n 2' (= ~1 second) per iteration.
-            //    If files are still locked after the timeout, ABORT without touching the install (staged update stays for next launch).
+            // 1. Wait for the launching PID to exit cleanly (~15s max).
+            //    We intentionally track the exact PID instead of all 'Aether.exe' images so a Windows zombie EPROCESS
+            //    never blocks the update for 60s or leaves the user without a relaunched browser!
             sb.AppendLine("set /a TRIES=0");
-            sb.AppendLine(":wait_all");
-            sb.AppendLine("tasklist /FI \"IMAGENAME eq Aether.exe\" /NH 2>NUL | find /I \"Aether.exe\" >NUL");
+            sb.AppendLine(":wait_pid");
+            sb.AppendLine($"tasklist /FI \"PID eq {pid}\" /NH 2>NUL | find \"{pid}\" >NUL");
             sb.AppendLine("if not errorlevel 1 (");
             sb.AppendLine("  set /a TRIES+=1");
-            sb.AppendLine("  if !TRIES! GEQ 60 goto still_running");
+            sb.AppendLine("  if !TRIES! GEQ 15 goto do_swap");
             sb.AppendLine("  ping -n 2 127.0.0.1 >NUL");
-            sb.AppendLine("  goto wait_all");
+            sb.AppendLine("  goto wait_pid");
             sb.AppendLine(")");
             sb.AppendLine("ping -n 2 127.0.0.1 >NUL");
-            sb.AppendLine("goto do_swap");
-            sb.AppendLine(":still_running");
-            sb.AppendLine("echo [%DATE% %TIME%] ABORT: Another Aether.exe is still running; install left untouched, update will apply on next start. >> \"%LOG%\"");
-            sb.AppendLine("del \"%~f0\" >NUL 2>&1");
-            sb.AppendLine("exit /b 2");
             sb.AppendLine(":do_swap");
 
             // 2. Snapshot critical binaries into backup\ for automatic rollback if copy fails
@@ -573,11 +568,19 @@ public static class GitHubUpdateService
             sb.AppendLine("if exist \"%DEST%\\Aether.deps.json\" copy /Y \"%DEST%\\Aether.deps.json\" \"%BACKUP%\\\" >NUL 2>&1");
             sb.AppendLine("if exist \"%DEST%\\Aether.runtimeconfig.json\" copy /Y \"%DEST%\\Aether.runtimeconfig.json\" \"%BACKUP%\\\" >NUL 2>&1");
 
-            // 3. Atomic in-place copy via robocopy (preserves components.json & unrelated files, retries locked files)
-            sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /IS /IT /R:15 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
+            // 2b. Clean old deferred renames & atomically move aside potentially mapped exe/dll (NTFS always permits rename!)
+            sb.AppendLine("del /F /Q \"%DEST%\\Aether.exe.old_*\" >NUL 2>&1");
+            sb.AppendLine("del /F /Q \"%DEST%\\Aether.dll.old_*\" >NUL 2>&1");
+            sb.AppendLine($"if exist \"%DEST%\\Aether.exe\" ren \"%DEST%\\Aether.exe\" \"Aether.exe.old_{pid}\" >NUL 2>&1");
+            sb.AppendLine($"if exist \"%DEST%\\Aether.dll\" ren \"%DEST%\\Aether.dll\" \"Aether.dll.old_{pid}\" >NUL 2>&1");
+
+            // 3. Atomic in-place copy via robocopy (skips identical unchanged native DLLs like e_sqlite3/WebView2Loader so zombie locks never fail the swap!)
+            sb.AppendLine("robocopy \"%STAGE%\" \"%DEST%\" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%LOG%\" 2>&1");
             sb.AppendLine("if errorlevel 8 goto rollback");
 
-            // 4. Success: update Windows Uninstall DisplayVersion & clean up staging/backup
+            // 4. Success: remove renamed old binaries (ignore if zombie still maps them), update registry & relaunch!
+            sb.AppendLine($"del /F /Q \"%DEST%\\Aether.exe.old_{pid}\" >NUL 2>&1");
+            sb.AppendLine($"del /F /Q \"%DEST%\\Aether.dll.old_{pid}\" >NUL 2>&1");
             sb.AppendLine($"reg add \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AetherBrowser\" /v DisplayVersion /t REG_SZ /d \"{cleanVer}\" /f >NUL 2>&1");
             sb.AppendLine($"del /F /Q \"{ReadyManifestPath}\" >NUL 2>&1");
             sb.AppendLine("rmdir /S /Q \"%STAGE%\" >NUL 2>&1");
@@ -588,7 +591,7 @@ public static class GitHubUpdateService
             sb.AppendLine("del \"%~f0\" >NUL 2>&1");
             sb.AppendLine("exit /b 0");
 
-            // 5. Rollback path: restore previous binaries & relaunch so user is never left without a working browser
+            // 5. Rollback path: restore previous binaries & ALWAYS relaunch so user is never left without a working browser
             sb.AppendLine(":rollback");
             sb.AppendLine($"echo [%DATE% %TIME%] ERROR: Robocopy failed, rolling back from backup. >> \"%LOG%\"");
             sb.AppendLine("if exist \"%BACKUP%\\Aether.exe\" copy /Y \"%BACKUP%\\*\" \"%DEST%\\\" >NUL 2>&1");
