@@ -297,6 +297,14 @@ public class SettingsData
     public bool CookieBannerBlocker { get; set; } = true;
     public bool StripTrackingParams { get; set; } = true;
     public bool AntiFingerprint { get; set; } = true;
+    public bool BlockWebRtcLeak { get; set; } = true;
+    public bool SendGpcAndDnt { get; set; } = true;
+    public bool StrictRefererPrivacy { get; set; } = true;
+    public bool ShieldsPhishingGuard { get; set; } = true;
+    public bool BlockBeaconAndPings { get; set; } = true;
+    public string TrackingPreventionLevel { get; set; } = "balanced"; // off | basic | balanced | strict
+    public string DnsOverHttpsProvider { get; set; } = "system"; // system | cloudflare | quad9 | adguard | google
+    public bool ClearDataOnExit { get; set; } = false;
     public bool OfferSavePasswords { get; set; } = true;
     public List<string> NeverSavePasswordDomains { get; set; } = [];
     public bool BlockAutoplay { get; set; } = false;

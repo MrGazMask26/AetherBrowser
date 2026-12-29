@@ -111,13 +111,14 @@ namespace AetherPlayerSetup
                             if (stream == null) throw new Exception("Kurulum paketi (AetherPlayer.zip) bulunamadı!");
                             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
                             {
-                                string fullRoot = Path.GetFullPath(installDir);
+                                string fullRoot = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                                 foreach (var entry in zip.Entries)
                                 {
                                     string destPath = Path.GetFullPath(Path.Combine(installDir, entry.FullName));
-                                    if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                                    if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                                        throw new InvalidDataException("Kurulum ZIP'i hedef klasörün dışına dosya çıkarmaya çalışıyor.");
                                     if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(destPath); continue; }
-                                    Directory.CreateDirectory(Path.GetDirectoryName(destPath));
+                                    Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
                                     entry.ExtractToFile(destPath, true);
                                 }
                             }
@@ -180,8 +181,10 @@ namespace AetherPlayerSetup
             {
                 try
                 {
-                    Type t = Type.GetTypeFromProgID("WScript.Shell");
-                    dynamic shell = Activator.CreateInstance(t);
+                    Type? t = Type.GetTypeFromProgID("WScript.Shell");
+                    if (t == null) return;
+                    dynamic? shell = Activator.CreateInstance(t);
+                    if (shell == null) return;
                     var sc = shell.CreateShortcut(lnkPath);
                     sc.TargetPath = targetExe;
                     sc.WorkingDirectory = workDir;

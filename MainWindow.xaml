@@ -298,13 +298,15 @@
                         BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="12,5">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <TextBlock Text="Sayfada Ara:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12"/>
-                        <TextBox x:Name="FindBox" Width="230" Background="{DynamicResource BgBrush}" Foreground="White"
+                        <TextBox x:Name="FindBox" Width="240" Background="{DynamicResource BgBrush}" Foreground="White"
                                  CaretBrush="White" BorderBrush="{DynamicResource LineBrush}" Padding="6,3"
                                  TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown"/>
-                        <TextBlock x:Name="FindStatusLbl" Foreground="#94A3B8" VerticalAlignment="Center" Margin="8,0,6,0" FontSize="11"/>
-                        <Button Content="▲" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="FindPrev_Click"/>
-                        <Button Content="▼" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="FindNext_Click"/>
-                        <Button Content="✕" Style="{StaticResource NavIconButton}" Width="24" Height="24" Click="FindClose_Click"/>
+                        <TextBlock x:Name="FindStatusLbl" Foreground="#94A3B8" VerticalAlignment="Center" Margin="8,0,6,0" FontSize="11.5" MinWidth="46" TextAlignment="Right"/>
+                        <Button x:Name="FindCaseBtn" Content="Aa" Style="{StaticResource NavIconButton}" Width="26" Height="24" Margin="0,0,2,0"
+                                FontSize="11" FontWeight="SemiBold" ToolTip="Büyük/Küçük Harf Eşleştir" Click="FindCase_Click"/>
+                        <Button Content="▲" Style="{StaticResource NavIconButton}" Width="24" Height="24" ToolTip="Önceki (Shift+Enter)" Click="FindPrev_Click"/>
+                        <Button Content="▼" Style="{StaticResource NavIconButton}" Width="24" Height="24" ToolTip="Sonraki (Enter)" Click="FindNext_Click"/>
+                        <Button Content="✕" Style="{StaticResource NavIconButton}" Width="24" Height="24" ToolTip="Kapat (Esc)" Click="FindClose_Click"/>
                     </StackPanel>
                 </Border>
 
@@ -873,7 +875,13 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
                         <StackPanel>
-                            <TextBlock Text="◈ Aether Kalkanlar" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="14"/>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="◈ Aether Kalkanlar" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="14"/>
+                                <Border x:Name="ShieldsScoreBadge" Background="#14322A" BorderBrush="#10B981" BorderThickness="1"
+                                        CornerRadius="6" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ShieldsScoreLbl" Text="95 • S+" Foreground="#34D399" FontWeight="Bold" FontSize="10.5"/>
+                                </Border>
+                            </StackPanel>
                             <TextBlock x:Name="ShieldsHostLbl" Text="Tüm Siteler" Foreground="#94A3B8" FontSize="11.5"/>
                         </StackPanel>
                         <Button x:Name="ShieldsSiteToggleBtn" DockPanel.Dock="Right" Content="Kalkan AÇIK"
@@ -913,6 +921,10 @@
                     <CheckBox x:Name="ShCookieChk" Content="Çerez (GDPR) Banner Otomatik Reddet" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
                     <CheckBox x:Name="ShSponsorBlockChk" Content="YouTube SponsorBlock (Sponsorları Atla)" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
                     <CheckBox x:Name="ShAutoGameModeChk" Content="Otomatik Oyun Algılama (Eko / Oyun Modu)" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShPhishingChk" Content="Oltalama &amp; Zararlı Site Kalkanı (Homograph)" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShWebRtcChk" Content="WebRTC IP Sızıntı Koruması" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShAntiFpChk" Content="Parmak İzi Kalkanı (Canvas / WebGL / Audio)" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
+                    <CheckBox x:Name="ShGpcRefChk" Content="GPC + Referer &amp; Ping Gizliliği" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,6" Click="ShieldsQuickCheck_Click"/>
                     <CheckBox x:Name="ShHttpsChk" Content="Sadece HTTPS Bağlantıları" Foreground="#E2E8F0" FontSize="12" Margin="0,0,0,10" Click="ShieldsQuickCheck_Click"/>
 
                     <!-- Live Blocked Log for Current Tab -->
@@ -927,11 +939,14 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="ShieldsUpdateListsBtn" Grid.Column="0" Content="↻ Listeleri Şimdi Güncelle" Height="29"
+                        <Button x:Name="ShieldsUpdateListsBtn" Grid.Column="0" Content="↻ Listeleri Güncelle" Height="29"
                                 Background="{DynamicResource Accent1Brush}" Foreground="White" FontWeight="SemiBold"
                                 BorderThickness="0" Margin="0,0,6,0" Cursor="Hand" Click="ShieldsUpdateLists_Click"/>
-                        <Button Grid.Column="1" Content="⚙ Ayarlar" Height="29" Style="{StaticResource PillButton}"
+                        <Button x:Name="ShieldsCleanSweepBtn" Grid.Column="1" Content="🧹 Temizle" Height="29" Style="{StaticResource PillButton}"
+                                Padding="8,0" Margin="0,0,6,0" ToolTip="Çerezler, önbellek ve tarama izlerini hemen temizle" Click="ShieldsCleanSweep_Click"/>
+                        <Button Grid.Column="2" Content="⚙ Ayarlar" Height="29" Style="{StaticResource PillButton}"
                                 Padding="10,0" Click="ShieldsOpenSettings_Click"/>
                     </Grid>
                 </StackPanel>

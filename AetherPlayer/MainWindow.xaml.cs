@@ -100,6 +100,9 @@ public partial class MainWindow : Window
     private bool _suppressSyncBroadcast;
     private SkippableChapter? _activeSkipChapter;
     private LibVLCSharp.Shared.Structures.ChapterDescription[]? _cachedChapters;
+    private bool _chaptersFetchedForCurrentMedia;
+    private long _lastAutoSkippedChapterStartMs = -1;
+    private bool _isMuted;
     private long _lastMouseMoveTick;
     private long _lastDragSeekTick;
     private DateTime? _sleepAtUtc;
@@ -336,13 +339,23 @@ public partial class MainWindow : Window
             SyncBadgeText.Text = "👥 " + status;
             SyncBadge.Visibility = _watchTogether.IsActive ? Visibility.Visible : Visibility.Collapsed;
         });
+        _watchTogether.OnPeerConnected += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (_watchTogether.IsHost && _mp != null && _hasLoadedMedia)
+                BroadcastSyncIfActive("welcome", explicitPlaying: _mp.IsPlaying);
+        });
         _watchTogether.OnRemoteSync += pkt => Dispatcher.BeginInvoke(() =>
         {
             if (_mp == null) return;
             _suppressSyncBroadcast = true;
             try
             {
-                if (Math.Abs(_mp.Time - pkt.TimeMs) > 900)
+                if (!string.IsNullOrWhiteSpace(pkt.StreamUrl) &&
+                    !string.Equals(_currentMediaSource, pkt.StreamUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = OpenStreamUrlAsync(pkt.StreamUrl);
+                }
+                if (_hasLoadedMedia && Math.Abs(_mp.Time - pkt.TimeMs) > 800)
                     _mp.Time = pkt.TimeMs;
                 if (pkt.Rate > 0.2 && Math.Abs(_playbackSpeed - pkt.Rate) > 0.05)
                 {
@@ -350,18 +363,27 @@ public partial class MainWindow : Window
                     _mp.SetRate((float)_playbackSpeed);
                     SpeedBtn.Content = $"{_playbackSpeed:0.##}x";
                 }
-                if (pkt.IsPlaying && !_mp.IsPlaying) _mp.Play();
-                else if (!pkt.IsPlaying && _mp.IsPlaying) _mp.Pause();
+                if (pkt.IsPlaying && !_mp.IsPlaying)
+                {
+                    _mp.Play();
+                    _mp.Mute = _isMuted;
+                }
+                else if (!pkt.IsPlaying && _mp.IsPlaying)
+                {
+                    _mp.Pause();
+                }
                 ShowOsd($"👥 Senkronize edildi ({FormatTime(pkt.TimeMs)})");
             }
             finally { _suppressSyncBroadcast = false; }
         });
     }
 
-    private void BroadcastSyncIfActive(string type)
+    private void BroadcastSyncIfActive(string type, bool? explicitPlaying = null)
     {
         if (_suppressSyncBroadcast || !_watchTogether.IsActive || _mp == null) return;
-        _watchTogether.Broadcast(new SyncPacket(type, Math.Max(0, _mp.Time), _mp.IsPlaying, _playbackSpeed));
+        bool isPlaying = explicitPlaying ?? _mp.IsPlaying;
+        string? streamUrl = _isCurrentStream ? _currentMediaSource : null;
+        _watchTogether.Broadcast(new SyncPacket(type, Math.Max(0, _mp.Time), isPlaying, _playbackSpeed, streamUrl));
     }
 
     private void LoadPulseBrandIcons()
@@ -833,6 +855,8 @@ public partial class MainWindow : Window
         HoverPreviewImg.Visibility = Visibility.Collapsed;
         _lyrics.Clear();
         _cachedChapters = null;
+        _chaptersFetchedForCurrentMedia = false;
+        _lastAutoSkippedChapterStartMs = -1;
         _activeSkipChapter = null;
         SkipChapterBtn.Visibility = Visibility.Collapsed;
 
@@ -923,6 +947,7 @@ public partial class MainWindow : Window
         Win11Dwm.PreventSystemSleep(keepDisplayOn: !_isAudioMode, keepSystemAwake: true);
 
         // Re-apply persisted volume, mute, equalizer, and color studio now that LibVLC's aout/vout exist!
+        _isMuted = App.Settings.Data.IsMuted;
         void ApplySavedAudioAndColor()
         {
             if (_mp == null) return;
@@ -930,7 +955,8 @@ public partial class MainWindow : Window
             {
                 int vol = Math.Clamp(App.Settings.Data.LastVolume, 0, 200);
                 _mp.Volume = vol;
-                _mp.Mute = App.Settings.Data.IsMuted;
+                _mp.Mute = _isMuted;
+                SetMuteIcons((_isMuted || vol == 0) ? "🔇" : "🔊");
                 if (_equalizer != null)
                 {
                     if (App.Settings.Data.EqEnabled) _mp.SetEqualizer(_equalizer);
@@ -949,6 +975,7 @@ public partial class MainWindow : Window
         }
         ApplySavedAudioAndColor();
         _ = Task.Delay(200).ContinueWith(_ => Dispatcher.BeginInvoke(ApplySavedAudioAndColor));
+        _ = Task.Delay(600).ContinueWith(_ => Dispatcher.BeginInvoke(() => { if (_mp != null) _mp.Mute = _isMuted; }));
 
         if (_pendingStartMs > 0)
         {
@@ -1122,6 +1149,9 @@ public partial class MainWindow : Window
         finally { _syncingShadeControls = false; }
     }
 
+    private CancellationTokenSource? _recommendCts;
+    private string _lastRecommendKey = "";
+
     private void SetMusicTitleAndArtist(string title, string? artistLine)
     {
         MusicTitleText.Text = title;
@@ -1137,6 +1167,135 @@ public partial class MainWindow : Window
             : (hasArtist ? $"{title}  —  {artistLine}" : title);
         if (ShadeHTitleText != null) ShadeHTitleText.Text = shadeTitle;
         if (ShadeVCoverFrame != null) ShadeVCoverFrame.ToolTip = shadeTitle;
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            _recommendCts?.Cancel();
+            _lastRecommendKey = "";
+            if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_isAudioMode)
+            _ = RefreshLiveSongRecommendationsAsync(title, artistLine);
+    }
+
+    private async Task RefreshLiveSongRecommendationsAsync(string title, string? artistLine, bool force = false)
+    {
+        var key = $"{title}|{artistLine}";
+        if (!force && string.Equals(key, _lastRecommendKey, StringComparison.OrdinalIgnoreCase))
+            return;
+        _lastRecommendKey = key;
+
+        _recommendCts?.Cancel();
+        _recommendCts = new CancellationTokenSource();
+        var ct = _recommendCts.Token;
+
+        try
+        {
+            await Task.Delay(350, ct);
+            var recs = await SongRecommendationService.GetRecommendationsAsync(title, artistLine, ct);
+            if (ct.IsCancellationRequested) return;
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (ct.IsCancellationRequested || MusicRecommendWrap == null || MusicRecommendBorder == null) return;
+                MusicRecommendWrap.Children.Clear();
+                if (recs.Count == 0)
+                {
+                    MusicRecommendBorder.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                foreach (var rec in recs)
+                {
+                    var pill = new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(65, 192, 132, 252)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(99),
+                        Padding = new Thickness(9, 3, 6, 3),
+                        Margin = new Thickness(3, 2, 3, 2)
+                    };
+                    var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                    var titleBtn = new Button
+                    {
+                        Content = rec.DisplayLabel.Length > 34 ? rec.DisplayLabel[..33] + "…" : rec.DisplayLabel,
+                        ToolTip = $"{rec.DisplayLabel} — YouTube'da açmak için tıkla",
+                        Background = Brushes.Transparent,
+                        BorderThickness = new Thickness(0),
+                        Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
+                        FontSize = 11,
+                        Padding = new Thickness(0, 0, 6, 0),
+                        Cursor = Cursors.Hand
+                    };
+                    titleBtn.Click += (_, _) => OpenExternalUrl(rec.YouTubeUrl);
+
+                    var ytBtn = new Button
+                    {
+                        Content = "YT",
+                        ToolTip = $"YouTube'da ara: {rec.DisplayLabel}",
+                        Background = new SolidColorBrush(Color.FromArgb(75, 239, 68, 68)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(254, 202, 202)),
+                        BorderThickness = new Thickness(0),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Bold,
+                        Padding = new Thickness(5, 1, 5, 1),
+                        Margin = new Thickness(0, 0, 3, 0),
+                        Cursor = Cursors.Hand
+                    };
+                    ytBtn.Click += (_, _) => OpenExternalUrl(rec.YouTubeUrl);
+
+                    var spBtn = new Button
+                    {
+                        Content = "SP",
+                        ToolTip = $"Spotify'da ara: {rec.DisplayLabel}",
+                        Background = new SolidColorBrush(Color.FromArgb(75, 16, 185, 129)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(167, 243, 208)),
+                        BorderThickness = new Thickness(0),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.Bold,
+                        Padding = new Thickness(5, 1, 5, 1),
+                        Cursor = Cursors.Hand
+                    };
+                    spBtn.Click += (_, _) => OpenExternalUrl(rec.SpotifyUrl);
+
+                    sp.Children.Add(titleBtn);
+                    sp.Children.Add(ytBtn);
+                    sp.Children.Add(spBtn);
+                    pill.Child = sp;
+                    MusicRecommendWrap.Children.Add(pill);
+                }
+                MusicRecommendBorder.Visibility = Visibility.Visible;
+            });
+        }
+        catch { }
+    }
+
+    private void MusicRecommendToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (MusicRecommendBorder == null) return;
+        if (MusicRecommendBorder.Visibility == Visibility.Visible)
+        {
+            MusicRecommendBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(MusicTitleText.Text))
+        {
+            ShowOsd("✨ Benzer şarkılar aranıyor...");
+            _ = RefreshLiveSongRecommendationsAsync(MusicTitleText.Text, MusicArtistText.Text, force: true);
+        }
+    }
+
+    private static void OpenExternalUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private void SetMusicFormatText(string fmt)
@@ -1412,15 +1571,31 @@ public partial class MainWindow : Window
             }
         }
 
-        // Smart Skip Intro / Outro chapter detection (uses cached chapters — zero P/Invoke overhead per tick)
-        if (len > 0 && !MusicModeOverlay.IsVisible && _cachedChapters is { Length: > 0 })
+        // Smart Skip Intro / Outro chapter detection (lazily refreshes chapters once media length is known)
+        if (len > 0 && !MusicModeOverlay.IsVisible)
         {
+            if (!_chaptersFetchedForCurrentMedia && (_cachedChapters == null || _cachedChapters.Length == 0))
+            {
+                _chaptersFetchedForCurrentMedia = true;
+                try
+                {
+                    var chs = _mp.FullChapterDescriptions(-1);
+                    if (chs is { Length: > 0 })
+                    {
+                        _cachedChapters = chs;
+                        DrawChapterMarkers();
+                    }
+                }
+                catch { }
+            }
+
             var skip = ChapterSkipService.FindActiveSkippable(_cachedChapters, cur, len);
             _activeSkipChapter = skip;
             if (skip != null)
             {
-                if (App.Settings.Data.AutoSkipIntro && skip.IsIntro)
+                if (App.Settings.Data.AutoSkipIntro && skip.IsIntro && !skip.IsHeuristic && _lastAutoSkippedChapterStartMs != skip.StartMs)
                 {
+                    _lastAutoSkippedChapterStartMs = skip.StartMs;
                     _mp.Time = skip.EndMs;
                     ShowOsd($"⏭ Otomatik atlandı: {skip.Label}");
                     SkipChapterBtn.Visibility = Visibility.Collapsed;
@@ -2594,14 +2769,16 @@ public partial class MainWindow : Window
             _mp.Pause();
             ShowCenterOsd("⏸");
             ShowControlsTemporarily();
-            BroadcastSyncIfActive("pause");
+            BroadcastSyncIfActive("pause", explicitPlaying: false);
         }
         else
         {
             _mp.Play();
+            _mp.Mute = _isMuted;
+            _ = Task.Delay(120).ContinueWith(_ => Dispatcher.BeginInvoke(() => { if (_mp != null) _mp.Mute = _isMuted; }));
             ShowCenterOsd("▶");
             ShowControlsTemporarily();
-            BroadcastSyncIfActive("play");
+            BroadcastSyncIfActive("play", explicitPlaying: true);
         }
     }
 
@@ -2891,7 +3068,7 @@ public partial class MainWindow : Window
             mAudio.Items.Add(mAudTracks);
             mAudio.Items.Add(new Separator());
         }
-        AddTo(mAudio, _mp?.Mute == true ? "🔊  Sesi Aç (M)" : "🔇  Sesi Sustur (M)", () => MuteBtn_Click(this, new RoutedEventArgs()));
+        AddTo(mAudio, _isMuted ? "🔊  Sesi Aç (M)" : "🔇  Sesi Sustur (M)", () => MuteBtn_Click(this, new RoutedEventArgs()));
         AddTo(mAudio, "🔊  Ses Artır +%5 (↑)", () => AdjustVolume(+5));
         AddTo(mAudio, "🔉  Ses Azalt -%5 (↓)", () => AdjustVolume(-5));
         mAudio.Items.Add(new Separator());
@@ -3711,12 +3888,14 @@ public partial class MainWindow : Window
     private void MuteBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_mp == null) return;
-        _mp.Mute = !_mp.Mute;
-        App.Settings.Data.IsMuted = _mp.Mute;
+        _isMuted = !_isMuted;
+        _mp.Mute = _isMuted;
+        App.Settings.Data.IsMuted = _isMuted;
         _volumeSaveTimer.Stop();
         _volumeSaveTimer.Start();
-        SetMuteIcons(_mp.Mute ? "🔇" : "🔊");
-        ShowOsd(_mp.Mute ? "🔇 Sessiz" : $"🔊 Ses: %{_mp.Volume}");
+        SetMuteIcons(_isMuted ? "🔇" : "🔊");
+        int vol = (int)Math.Round(VolumeSlider.Value);
+        ShowOsd(_isMuted ? "🔇 Sessiz" : $"🔊 Ses: %{vol}");
     }
 
     private void TimeText_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -3765,6 +3944,8 @@ public partial class MainWindow : Window
         _videoZoom = 1.0;
         _thumbService.ClearCache();
         _cachedChapters = null;
+        _chaptersFetchedForCurrentMedia = false;
+        _lastAutoSkippedChapterStartMs = -1;
         _activeSkipChapter = null;
         SkipChapterBtn.Visibility = Visibility.Collapsed;
         DualSubtitleBorder.Visibility = Visibility.Collapsed;
@@ -3799,10 +3980,11 @@ public partial class MainWindow : Window
         if (_mp == null || VolPctText == null) return;
         int v = (int)Math.Round(e.NewValue);
         _mp.Volume = v;
-        if (v > 0 && _mp.Mute)
+        if (!_initializingVolume && v > 0 && _isMuted)
         {
+            _isMuted = false;
             _mp.Mute = false;
-            if (!_initializingVolume) App.Settings.Data.IsMuted = false;
+            App.Settings.Data.IsMuted = false;
         }
         VolPctText.Text = $"%{v}";
         VolPctText.Foreground = v > 100
@@ -3811,7 +3993,7 @@ public partial class MainWindow : Window
         VolumeSlider.Foreground = v > 100
             ? new SolidColorBrush(Color.FromRgb(249, 115, 22))
             : new SolidColorBrush(Color.FromRgb(192, 132, 252));
-        SetMuteIcons((v == 0 || _mp.Mute) ? "🔇" : "🔊");
+        SetMuteIcons((v == 0 || _isMuted) ? "🔇" : "🔊");
         SyncShadeVolumeSliders(v, v > 100);
         if (!_initializingVolume)
         {
@@ -4700,7 +4882,7 @@ public partial class MainWindow : Window
 
         // Sync live state into strip immediately
         SetPlayIcons(_mp?.IsPlaying == true ? "⏸" : "▶");
-        SetMuteIcons((_mp?.Mute == true || VolumeSlider.Value == 0) ? "🔇" : "🔊");
+        SetMuteIcons((_isMuted || VolumeSlider.Value == 0) ? "🔇" : "🔊");
         SyncShadeVolumeSliders(VolumeSlider.Value, VolumeSlider.Value > 100);
         SyncShuffleRepeatUi();
         if (_hasLoadedMedia && !string.IsNullOrWhiteSpace(_currentDisplayTitle))

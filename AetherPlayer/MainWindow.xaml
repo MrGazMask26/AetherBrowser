@@ -155,6 +155,18 @@
                                        HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="700" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed"/>
                             <TextBlock x:Name="MusicLyricNext" Text="" FontSize="12.5" Foreground="#94A3B8"
                                        HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="660" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+                            <!-- Live Song Recommendations Strip (Real-Time Related Tracks -> YouTube / Spotify) -->
+                            <Border x:Name="MusicRecommendBorder" Visibility="Collapsed" Margin="0,14,0,0" Padding="10,7"
+                                    CornerRadius="12" Background="#B810101A" BorderBrush="#33C084FC" BorderThickness="1"
+                                    MaxWidth="720" HorizontalAlignment="Center">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,5">
+                                        <TextBlock x:Name="MusicRecommendHeader" Text="✨ Benzer Şarkı Önerileri (YouTube / Spotify)"
+                                                   FontSize="11" FontWeight="SemiBold" Foreground="#C084FC" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <WrapPanel x:Name="MusicRecommendWrap" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -215,7 +227,8 @@
                     <Button x:Name="MusicShufflePill" Content="🔀 Karıştır" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="PlaylistShuffleBtn_Click"/>
                     <Button x:Name="MusicRepeatPill" Content="🔁 Tekrar: Kapalı" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="PlaylistRepeatBtn_Click"/>
                     <Button Content="☰ Oynatma Listesi" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="PlaylistToggleBtn_Click"/>
-                    <Button Content="🎛 Ekolayzır" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Click="StudioBtn_Click"/>
+                    <Button Content="🎛 Ekolayzır" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Margin="0,0,6,0" Click="StudioBtn_Click"/>
+                    <Button x:Name="MusicRecommendToggleBtn" Content="✨ Benzer Şarkılar" Style="{StaticResource PillBtn}" Padding="11,4" FontSize="11.5" Click="MusicRecommendToggleBtn_Click"/>
                 </StackPanel>
 
                 <!-- 2b. Stats for Nerds HUD (Tab) -->

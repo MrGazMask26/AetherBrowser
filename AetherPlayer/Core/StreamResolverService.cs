@@ -21,8 +21,21 @@ public sealed record ResolvedStreamResult(
 public static class StreamResolverService
 {
     private const string YtDlpDownloadUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private static readonly HttpClient Http = CreateHttpClient();
     private static readonly SemaphoreSlim YtDlpDownloadLock = new(1, 1);
+
+    private static HttpClient CreateHttpClient()
+    {
+        var handler = new HttpClientHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            AllowAutoRedirect = true
+        };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/rss+xml, application/atom+xml, application/xml, text/xml, text/html, */*;q=0.8");
+        return client;
+    }
 
     private static readonly string[] DirectMediaExts =
     [
@@ -64,24 +77,53 @@ public static class StreamResolverService
             return new(true, url, null, string.IsNullOrWhiteSpace(name) ? uri.Host : name, isAudio, "");
         }
 
+        // 1a. Apple Podcasts page -> resolve official RSS feedUrl via iTunes Lookup API
+        if (uri.Host.Contains("podcasts.apple.com", StringComparison.OrdinalIgnoreCase))
+        {
+            onStatus?.Invoke("🎙 Apple Podcasts RSS beslemesi bulunuyor...");
+            var rssUrl = await ResolveApplePodcastRssAsync(url);
+            if (!string.IsNullOrEmpty(rssUrl))
+            {
+                var feed = await LoadPodcastAsync(rssUrl);
+                if (feed.Count > 0)
+                {
+                    var ep = feed[0];
+                    return new(true, ep.Source, null, ep.Title, IsAudioUrl(ep.Source) || true, "");
+                }
+            }
+        }
+
         // 1b. Extensionless open streams: Icecast/Shoutcast radio, HLS/DASH manifests, podcast RSS feeds
         if ((uri.Scheme is "http" or "https") && !IsKnownPlatform(uri))
         {
             onStatus?.Invoke("🔎 Bağlantı türü algılanıyor...");
             var probe = await ProbeAsync(uri);
-            if (probe.Status is 401 or 403)
-                return new(false, "", null, "", false, FriendlyHttp(probe.Status));
             if (probe.Status is 404 or 410)
                 return new(false, "", null, "", false, FriendlyHttp(probe.Status));
+
             var ct = probe.ContentType;
-            if (IsFeedType(ct) || pathLower.EndsWith(".rss") || pathLower.EndsWith(".xml") || pathLower.Contains("/feed"))
+            bool looksLikeFeed = IsFeedType(ct)
+                || pathLower.EndsWith(".rss") || pathLower.EndsWith(".xml")
+                || pathLower.Contains("/feed") || pathLower.Contains("rss")
+                || uri.Host.Contains("feeds.", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("anchor.fm", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("podbean", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("buzzsprout", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("libsyn", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("megaphone", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("simplecast", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("transistor", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("spreaker", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Contains("omny.fm", StringComparison.OrdinalIgnoreCase);
+
+            if (looksLikeFeed || ct.Contains("text/html") || ct.Contains("text/plain") || string.IsNullOrEmpty(ct))
             {
                 var feed = await LoadPodcastAsync(url);
                 if (feed.Count > 0)
                 {
                     var ep = feed[0];
                     PulseLogger.Info("Resolver", $"Podcast feed resolved: {feed.Count} episodes");
-                    return new(true, ep.Source, null, ep.Title, IsAudioUrl(ep.Source), "");
+                    return new(true, ep.Source, null, ep.Title, true, "");
                 }
             }
             if (ct.StartsWith("audio/") || ct.StartsWith("video/") || ct.Contains("mpegurl") || ct.Contains("dash+xml")
@@ -306,24 +348,69 @@ public static class StreamResolverService
         return new(0, "", null);
     }
 
-    /// <summary>Parses an open podcast RSS/Atom feed's enclosures into playlist entries (newest first).</summary>
-    private static async Task<List<PlaylistEntry>> LoadPodcastAsync(string feedUrl)
+    private static async Task<string?> ResolveApplePodcastRssAsync(string appleUrl)
+    {
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(appleUrl, @"/id(\d+)");
+            if (!m.Success) return null;
+            var id = m.Groups[1].Value;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var json = await Http.GetStringAsync($"https://itunes.apple.com/lookup?id={id}", cts.Token);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("results", out var res) && res.GetArrayLength() > 0)
+            {
+                if (res[0].TryGetProperty("feedUrl", out var fu))
+                    return fu.GetString();
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>Parses an open podcast RSS/Atom feed's enclosures (or auto-discovers RSS from HTML) into playlist entries.</summary>
+    private static async Task<List<PlaylistEntry>> LoadPodcastAsync(string feedUrl, int depth = 0)
     {
         var list = new List<PlaylistEntry>();
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var xml = await Http.GetStringAsync(feedUrl, cts.Token);
-            var doc = XDocument.Parse(xml);
+            using var resp = await Http.GetAsync(feedUrl, HttpCompletionOption.ResponseContentRead, cts.Token);
+            if (!resp.IsSuccessStatusCode) return list;
+            var raw = await resp.Content.ReadAsStringAsync(cts.Token);
+            if (string.IsNullOrWhiteSpace(raw)) return list;
+
+            var trimmed = raw.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+
+            // Auto-discover <link rel="alternate" type="application/rss+xml" href="..."> from HTML podcast pages
+            if (depth == 0 && (trimmed.StartsWith("<!DOCTYPE html", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("<html", StringComparison.OrdinalIgnoreCase)))
+            {
+                var rssMatch = System.Text.RegularExpressions.Regex.Match(
+                    raw,
+                    @"<link[^>]+type=[""']application/(rss|atom)\+xml[""'][^>]+href=[""']([^""']+)[""']|<link[^>]+href=[""']([^""']+)[""'][^>]+type=[""']application/(rss|atom)\+xml[""']",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (rssMatch.Success)
+                {
+                    var href = !string.IsNullOrEmpty(rssMatch.Groups[2].Value) ? rssMatch.Groups[2].Value : rssMatch.Groups[3].Value;
+                    if (Uri.TryCreate(new Uri(feedUrl), System.Net.WebUtility.HtmlDecode(href), out var resolvedRss))
+                        return await LoadPodcastAsync(resolvedRss.AbsoluteUri, depth + 1);
+                }
+                return list;
+            }
+
+            if (!trimmed.StartsWith('<')) return list;
+            var doc = XDocument.Parse(trimmed, LoadOptions.None);
             foreach (var item in doc.Descendants().Where(e => e.Name.LocalName is "item" or "entry"))
             {
                 string? media = item.Elements().FirstOrDefault(e => e.Name.LocalName == "enclosure")?.Attribute("url")?.Value
+                    ?? item.Elements().FirstOrDefault(e => e.Name.LocalName == "content" && !string.IsNullOrWhiteSpace(e.Attribute("url")?.Value))?.Attribute("url")?.Value
                     ?? item.Elements().FirstOrDefault(e => e.Name.LocalName == "link" && (string?)e.Attribute("rel") == "enclosure")?.Attribute("href")?.Value;
                 if (string.IsNullOrWhiteSpace(media) || !media.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
                 var title = item.Elements().FirstOrDefault(e => e.Name.LocalName == "title")?.Value?.Trim();
                 var dur = item.Elements().FirstOrDefault(e => e.Name.LocalName == "duration")?.Value?.Trim() ?? "";
                 if (int.TryParse(dur, out var secs)) dur = TimeSpan.FromSeconds(secs).ToString(secs >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
                 list.Add(new PlaylistEntry { Source = media.Trim(), Title = string.IsNullOrWhiteSpace(title) ? media : title!, IsStream = true, DurationText = dur });
+                if (list.Count >= 60) break;
             }
         }
         catch (Exception ex) { PulseLogger.Warn("Resolver", "Podcast parse failed: " + ex.Message); }

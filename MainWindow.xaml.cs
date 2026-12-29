@@ -4402,12 +4402,26 @@ public partial class MainWindow : Window
             ShieldsSyncStatusLbl.Text = ShieldsService.GetSyncStatusSummary();
 
         var d = App.Settings.Data;
+        var (pScore, pGrade, pColor) = ShieldsService.ComputePrivacyScore(d);
+        ShieldsScoreLbl.Text = $"{pScore} • {pGrade}";
+        try
+        {
+            var c = (Color)ColorConverter.ConvertFromString(pColor);
+            ShieldsScoreLbl.Foreground = new SolidColorBrush(c);
+            ShieldsScoreBadge.BorderBrush = new SolidColorBrush(c);
+        }
+        catch { }
+
         ShAdBlockChk.IsChecked = d.ShieldsAdBlock;
         ShPopupChk.IsChecked = d.ShieldsPopups;
         ShAggPopupChk.IsChecked = d.ShieldsAggressivePopups;
         ShCookieChk.IsChecked = d.CookieBannerBlocker;
         ShSponsorBlockChk.IsChecked = d.SponsorBlockEnabled;
         ShAutoGameModeChk.IsChecked = d.AutoGameModeEnabled;
+        ShPhishingChk.IsChecked = d.ShieldsPhishingGuard;
+        ShWebRtcChk.IsChecked = d.BlockWebRtcLeak;
+        ShAntiFpChk.IsChecked = d.AntiFingerprint || d.AntiFingerprintingEnabled;
+        ShGpcRefChk.IsChecked = d.SendGpcAndDnt && d.StrictRefererPrivacy;
         ShHttpsChk.IsChecked = d.ShieldsHttpsOnly;
 
         ShieldsBlockedList.Items.Clear();
@@ -4444,10 +4458,36 @@ public partial class MainWindow : Window
         d.CookieBannerBlocker = ShCookieChk.IsChecked == true;
         d.SponsorBlockEnabled = ShSponsorBlockChk.IsChecked == true;
         d.AutoGameModeEnabled = ShAutoGameModeChk.IsChecked == true;
+        d.ShieldsPhishingGuard = ShPhishingChk.IsChecked == true;
+        d.BlockWebRtcLeak = ShWebRtcChk.IsChecked == true;
+        bool fpOn = ShAntiFpChk.IsChecked == true;
+        d.AntiFingerprint = fpOn;
+        d.AntiFingerprintingEnabled = fpOn;
+        bool gpcRef = ShGpcRefChk.IsChecked == true;
+        d.SendGpcAndDnt = gpcRef;
+        d.StrictRefererPrivacy = gpcRef;
+        d.BlockBeaconAndPings = gpcRef;
         d.ShieldsHttpsOnly = ShHttpsChk.IsChecked == true;
         App.Settings.Save();
         UpdateShieldsButton();
         RefreshShieldsPopup();
+    }
+
+    private async void ShieldsCleanSweep_Click(object sender, RoutedEventArgs e)
+    {
+        ShieldsPopup.IsOpen = false;
+        try
+        {
+            var t = ActiveTab ?? _tabs.FirstOrDefault(x => x.SafeCore != null);
+            if (t != null) await t.ClearAllBrowsingDataAsync();
+            App.History.ClearRange("all");
+            App.ActivityLog.Log("PRIVACY", "SUCCESS", "Tek tıkla çerezler, önbellek ve tarama izleri temizlendi.");
+            ShowQuickToast("🧹 Çerezler, önbellek ve tarama geçmişi temizlendi!");
+        }
+        catch (Exception ex)
+        {
+            ShowQuickToast($"⚠ Temizleme hatası: {ex.Message}");
+        }
     }
 
     private async void ShieldsUpdateLists_Click(object sender, RoutedEventArgs e)
@@ -4698,13 +4738,48 @@ public partial class MainWindow : Window
 
     private void ZoomPillBtn_Click(object sender, RoutedEventArgs e) => SetActiveTabZoom(1.0);
 
-    private void OpenFindBar() { FindBarBorder.Visibility = Visibility.Visible; FindBox.Focus(); FindBox.SelectAll(); }
+    private bool _findCaseSensitive;
+
+    private void OpenFindBar()
+    {
+        FindBarBorder.Visibility = Visibility.Visible;
+        FindBox.Focus();
+        FindBox.SelectAll();
+        if (!string.IsNullOrWhiteSpace(FindBox.Text) && ActiveTab != null)
+            _ = RunFindInPageAsync(backwards: false, stepOnly: false);
+    }
 
     private void UpdateFindStatusLabel(string query, (bool Found, int Current, int Total) res)
     {
-        if (string.IsNullOrWhiteSpace(query)) FindStatusLbl.Text = "";
-        else if (res.Found) FindStatusLbl.Text = $"{res.Current} / {res.Total}";
-        else FindStatusLbl.Text = "Bulunamadı";
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            FindStatusLbl.Text = "";
+            FindStatusLbl.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8"));
+        }
+        else if (res.Found)
+        {
+            FindStatusLbl.Text = $"{res.Current} / {res.Total}";
+            FindStatusLbl.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E2E8F0"));
+        }
+        else
+        {
+            FindStatusLbl.Text = "0 / 0";
+            FindStatusLbl.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F87171"));
+        }
+    }
+
+    private async Task RunFindInPageAsync(bool backwards, bool stepOnly)
+    {
+        if (ActiveTab == null) return;
+        var q = FindBox.Text;
+        if (string.IsNullOrEmpty(q))
+        {
+            await ActiveTab.ClearFindInPageAsync();
+            FindStatusLbl.Text = "";
+            return;
+        }
+        var res = await ActiveTab.FindInPageAsync(q, backwards, _findCaseSensitive, stepOnly);
+        UpdateFindStatusLabel(q, res);
     }
 
     private DispatcherTimer? _findDebounceTimer;
@@ -4714,48 +4789,33 @@ public partial class MainWindow : Window
         if (ActiveTab == null) return;
         if (_findDebounceTimer == null)
         {
-            _findDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _findDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
             _findDebounceTimer.Tick += async (_, _) =>
             {
                 _findDebounceTimer.Stop();
-                try
-                {
-                    if (ActiveTab == null) return;
-                    var q = FindBox.Text;
-                    if (string.IsNullOrEmpty(q))
-                    {
-                        await ActiveTab.ClearFindInPageAsync();
-                        FindStatusLbl.Text = "";
-                        return;
-                    }
-                    var res = await ActiveTab.FindInPageAsync(q, false);
-                    UpdateFindStatusLabel(q, res);
-                }
+                try { await RunFindInPageAsync(backwards: false, stepOnly: false); }
                 catch { }
             };
         }
         _findDebounceTimer.Stop();
         _findDebounceTimer.Start();
     }
+    private async void FindCase_Click(object sender, RoutedEventArgs e)
+    {
+        _findCaseSensitive = !_findCaseSensitive;
+        FindCaseBtn.Background = _findCaseSensitive
+            ? (Brush)FindResource("Accent1Brush")
+            : Brushes.Transparent;
+        FindCaseBtn.Foreground = _findCaseSensitive ? Brushes.White : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#CBD5E1"));
+        try { await RunFindInPageAsync(backwards: false, stepOnly: false); } catch { }
+    }
     private async void FindNext_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            if (ActiveTab == null) return;
-            var res = await ActiveTab.FindInPageAsync(FindBox.Text, false);
-            UpdateFindStatusLabel(FindBox.Text, res);
-        }
-        catch { }
+        try { await RunFindInPageAsync(backwards: false, stepOnly: true); } catch { }
     }
     private async void FindPrev_Click(object sender, RoutedEventArgs e)
     {
-        try
-        {
-            if (ActiveTab == null) return;
-            var res = await ActiveTab.FindInPageAsync(FindBox.Text, true);
-            UpdateFindStatusLabel(FindBox.Text, res);
-        }
-        catch { }
+        try { await RunFindInPageAsync(backwards: true, stepOnly: true); } catch { }
     }
     private void FindClose_Click(object sender, RoutedEventArgs e)
     {
@@ -4768,11 +4828,16 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (e.Key == Key.Escape) FindClose_Click(sender, e);
+            if (e.Key == Key.Escape) { e.Handled = true; FindClose_Click(sender, e); }
             else if (e.Key == Key.Enter && ActiveTab != null)
             {
-                var res = await ActiveTab.FindInPageAsync(FindBox.Text, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
-                UpdateFindStatusLabel(FindBox.Text, res);
+                e.Handled = true;
+                await RunFindInPageAsync(backwards: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), stepOnly: true);
+            }
+            else if (e.Key == Key.F3 && ActiveTab != null)
+            {
+                e.Handled = true;
+                await RunFindInPageAsync(backwards: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), stepOnly: true);
             }
         }
         catch { }
@@ -7131,6 +7196,22 @@ public partial class MainWindow : Window
                     case "autoGameModeEnabled": d.AutoGameModeEnabled = val.GetBoolean(); break;
                     case "stripTrackingParams": d.StripTrackingParams = val.GetBoolean(); d.CleanTrackingUrlsEnabled = d.StripTrackingParams; break;
                     case "antiFingerprint": d.AntiFingerprint = val.GetBoolean(); d.AntiFingerprintingEnabled = d.AntiFingerprint; break;
+                    case "blockWebRtcLeak": d.BlockWebRtcLeak = val.GetBoolean(); break;
+                    case "sendGpcAndDnt": d.SendGpcAndDnt = val.GetBoolean(); break;
+                    case "strictRefererPrivacy": d.StrictRefererPrivacy = val.GetBoolean(); break;
+                    case "shieldsPhishingGuard": d.ShieldsPhishingGuard = val.GetBoolean(); break;
+                    case "blockBeaconAndPings": d.BlockBeaconAndPings = val.GetBoolean(); break;
+                    case "clearDataOnExit": d.ClearDataOnExit = val.GetBoolean(); break;
+                    case "trackingPreventionLevel":
+                        d.TrackingPreventionLevel = val.GetString() ?? "balanced";
+                        foreach (var w in App.OpenWindows)
+                            foreach (var t in w._tabs)
+                                t.ApplyTrackingPreventionLevel();
+                        break;
+                    case "dnsOverHttpsProvider":
+                        d.DnsOverHttpsProvider = val.GetString() ?? "system";
+                        ShowQuickToast("🔒 Şifreli DNS (DoH) güncellendi — tam etkinleşmesi için tarayıcıyı yeniden başlatın.");
+                        break;
                     case "mouseGesturesEnabled":
                         d.MouseGesturesEnabled = val.GetBoolean();
                         foreach (var w in App.OpenWindows)
@@ -7614,6 +7695,17 @@ public partial class MainWindow : Window
             else if (action == "open_site_permissions")
             {
                 OpenSitePermissionsManager();
+            }
+            else if (action == "clear_browsing_data")
+            {
+                _ = Dispatcher.InvokeAsync(async () =>
+                {
+                    var t = ActiveTab ?? _tabs.FirstOrDefault(x => x.SafeCore != null);
+                    if (t != null) await t.ClearAllBrowsingDataAsync();
+                    App.History.ClearRange("all");
+                    App.ActivityLog.Log("PRIVACY", "SUCCESS", "Ayarlar üzerinden tüm tarama izleri temizlendi.");
+                    ShowQuickToast("🧹 Tüm çerezler, önbellek ve tarama geçmişi temizlendi!");
+                });
             }
             else if (action == "open_keybindings_editor")
             {
@@ -9674,6 +9766,16 @@ public partial class MainWindow : Window
             if (App.Settings.Data.AutoSyncOnStartStop && !string.IsNullOrWhiteSpace(App.Settings.Data.SyncFolderPath))
             {
                 try { ProfileSyncService.SyncBidirectional(App.Settings, isShutdown: true); } catch { }
+            }
+            if (App.Settings.Data.ClearDataOnExit && App.OpenWindows.Count == 0)
+            {
+                try
+                {
+                    App.History.ClearRange("all");
+                    var liveTab = _tabs.FirstOrDefault(x => x.SafeCore != null);
+                    liveTab?.ClearAllBrowsingDataAsync().Wait(TimeSpan.FromSeconds(2));
+                }
+                catch { }
             }
         }
 

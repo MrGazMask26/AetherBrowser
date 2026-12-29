@@ -32,6 +32,7 @@ public static class ShieldsService
     private static HashSet<string> _blockedDomains = new(StringComparer.OrdinalIgnoreCase);
     private static HashSet<string> _thirdPartyBlocked = new(StringComparer.OrdinalIgnoreCase);
     private static HashSet<string> _allowedDomains = new(StringComparer.OrdinalIgnoreCase);
+    private static HashSet<string> _threatDomains = new(StringComparer.OrdinalIgnoreCase);
     private static List<string> _globalCosmeticSelectors = [];
     private static Dictionary<string, List<string>> _domainCosmeticSelectors = new(StringComparer.OrdinalIgnoreCase);
     private static Dictionary<string, List<string>> _domainStyleRules = new(StringComparer.OrdinalIgnoreCase);
@@ -89,6 +90,9 @@ public static class ShieldsService
         new() { Id = "ublock_popups", Name = "uBlock Origin Pop-up & Rahatsız Edici Öğeler", FileName = "ublock_annoyances_other.txt",
             Url = "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt",
             FallbackUrl = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-others.txt" },
+        new() { Id = "phishing_army", Name = "Phishing Army (Oltalama & Sahte Site Kalkanı)", FileName = "phishing_army.txt",
+            Url = "https://phishing.army/download/phishing_army_blocklist_extended.txt",
+            FallbackUrl = "https://phishing.army/download/phishing_army_blocklist.txt" },
     ];
 
     private static readonly string[] BuiltinFallbackDomains =
@@ -166,6 +170,7 @@ public static class ShieldsService
         var blocked = new HashSet<string>(BuiltinFallbackDomains, StringComparer.OrdinalIgnoreCase);
         var tpBlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var threats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var globalCosmetic = new List<string>(256);
         var domainCosmetic = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         var domainStyles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -194,12 +199,32 @@ public static class ShieldsService
             }
 
             int listRules = 0;
+            bool isThreatList = fl.Id is "ublock_badware" or "phishing_army";
             try
             {
                 foreach (var rawLine in File.ReadLines(file))
                 {
+                    if (fl.Id == "phishing_army")
+                    {
+                        var dom = rawLine.Trim().ToLowerInvariant();
+                        if (dom.Length >= 4 && dom[0] != '#' && dom[0] != '!' && dom.Contains('.') && !dom.Contains('/') && !dom.Contains(' '))
+                        {
+                            threats.Add(dom);
+                            blocked.Add(dom);
+                            listRules++;
+                        }
+                        continue;
+                    }
                     if (ParseFilterLine(rawLine, blocked, tpBlocked, allowed, globalCosmetic, domainCosmetic, domainStyles, domainPathBlocks, hostUrlPathBlocks))
+                    {
                         listRules++;
+                        if (isThreatList && rawLine.StartsWith("||", StringComparison.Ordinal))
+                        {
+                            var td = ExtractRuleDomain(rawLine[2..], out var tOpts);
+                            if (td != null && string.IsNullOrEmpty(tOpts))
+                                threats.Add(td);
+                        }
+                    }
                 }
                 fl.RuleCount = listRules;
                 if (fl.LastStatus == "Devre Dışı") fl.LastStatus = "Aktif";
@@ -237,6 +262,7 @@ public static class ShieldsService
             _blockedDomains = blocked;
             _thirdPartyBlocked = tpBlocked;
             _allowedDomains = allowed;
+            _threatDomains = threats;
             _globalCosmeticSelectors = globalCosmetic;
             _domainCosmeticSelectors = domainCosmetic;
             _domainStyleRules = domainStyles;
@@ -1392,4 +1418,119 @@ public static class ShieldsService
           setTimeout(cleanStreamingDom, 1200);
         })();
         """;
+
+    public static int ThreatDomainsCount
+    {
+        get { lock (SyncLock) return _threatDomains.Count; }
+    }
+
+    /// <summary>
+    /// Top-level navigation threat shield: detects known phishing/malware domains,
+    /// credential-in-URL phishing (https://brand.com@evil.xyz), and IDN Homograph (Punycode xn--) spoofing.
+    /// </summary>
+    public static bool CheckNavigationThreat(string url, out string category, out string reason)
+    {
+        category = "";
+        reason = "";
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+
+        // 1. Credential-in-URL spoofing (e.g. https://accounts.google.com@evil.xyz/login)
+        if (!string.IsNullOrEmpty(uri.UserInfo) && uri.UserInfo.Contains('.'))
+        {
+            category = "Kimlik Avı (Sahte URL)";
+            reason = $"Bu bağlantı adres çubuğunda başka bir siteyi taklit ediyor ('{uri.UserInfo}@' ile '{uri.Host}' sunucusuna yönlendirme).";
+            return true;
+        }
+
+        var host = (uri.IdnHost ?? uri.Host ?? "").Trim().ToLowerInvariant();
+        if (host.Length < 4 || host == "localhost" || host == "127.0.0.1")
+            return false;
+
+        // 2. Known Phishing / Malware / Badware domain match
+        lock (SyncLock)
+        {
+            int pos = 0;
+            while (pos >= 0 && pos < host.Length)
+            {
+                var cand = pos == 0 ? host : host[pos..];
+                if (!cand.Contains('.')) break;
+                if (_allowedDomains.Contains(cand)) return false;
+                if (_threatDomains.Contains(cand))
+                {
+                    category = "Oltalama / Zararlı Site";
+                    reason = $"'{cand}' alanı Phishing Army / uBlock Kötü Amaçlı Yazılım veritabanında tehlikeli olarak işaretli.";
+                    return true;
+                }
+                int dot = host.IndexOf('.', pos);
+                pos = dot >= 0 ? dot + 1 : -1;
+            }
+        }
+
+        // 3. IDN Homograph / Punycode spoofing detector (mixed Latin + Cyrillic/Greek lookalikes in xn-- labels)
+        if (host.Contains("xn--", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var idn = new System.Globalization.IdnMapping();
+                var unicodeHost = idn.GetUnicode(host);
+                bool hasLatin = false, hasCyrillic = false, hasGreek = false;
+                foreach (char ch in unicodeHost)
+                {
+                    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) hasLatin = true;
+                    else if (ch >= '\u0400' && ch <= '\u04FF') hasCyrillic = true;
+                    else if (ch >= '\u0370' && ch <= '\u03FF') hasGreek = true;
+                }
+                if ((hasLatin && (hasCyrillic || hasGreek)) || (hasCyrillic && hasGreek))
+                {
+                    category = "Sahte Alan Adı (IDN Homograph)";
+                    reason = $"Bu alan adı ({unicodeHost} / {host}) farklı alfabeleri karıştırarak bilindik bir markayı taklit ediyor olabilir.";
+                    return true;
+                }
+            }
+            catch { }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Computes Aether's live 0-100 Security &amp; Privacy Fortress score.
+    /// </summary>
+    public static (int Score, string Grade, string ColorHex) ComputePrivacyScore(SettingsData d)
+    {
+        int s = 0;
+        if (d.ShieldsAdBlock) s += 16;
+        if (d.ShieldsPopups) s += 7;
+        if (d.ShieldsAggressivePopups) s += 5;
+        if (d.ShieldsPhishingGuard) s += 14;
+        if (d.AntiFingerprint || d.AntiFingerprintingEnabled) s += 12;
+        if (d.BlockWebRtcLeak) s += 10;
+        if (d.StripTrackingParams) s += 7;
+        if (d.CookieBannerBlocker) s += 5;
+        if (d.SendGpcAndDnt) s += 5;
+        if (d.StrictRefererPrivacy) s += 5;
+        if (d.BlockBeaconAndPings) s += 4;
+        if (d.ShieldsHttpsOnly) s += 5;
+        s += d.TrackingPreventionLevel switch
+        {
+            "strict" => 5,
+            "balanced" => 3,
+            "basic" => 1,
+            _ => 0
+        };
+        if (d.DnsOverHttpsProvider != "system") s = Math.Min(100, s + 4);
+        s = Math.Clamp(s, 0, 100);
+
+        return s switch
+        {
+            >= 92 => (s, "S+", "#10B981"),
+            >= 82 => (s, "A+", "#34D399"),
+            >= 70 => (s, "A", "#38BDF8"),
+            >= 55 => (s, "B", "#FBBF24"),
+            _ => (s, "C", "#F87171")
+        };
+    }
 }

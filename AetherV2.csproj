@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -13,10 +13,10 @@
     <AssemblyTitle>Aether Browser</AssemblyTitle>
     <RootNamespace>AetherV2</RootNamespace>
     <ApplicationIcon>Assets\aether_browser.ico</ApplicationIcon>
-    <Version>2.37.0</Version>
+    <Version>2.38.0</Version>
     <Product>Aether Browser</Product>
     <Company>Aether</Company>
-    <Description>Aether v2 — Native C# / .NET 9 + Edge WebView2 Desktop Browser</Description>
+    <Description>Aether v2 â€” Native C# / .NET 9 + Edge WebView2 Desktop Browser</Description>
   </PropertyGroup>
 
   <ItemGroup>

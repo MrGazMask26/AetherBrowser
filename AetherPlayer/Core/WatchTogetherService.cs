@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace AetherPlayer.Core;
 
-public sealed record SyncPacket(string Type, long TimeMs, bool IsPlaying, double Rate);
+public sealed record SyncPacket(string Type, long TimeMs, bool IsPlaying, double Rate, string? StreamUrl = null);
 
 /// <summary>
 /// Lightweight LAN / Direct IP WatchTogether (Sync-Play) service.
@@ -27,6 +27,7 @@ public sealed class WatchTogetherService : IDisposable
 
     public event Action<SyncPacket>? OnRemoteSync;
     public event Action<string>? OnStatusChanged;
+    public event Action? OnPeerConnected;
 
     public string StartHost(int port = 47820)
     {
@@ -67,8 +68,10 @@ public sealed class WatchTogetherService : IDisposable
 
             _cts = new CancellationTokenSource();
             var ct = _cts.Token;
-            _client = new TcpClient();
-            await _client.ConnectAsync(host, port, ct);
+            _client = new TcpClient { NoDelay = true };
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            connectCts.CancelAfter(TimeSpan.FromSeconds(6));
+            await _client.ConnectAsync(host, port, connectCts.Token);
 
             var stream = _client.GetStream();
             _serverWriter = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
@@ -111,6 +114,7 @@ public sealed class WatchTogetherService : IDisposable
         StreamWriter? writer = null;
         try
         {
+            tcp.NoDelay = true;
             var ns = tcp.GetStream();
             using var reader = new StreamReader(ns, Encoding.UTF8);
             if (isHostPeer)
@@ -118,6 +122,7 @@ public sealed class WatchTogetherService : IDisposable
                 writer = new StreamWriter(ns, Encoding.UTF8) { AutoFlush = true };
                 lock (_lock) _clientWriters.Add(writer);
                 OnStatusChanged?.Invoke($"{StatusText} ({_clientWriters.Count} izleyici)");
+                OnPeerConnected?.Invoke();
             }
 
             while (!ct.IsCancellationRequested)
@@ -185,6 +190,14 @@ public sealed class WatchTogetherService : IDisposable
 
     private static string GetLocalIpv4()
     {
+        try
+        {
+            using var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            udp.Connect("8.8.8.8", 65530);
+            if (udp.LocalEndPoint is IPEndPoint ep && !IPAddress.IsLoopback(ep.Address))
+                return ep.Address.ToString();
+        }
+        catch { }
         try
         {
             foreach (var ip in Dns.GetHostEntry(Dns.GetHostName()).AddressList)

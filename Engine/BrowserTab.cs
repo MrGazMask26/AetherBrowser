@@ -39,6 +39,26 @@ public class BrowserTab : Grid
             "--disable-features=msWebOOUI,msPdfOOUI,Vulkan"
         };
 
+        // Privacy & Network Hardening flags
+        if (d == null || d.BlockWebRtcLeak)
+            flags.Add("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+        if (d == null || d.BlockBeaconAndPings)
+            flags.Add("--no-pings");
+
+        var dohTemplate = (d?.DnsOverHttpsProvider ?? "system").ToLowerInvariant() switch
+        {
+            "cloudflare" => "https://cloudflare-dns.com/dns-query",
+            "quad9" => "https://dns.quad9.net/dns-query",
+            "adguard" => "https://dns.adguard-dns.com/dns-query",
+            "google" => "https://dns.google/dns-query",
+            _ => ""
+        };
+        if (!string.IsNullOrEmpty(dohTemplate))
+        {
+            flags.Add("--dns-over-https-mode=secure");
+            flags.Add($"--dns-over-https-templates={dohTemplate}");
+        }
+
         if (gpuPref == "no_gpu")
         {
             flags.Add("--disable-gpu");
@@ -449,6 +469,44 @@ public class BrowserTab : Grid
         catch { return ""; }
     }
 
+    private static readonly ConcurrentDictionary<string, byte> SessionAllowedThreatHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    public void ApplyTrackingPreventionLevel(CoreWebView2? targetCore = null)
+    {
+        var c = targetCore ?? SafeCore;
+        if (c == null) return;
+        try
+        {
+            c.Profile.PreferredTrackingPreventionLevel = (App.Settings.Data.TrackingPreventionLevel ?? "balanced").ToLowerInvariant() switch
+            {
+                "off" => CoreWebView2TrackingPreventionLevel.None,
+                "basic" => CoreWebView2TrackingPreventionLevel.Basic,
+                "strict" => CoreWebView2TrackingPreventionLevel.Strict,
+                _ => CoreWebView2TrackingPreventionLevel.Balanced
+            };
+        }
+        catch { }
+    }
+
+    public async Task<bool> ClearAllBrowsingDataAsync()
+    {
+        var core = SafeCore;
+        if (core == null) return false;
+        try
+        {
+            await core.Profile.ClearBrowsingDataAsync(
+                CoreWebView2BrowsingDataKinds.Cookies |
+                CoreWebView2BrowsingDataKinds.LocalStorage |
+                CoreWebView2BrowsingDataKinds.IndexedDb |
+                CoreWebView2BrowsingDataKinds.CacheStorage |
+                CoreWebView2BrowsingDataKinds.DiskCache |
+                CoreWebView2BrowsingDataKinds.BrowsingHistory |
+                CoreWebView2BrowsingDataKinds.GeneralAutofill);
+            return true;
+        }
+        catch { return false; }
+    }
+
     public async Task<bool> ClearContainerBrowsingDataAsync()
     {
         var core = SafeCore;
@@ -502,6 +560,7 @@ public class BrowserTab : Grid
 
             ApplyPreferredColorScheme(IsCurrentThemeLight());
             ApplyMemoryTargetLevel(App.Settings.Data.EcoMode);
+            ApplyTrackingPreventionLevel(core);
             if (IsMobileUserAgent)
                 SetMobileUserAgent(true, reloadIfReady: false);
             if (Math.Abs(ZoomFactor - 1.0) > 0.01)
@@ -634,6 +693,29 @@ public class BrowserTab : Grid
                 else if (args.IsUserInitiated)
                 {
                     _recentAutoNavs.Clear();
+                }
+
+                // Top-level Phishing, Malware & IDN Homograph Navigation Shield
+                if (App.Settings.Data.ShieldsPhishingGuard &&
+                    args.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+                    ShieldsService.CheckNavigationThreat(args.Uri, out var threatCat, out var threatReason))
+                {
+                    var threatHost = Uri.TryCreate(args.Uri, UriKind.Absolute, out var tu) ? tu.Host : args.Uri;
+                    if (!SessionAllowedThreatHosts.ContainsKey(threatHost))
+                    {
+                        args.Cancel = true;
+                        SetLoadingState(false);
+                        BlockedAdsOnPage++;
+                        RecordBlockedLog($"🚨 {threatCat}: {threatHost}");
+                        App.ActivityLog.Log("SHIELD", "WARN", $"Tehlikeli site engellendi ({threatCat}): {args.Uri}");
+                        var html = PrivacyAndPowerService.BuildPhishingInterstitialHtml(args.Uri, threatHost, threatCat, threatReason);
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            try { core.NavigateToString(html); } catch { }
+                            AdBlocked?.Invoke(this, args.Uri);
+                        });
+                        return;
+                    }
                 }
 
                 // #7 Automatic URL Tracking Parameter Stripper (skip redirects & OAuth/login flows, 60s loop guard)
@@ -995,6 +1077,37 @@ public class BrowserTab : Grid
                 var reqUrl = args.Request.Uri ?? "";
                 if (reqUrl.Length < 10 || reqUrl[0] != 'h') return;
 
+                var sd = App.Settings.Data;
+                // Block hyperlink auditing (<a ping>) immediately when enabled
+                if (sd.BlockBeaconAndPings && ctx == CoreWebView2WebResourceContext.Ping)
+                {
+                    args.Response = env.CreateWebResourceResponse(new MemoryStream(), 204, "No Content", "");
+                    BlockedAdsOnPage++;
+                    return;
+                }
+
+                // Inject Global Privacy Control (Sec-GPC: 1) & DNT: 1 headers + Cross-Origin Referer Trimming
+                try
+                {
+                    if (sd.SendGpcAndDnt)
+                    {
+                        args.Request.Headers.SetHeader("Sec-GPC", "1");
+                        args.Request.Headers.SetHeader("DNT", "1");
+                    }
+                    if (sd.StrictRefererPrivacy && args.Request.Headers.Contains("Referer"))
+                    {
+                        var refVal = args.Request.Headers.GetHeader("Referer");
+                        if (!string.IsNullOrEmpty(refVal) &&
+                            Uri.TryCreate(refVal, UriKind.Absolute, out var refUri) &&
+                            Uri.TryCreate(reqUrl, UriKind.Absolute, out var reqUri) &&
+                            !string.Equals(refUri.Host, reqUri.Host, StringComparison.OrdinalIgnoreCase))
+                        {
+                            args.Request.Headers.SetHeader("Referer", $"{refUri.Scheme}://{refUri.Authority}/");
+                        }
+                    }
+                }
+                catch { }
+
                 var cur = CurrentUrl;
                 string pageHost = "";
                 if (!string.IsNullOrEmpty(cur))
@@ -1191,8 +1304,11 @@ public class BrowserTab : Grid
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(ShieldsService.StreamingAntiAdblockJs);
                 await RefreshContentFilterScriptAsync();
             }
-            if (App.Settings.Data.AntiFingerprint)
+            if (App.Settings.Data.AntiFingerprint || App.Settings.Data.AntiFingerprintingEnabled)
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(PrivacyAndPowerService.AntiFingerprintJs);
+            if (App.Settings.Data.BlockWebRtcLeak || App.Settings.Data.BlockBeaconAndPings)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    PrivacyAndPowerService.BuildWebRtcAndBeaconGuardJs(App.Settings.Data.BlockWebRtcLeak, App.Settings.Data.BlockBeaconAndPings));
             if (App.Settings.Data.BlockAutoplay)
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(PrivacyAndPowerService.AutoplayBlockerJs);
 
@@ -1400,6 +1516,23 @@ public class BrowserTab : Grid
             {
                 var hoverUrl = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
                 Dispatcher.BeginInvoke(() => LinkHovered?.Invoke(this, hoverUrl));
+            }
+            else if (type == "aether_threat_back")
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (CanGoBack) GoBack();
+                    else Navigate("aether://newtab");
+                });
+            }
+            else if (type == "aether_threat_proceed")
+            {
+                var host = root.TryGetProperty("host", out var hp) ? (hp.GetString() ?? "") : "";
+                var url = root.TryGetProperty("url", out var up) ? (up.GetString() ?? "") : "";
+                if (!string.IsNullOrWhiteSpace(host))
+                    SessionAllowedThreatHosts[host] = 1;
+                if (!string.IsNullOrWhiteSpace(url))
+                    Dispatcher.BeginInvoke(() => Navigate(url));
             }
             else if (type == "mouse_gesture")
             {
@@ -1973,7 +2106,18 @@ public class BrowserTab : Grid
         {
             var core = SafeCore;
             if (core != null)
-                await core.ExecuteScriptAsync("try { window.getSelection && window.getSelection().removeAllRanges(); } catch(_) {}");
+            {
+                await core.ExecuteScriptAsync("""
+                    try {
+                      if (window.CSS && CSS.highlights) {
+                        CSS.highlights.delete('aether-find');
+                        CSS.highlights.delete('aether-find-active');
+                      }
+                      window.__aetherFindState = null;
+                      window.getSelection && window.getSelection().removeAllRanges();
+                    } catch(_) {}
+                    """);
+            }
         }
         catch { }
     }
@@ -2725,8 +2869,10 @@ public class BrowserTab : Grid
 
     private string _lastFindQuery = "";
     private int _lastFindIndex;
+    private bool _lastFindCaseSensitive;
 
-    public async Task<(bool Found, int Current, int Total)> FindInPageAsync(string query, bool backwards = false)
+    public async Task<(bool Found, int Current, int Total)> FindInPageAsync(
+        string query, bool backwards = false, bool caseSensitive = false, bool stepOnly = false)
     {
         var core = SafeCore;
         if (core == null) return (false, 0, 0);
@@ -2734,55 +2880,117 @@ public class BrowserTab : Grid
         {
             if (string.IsNullOrWhiteSpace(query))
             {
-                _lastFindQuery = "";
-                _lastFindIndex = 0;
-                await core.ExecuteScriptAsync("window.getSelection && window.getSelection().removeAllRanges();");
+                await ClearFindInPageAsync();
                 return (false, 0, 0);
             }
 
             var qJson = JsonSerializer.Serialize(query);
             var backStr = backwards ? "true" : "false";
+            var csStr = caseSensitive ? "true" : "false";
+            var stepStr = (stepOnly && string.Equals(query, _lastFindQuery, StringComparison.Ordinal) && caseSensitive == _lastFindCaseSensitive)
+                ? "true" : "false";
+
             var js = $$"""
                 (function(){
                   const q = {{qJson}};
-                  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                  let total = 0;
-                  try {
-                    const txt = document.body ? document.body.innerText : '';
-                    const m = txt.match(new RegExp(esc, 'gi'));
-                    total = m ? m.length : 0;
-                  } catch {}
-                  const found = Boolean(window.find(q, false, {{backStr}}, true, false, false, false));
-                  return JSON.stringify({ found, total });
+                  const back = {{backStr}};
+                  const cs = {{csStr}};
+                  const stepOnly = {{stepStr}};
+
+                  if (!document.getElementById('__aether_find_style')) {
+                    const st = document.createElement('style');
+                    st.id = '__aether_find_style';
+                    st.textContent = `
+                      ::highlight(aether-find) { background-color: rgba(250, 204, 21, 0.42); color: inherit; }
+                      ::highlight(aether-find-active) { background-color: #f97316; color: #0b0c10; }
+                    `;
+                    (document.head || document.documentElement).appendChild(st);
+                  }
+
+                  const st = window.__aetherFindState;
+                  let ranges = null;
+                  let idx = 0;
+
+                  if (stepOnly && st && st.q === q && st.cs === cs && Array.isArray(st.ranges) && st.ranges.length > 0) {
+                    ranges = st.ranges;
+                    idx = back
+                      ? (st.idx <= 0 ? ranges.length - 1 : st.idx - 1)
+                      : (st.idx >= ranges.length - 1 ? 0 : st.idx + 1);
+                  } else {
+                    ranges = [];
+                    const needle = cs ? q : q.toLowerCase();
+                    const nLen = needle.length;
+                    const skipTags = new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','TEXTAREA','IFRAME','SVG']);
+                    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
+                      acceptNode(node) {
+                        const p = node.parentElement;
+                        if (!p || skipTags.has(p.tagName)) return NodeFilter.FILTER_REJECT;
+                        if (p.offsetParent === null && getComputedStyle(p).position !== 'fixed') return NodeFilter.FILTER_REJECT;
+                        return NodeFilter.FILTER_ACCEPT;
+                      }
+                    });
+                    let node;
+                    while ((node = walker.nextNode()) && ranges.length < 2500) {
+                      const raw = node.nodeValue;
+                      if (!raw || raw.length < nLen) continue;
+                      const hay = cs ? raw : raw.toLowerCase();
+                      let pos = 0;
+                      while (pos <= hay.length - nLen && ranges.length < 2500) {
+                        const hit = hay.indexOf(needle, pos);
+                        if (hit < 0) break;
+                        try {
+                          const r = document.createRange();
+                          r.setStart(node, hit);
+                          r.setEnd(node, hit + nLen);
+                          ranges.push(r);
+                        } catch(_) {}
+                        pos = hit + nLen;
+                      }
+                    }
+                    idx = back && ranges.length > 0 ? ranges.length - 1 : 0;
+                  }
+
+                  window.__aetherFindState = { q, cs, ranges, idx };
+
+                  if (window.CSS && CSS.highlights) {
+                    CSS.highlights.delete('aether-find');
+                    CSS.highlights.delete('aether-find-active');
+                    if (ranges.length > 0) {
+                      CSS.highlights.set('aether-find', new Highlight(...ranges));
+                      CSS.highlights.set('aether-find-active', new Highlight(ranges[idx]));
+                    }
+                  }
+
+                  if (ranges.length > 0) {
+                    const active = ranges[idx];
+                    try {
+                      const rect = active.getBoundingClientRect();
+                      const inView = rect.top >= 40 && rect.bottom <= (window.innerHeight - 40);
+                      if (!inView) {
+                        const el = active.startContainer.parentElement;
+                        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+                      }
+                      if (!window.CSS || !CSS.highlights) {
+                        const sel = window.getSelection();
+                        sel.removeAllRanges();
+                        sel.addRange(active);
+                      }
+                    } catch(_) {}
+                    return JSON.stringify({ found: true, current: idx + 1, total: ranges.length });
+                  }
+                  return JSON.stringify({ found: false, current: 0, total: 0 });
                 })()
                 """;
             var raw = await core.ExecuteScriptAsync(js);
             var inner = JsonSerializer.Deserialize<string>(raw) ?? "{}";
             using var doc = JsonDocument.Parse(inner);
             bool found = doc.RootElement.TryGetProperty("found", out var fp) && fp.GetBoolean();
-            int total = doc.RootElement.TryGetProperty("total", out var tp) ? tp.GetInt32() : (found ? 1 : 0);
-            if (!found)
-            {
-                _lastFindIndex = 0;
-                return (false, 0, total);
-            }
-
-            if (!query.Equals(_lastFindQuery, StringComparison.OrdinalIgnoreCase))
-            {
-                _lastFindQuery = query;
-                _lastFindIndex = 1;
-            }
-            else if (total > 0)
-            {
-                _lastFindIndex = backwards
-                    ? (_lastFindIndex <= 1 ? total : _lastFindIndex - 1)
-                    : (_lastFindIndex >= total ? 1 : _lastFindIndex + 1);
-            }
-            else
-            {
-                _lastFindIndex = 1;
-            }
-            return (true, _lastFindIndex, Math.Max(total, _lastFindIndex));
+            int current = doc.RootElement.TryGetProperty("current", out var cp) ? cp.GetInt32() : 0;
+            int total = doc.RootElement.TryGetProperty("total", out var tp) ? tp.GetInt32() : 0;
+            _lastFindQuery = query;
+            _lastFindCaseSensitive = caseSensitive;
+            _lastFindIndex = current;
+            return (found, current, total);
         }
         catch { return (false, 0, 0); }
     }
@@ -3541,6 +3749,8 @@ public class BrowserTab : Grid
             {
                 var imgUrl = t.SourceUri;
                 menu.Add(MakeSep());
+                menu.Add(MakeCmd("🖼 Görüntüyü Yeni Sekmede Aç", () =>
+                    NewTabRequested?.Invoke(this, imgUrl, true)));
                 menu.Add(MakeCmd("Google Lens ile Ara", () =>
                     NewTabRequested?.Invoke(this, "https://lens.google.com/uploadbyurl?url=" + Uri.EscapeDataString(imgUrl), true)));
                 menu.Add(MakeCmd("Görseli İndir", () => ContextActionRequested?.Invoke(this, "download_image", imgUrl)));
@@ -3550,12 +3760,25 @@ public class BrowserTab : Grid
                 }));
             }
 
-            // 4. Contextual Video Actions
-            if (t.Kind == CoreWebView2ContextMenuTargetKind.Video)
+            // 4. Contextual Video / Audio Actions
+            if (t.Kind is CoreWebView2ContextMenuTargetKind.Video or CoreWebView2ContextMenuTargetKind.Audio)
             {
+                var mediaUrl = t.HasSourceUri && !string.IsNullOrWhiteSpace(t.SourceUri) ? t.SourceUri : "";
                 menu.Add(MakeSep());
-                menu.Add(MakeCmd("Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
-                menu.Add(MakeCmd("Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+                if (!string.IsNullOrWhiteSpace(mediaUrl))
+                {
+                    menu.Add(MakeCmd("🎬 Medyayı Yeni Sekmede Aç", () =>
+                        NewTabRequested?.Invoke(this, mediaUrl, true)));
+                    menu.Add(MakeCmd("Medya Bağlantısını Kopyala", () =>
+                    {
+                        try { System.Windows.Clipboard.SetText(mediaUrl); } catch { }
+                    }));
+                }
+                if (t.Kind == CoreWebView2ContextMenuTargetKind.Video)
+                {
+                    menu.Add(MakeCmd("Yüzen Video (PiP)", () => _ = TogglePictureInPictureAsync()));
+                    menu.Add(MakeCmd("Videodan Kare Yakala (PNG)", () => ContextActionRequested?.Invoke(this, "frame_capture", "")));
+                }
             }
 
             // 5. Organized "Aether Araçları" Submenu

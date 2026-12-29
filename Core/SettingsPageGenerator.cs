@@ -156,6 +156,18 @@ public static class SettingsPageGenerator
             autoGameModeEnabled = d.AutoGameModeEnabled,
             stripTrackingParams = d.StripTrackingParams,
             antiFingerprint = d.AntiFingerprint,
+            blockWebRtcLeak = d.BlockWebRtcLeak,
+            sendGpcAndDnt = d.SendGpcAndDnt,
+            strictRefererPrivacy = d.StrictRefererPrivacy,
+            shieldsPhishingGuard = d.ShieldsPhishingGuard,
+            blockBeaconAndPings = d.BlockBeaconAndPings,
+            trackingPreventionLevel = d.TrackingPreventionLevel,
+            dnsOverHttpsProvider = d.DnsOverHttpsProvider,
+            clearDataOnExit = d.ClearDataOnExit,
+            privacyScore = ShieldsService.ComputePrivacyScore(d).Score,
+            privacyGrade = ShieldsService.ComputePrivacyScore(d).Grade,
+            privacyColor = ShieldsService.ComputePrivacyScore(d).ColorHex,
+            threatDomainsCount = ShieldsService.ThreatDomainsCount,
             offerSavePasswords = d.OfferSavePasswords,
             blockAutoplay = d.BlockAutoplay,
             forceDarkModeGlobal = d.ForceDarkModeGlobal,
@@ -1194,6 +1206,48 @@ public static class SettingsPageGenerator
       <div class="sec-title">{{WebUtility.HtmlEncode(LocalizationService.T("set.nav.privacy"))}}</div>
       <div class="sec-sub">Gizlilik kalkanları, şifre kasası, eklenti araçları, uçtan uca şifreli bulut senkronizasyonu ve tarayıcı kilidi.</div>
 
+      <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+        <div>
+          <h3 style="margin-bottom:4px;">🛡 Güvenlik &amp; Gizlilik Skoru</h3>
+          <div style="color:var(--muted);font-size:12.5px;" id="privacyScoreSub">Aktif kalkanlar, şifreli DNS ve tehdit istihbaratı durumu hesaplanıyor...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div id="privacyScoreBadge" style="font-size:18px;font-weight:800;padding:8px 16px;border-radius:12px;border:1px solid #10B981;color:#10B981;background:rgba(16,185,129,0.12);">95/100 • S+</div>
+          <button class="action-btn" onclick="send('clear_browsing_data')">🧹 İzleri Şimdi Temizle</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Ağ Güvenliği &amp; Şifreli DNS (DoH)</h3>
+        <div class="row">
+          <div class="row-info"><b>DNS-over-HTTPS (Şifreli DNS)</b><span>DNS sorgularını şifreleyerek ISS ve ağ izlemesini engelle (yeniden başlatma gerektirir)</span></div>
+          <select id="selDoh" onchange="send('set_field', { key: 'dnsOverHttpsProvider', value: this.value })">
+            <option value="system">Sistem Varsayılanı</option>
+            <option value="cloudflare">Cloudflare (1.1.1.1 — Hızlı &amp; Gizli)</option>
+            <option value="quad9">Quad9 (9.9.9.9 — Zararlı Site Engelleyici)</option>
+            <option value="adguard">AdGuard DNS (Reklam &amp; İzleyici Engelleyici)</option>
+            <option value="google">Google Public DNS (8.8.8.8)</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>3. Taraf İzleyici &amp; Çerez Koruması</b><span>Chromium Tracking Prevention koruma seviyesi (anında uygulanır)</span></div>
+          <select id="selTrackPrev" onchange="send('set_field', { key: 'trackingPreventionLevel', value: this.value })">
+            <option value="strict">Katı (Strict — Maksimum Gizlilik)</option>
+            <option value="balanced">Dengeli (Önerilen)</option>
+            <option value="basic">Temel (Yalnızca Zararlı İzleyiciler)</option>
+            <option value="off">Kapalı</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Oltalama, Zararlı Site &amp; Sahte Alan Adı (Homograph) Kalkanı</b><span>Phishing Army + uBlock Badware listeleri ve Punycode (xn--) taklit siteleri anında engelle</span></div>
+          <div id="tgPhishing" class="toggle" onclick="toggleBool('shieldsPhishingGuard', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>WebRTC IP Sızıntı Koruması</b><span>VPN kullanırken bile yerel/gerçek IP adresinin WebRTC üzerinden sızmasını engelle</span></div>
+          <div id="tgWebRtc" class="toggle" onclick="toggleBool('blockWebRtcLeak', this)"></div>
+        </div>
+      </div>
+
       <div class="card">
         <h3>Gizlilik &amp; Web Korumaları</h3>
         <div class="row">
@@ -1205,12 +1259,28 @@ public static class SettingsPageGenerator
           <div id="tgCookieBanner" class="toggle" onclick="toggleBool('cookieBannerBlocker', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>URL Takip Parametresi Temizleyici</b><span>Linklerden utm_*, fbclid, gclid, si= takip kodlarını otomatik sil</span></div>
+          <div class="row-info"><b>URL Takip Parametresi Temizleyici (65+ Parametre)</b><span>Linklerden utm_*, fbclid, gclid, si, mtm_*, pk_*, ved, ei takip kodlarını otomatik sil</span></div>
           <div id="tgStripTrack" class="toggle" onclick="toggleBool('stripTrackingParams', this)"></div>
         </div>
         <div class="row">
-          <div class="row-info"><b>Parmak İzi (Anti-Fingerprinting) Koruması</b><span>Canvas, Audio ve donanım kimliği takibini oturum bazlı engelle</span></div>
+          <div class="row-info"><b>Gelişmiş Parmak İzi (Anti-Fingerprinting v2) Kalkanı</b><span>Canvas, WebGL GPU, AudioContext, ClientRects, Pil ve donanım kimliği takibini oturum bazlı engelle</span></div>
           <div id="tgAntiFp" class="toggle" onclick="toggleBool('antiFingerprint', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Global Privacy Control (Sec-GPC: 1) &amp; DNT</b><span>Tüm sitelere verilerimin satılmaması ve izlenmemesi için yasal gizlilik sinyali gönder</span></div>
+          <div id="tgGpc" class="toggle" onclick="toggleBool('sendGpcAndDnt', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Çapraz Site Referer Kısaltma</b><span>Başka bir siteye geçerken tam URL yerine yalnızca alan adını gönder</span></div>
+          <div id="tgReferer" class="toggle" onclick="toggleBool('strictRefererPrivacy', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Hyperlink Ping &amp; Arka Plan Beacon Engelleyici</b><span>Tıklama izleme (&lt;a ping&gt;) ve arka plan telemetri (sendBeacon) isteklerini durdur</span></div>
+          <div id="tgBeacon" class="toggle" onclick="toggleBool('blockBeaconAndPings', this)"></div>
+        </div>
+        <div class="row">
+          <div class="row-info"><b>Tarayıcı Kapanırken İzleri Otomatik Temizle</b><span>Çıkışta çerezleri, önbelleği ve tarama geçmişini otomatik sil</span></div>
+          <div id="tgClearExit" class="toggle" onclick="toggleBool('clearDataOnExit', this)"></div>
         </div>
         <div class="row">
           <div class="row-info"><b>Giriş Yapıldığında Şifre Kaydetmeyi Sor</b><span>İsteğe bağlı olarak Şifre Kasasına kaydeder — otomatik doldurma (autofill) kapalıdır</span></div>
@@ -1735,7 +1805,9 @@ public static class SettingsPageGenerator
     ['tgPomo', 'newTabShowPomodoro'], ['tgTodo', 'newTabShowTodo'], ['tgQuote', 'newTabShowQuote'], ['tgWtSales', 'newTabShowWarThunderSales'], ['tgWtEvents', 'newTabShowWarThunderEvents'], ['tgWtProf', 'newTabShowWarThunderProfile'],
     ['tgAdBlock', 'shieldsAdBlock'], ['tgPopups', 'shieldsPopups'], ['tgAggPopups', 'shieldsAggressivePopups'], ['tgHttps', 'shieldsHttpsOnly'],
     ['tgCookieBanner', 'cookieBannerBlocker'], ['tgSponsorBlock', 'sponsorBlockEnabled'], ['tgStripTrack', 'stripTrackingParams'],
-    ['tgAntiFp', 'antiFingerprint'], ['tgOfferSavePwd', 'offerSavePasswords'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'], ['tgForceDarkApp', 'forceDarkModeGlobal'],
+    ['tgAntiFp', 'antiFingerprint'], ['tgPhishing', 'shieldsPhishingGuard'], ['tgWebRtc', 'blockWebRtcLeak'],
+    ['tgGpc', 'sendGpcAndDnt'], ['tgReferer', 'strictRefererPrivacy'], ['tgBeacon', 'blockBeaconAndPings'], ['tgClearExit', 'clearDataOnExit'],
+    ['tgOfferSavePwd', 'offerSavePasswords'], ['tgAutoplay', 'blockAutoplay'], ['tgForceDark', 'forceDarkModeGlobal'], ['tgForceDarkApp', 'forceDarkModeGlobal'],
     ['tgSubs', 'autoDownloadSubtitles'], ['tgIdmBadge', 'showIdmVideoBadge'], ['tgCbz', 'manhwaPackCbz'], ['tgDelRaw', 'manhwaDeleteRaw'], ['tgAskDl', 'askDownloadLocation'], ['tgAetherPlayer', 'openDownloadsInAetherPlayer'],
     ['tgSleepStartup', 'sleepOnStartup'], ['tgSleepAudio', 'sleepProtectAudioTabs'],
     ['tgSleepPinned', 'sleepProtectPinnedTabs'], ['tgSleepWs', 'sleepProtectActiveWorkspace'],
@@ -1749,6 +1821,20 @@ public static class SettingsPageGenerator
     ['tgClkSec', 'newTabClockSeconds'], ['tgClkDate', 'newTabShowDate'], ['tgTileFav', 'newTabUseFavicons'], ['tgParallax', 'newTabParallax'],
   ];
   boolMap.forEach(([id, k]) => { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!STATE[k]); });
+
+  const selDoh = document.getElementById('selDoh');
+  if (selDoh) selDoh.value = STATE.dnsOverHttpsProvider || 'system';
+  const selTrackPrev = document.getElementById('selTrackPrev');
+  if (selTrackPrev) selTrackPrev.value = STATE.trackingPreventionLevel || 'balanced';
+  const pBadge = document.getElementById('privacyScoreBadge');
+  if (pBadge) {
+    pBadge.textContent = `${STATE.privacyScore || 0}/100 • ${STATE.privacyGrade || 'A'}`;
+    if (STATE.privacyColor) { pBadge.style.color = STATE.privacyColor; pBadge.style.borderColor = STATE.privacyColor; }
+  }
+  const pSub = document.getElementById('privacyScoreSub');
+  if (pSub) {
+    pSub.textContent = `${(STATE.ublockRuleCount || 0).toLocaleString()} aktif kural • ${(STATE.threatDomainsCount || 0).toLocaleString()} oltalama/zararlı alan adı koruması`;
+  }
 
   function updateLockPinUi() {
     const st = document.getElementById('lockPinStatus');

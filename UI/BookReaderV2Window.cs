@@ -73,6 +73,8 @@ public class BookReaderV2Window : Window
     private readonly ColumnDefinition _libCol;
     private readonly ColumnDefinition _splitterCol;
     private readonly Border _libraryPanel;
+    private TextBlock? _libraryHeaderTb;
+    private TextBlock? _librarySearchHintTb;
     private readonly GridSplitter _splitter;
     private readonly Border _searchWrap;
     private readonly TextBox _librarySearchBox;
@@ -689,17 +691,18 @@ public class BookReaderV2Window : Window
         mainGrid.ColumnDefinitions.Add(_splitterCol);
         mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // Library Sidebar (Warm Espresso, Zero Emoji)
+        // Library Sidebar (Theme-Aware, Zero Emoji)
         var libDock = new DockPanel();
         var libHdr = new DockPanel { Margin = new Thickness(12, 12, 10, 8), LastChildFill = false };
-        libHdr.Children.Add(new TextBlock
+        _libraryHeaderTb = new TextBlock
         {
             Text = "KÜTÜPHANE",
             FontWeight = FontWeights.SemiBold,
             FontSize = 11,
             Foreground = MakeBrush("#9C9388"),
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        libHdr.Children.Add(_libraryHeaderTb);
         var refreshBtn = MakeIconBtn("\uE72C", "Kütüphaneyi yenile (F5)");
         refreshBtn.Width = 26; refreshBtn.Height = 26;
         refreshBtn.Click += (_, _) => RefreshLibrary();
@@ -724,7 +727,7 @@ public class BookReaderV2Window : Window
             CornerRadius = new CornerRadius(5)
         };
         var searchGrid = new Grid();
-        var searchHint = new TextBlock
+        _librarySearchHintTb = new TextBlock
         {
             Text = "Seri veya bölüm ara...",
             Foreground = MakeBrush("#6F675E"),
@@ -732,6 +735,7 @@ public class BookReaderV2Window : Window
             Margin = new Thickness(10, 6, 0, 0),
             IsHitTestVisible = false
         };
+        var searchHint = _librarySearchHintTb;
         _librarySearchBox = new TextBox
         {
             Padding = new Thickness(9, 6, 9, 6),
@@ -2087,6 +2091,7 @@ public class BookReaderV2Window : Window
         try { _zenToast.BorderBrush = solid; } catch { }
         try { _lensBorder.BorderBrush = solid; } catch { }
         try { _thumbScrubPopup.BorderBrush = solid; } catch { }
+        try { if (_librarySearchBox != null) _librarySearchBox.CaretBrush = solid; } catch { }
         if (_accentHeaderTb != null)
             _accentHeaderTb.Text = $"VURGU RENGİ  •  {AccentDisplayName(_accentHex).ToUpperInvariant()}";
     }
@@ -2100,6 +2105,7 @@ public class BookReaderV2Window : Window
         UpdateAccentResources();
         UpdateBookmarkButton();
         SyncAaStudioVisualStates();
+        RefreshLibrary();
         if (_welcomeDropZone.Visibility == Visibility.Visible)
             PopulateCoverShelf();
         if (_session?.IsNovel == true && _session.NovelText != null)
@@ -2130,9 +2136,11 @@ public class BookReaderV2Window : Window
         _statusLbl.Foreground = MakeBrush(muted);
 
         bool isLight = IsLightReaderTheme();
-        _librarySearchBox.Foreground = MakeBrush(isLight ? "#24211E" : "#E3DDD3");
-        _libraryTree.Foreground = MakeBrush(isLight ? "#2C2824" : "#D6CFC6");
-        _searchWrap.Background = MakeBrush(isLight ? "#FFFFFF" : "#161412");
+        _librarySearchBox.Foreground = MakeBrush(fg);
+        _libraryTree.Foreground = MakeBrush(fg);
+        if (_libraryHeaderTb != null) _libraryHeaderTb.Foreground = MakeBrush(muted);
+        if (_librarySearchHintTb != null) _librarySearchHintTb.Foreground = MakeBrush(muted);
+        _searchWrap.Background = MakeBrush(isLight ? "#FFFFFF" : bg);
         _searchWrap.BorderBrush = MakeBrush(border);
 
         if (_welcomeTitleTb != null) _welcomeTitleTb.Foreground = MakeBrush(fg);
@@ -2174,7 +2182,12 @@ public class BookReaderV2Window : Window
 
     private void ReRenderNovelPreservingScroll()
     {
-        if (_session?.IsNovel != true || _session.NovelText == null) return;
+        if (_session == null) return;
+        if (!_session.IsNovel || _session.NovelText == null)
+        {
+            ShowZenToast("Tipografi ayarları kaydedildi (EPUB/TXT/MD/FB2 kitaplarında uygulanır)");
+            return;
+        }
         double prevRatio = _singleAndNovelScroll.ScrollableHeight > 0
             ? _singleAndNovelScroll.VerticalOffset / _singleAndNovelScroll.ScrollableHeight
             : 0;
@@ -2223,6 +2236,9 @@ public class BookReaderV2Window : Window
             FontWeight = fontWt,
             Foreground = fgBrush,
             Background = Brushes.Transparent,
+            PageWidth = Math.Max(260, maxW - 8),
+            LineHeight = fontPt * lineMul,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             PagePadding = new Thickness(pagePad, 40, pagePad, 84),
             TextAlignment = _store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left
         };
@@ -2272,7 +2288,12 @@ public class BookReaderV2Window : Window
             bool isDivider = trimmed.StartsWith("────");
             var p = new Paragraph
             {
+                FontFamily = ff,
+                FontSize = fontPt,
+                FontWeight = fontWt,
+                Foreground = fgBrush,
                 LineHeight = fontPt * lineMul,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
                 Margin = new Thickness(0, 0, 0, Math.Round(fontPt * paraMul)),
                 TextIndent = (!isDivider && _store.NovelFirstLineIndent) ? 24 : 0,
                 TextAlignment = isDivider ? TextAlignment.Center : (_store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left)
@@ -2303,6 +2324,10 @@ public class BookReaderV2Window : Window
         var rtb = new RichTextBox
         {
             Document = doc,
+            FontFamily = ff,
+            FontSize = fontPt,
+            FontWeight = fontWt,
+            Foreground = fgBrush,
             IsReadOnly = true,
             IsReadOnlyCaretVisible = false,
             Background = Brushes.Transparent,
@@ -3607,15 +3632,15 @@ public class BookReaderV2Window : Window
 
             if (recent.Count > 0)
             {
+                var (_, _, _, _, themeFg, _, _) = GetReaderThemePalette();
                 var recentRoot = new TreeViewItem
                 {
                     Header = $"Son Okunanlar ({recent.Count})",
-                    Foreground = MakeBrush("#C86D44"),
                     FontWeight = FontWeights.SemiBold,
                     IsExpanded = true
                 };
-                bool isLightLib = IsLightReaderTheme();
-                var recItemFg = MakeBrush(isLightLib ? "#24211E" : "#D6CFC6");
+                recentRoot.SetResourceReference(Control.ForegroundProperty, "FolioAccent");
+                var recItemFg = MakeBrush(themeFg);
                 foreach (var kv in recent)
                 {
                     var itemPath = kv.Key;
@@ -3672,13 +3697,13 @@ public class BookReaderV2Window : Window
 
     private TreeViewItem BuildTreeViewItem(LibraryNodeItem node, bool expand)
     {
-        bool isLight = IsLightReaderTheme();
+        var (_, _, _, _, themeFg, themeMuted, _) = GetReaderThemePalette();
         var tvi = new TreeViewItem
         {
             Header = node.Label,
             Tag = node.IsReadable ? node.FullPath : null,
             ToolTip = node.FullPath,
-            Foreground = node.IsReadable ? MakeBrush(isLight ? "#24211E" : "#E3DDD3") : MakeBrush(isLight ? "#6B635B" : "#9A9086"),
+            Foreground = node.IsReadable ? MakeBrush(themeFg) : MakeBrush(themeMuted),
             FontWeight = node.IsReadable ? FontWeights.Normal : FontWeights.SemiBold,
             IsExpanded = expand
         };
