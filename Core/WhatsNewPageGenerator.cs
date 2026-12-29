@@ -24,11 +24,19 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.38.1";
+    public const string CurrentReleaseId = "2.38.4";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.38.1", "2026-12-29", "Aether Ekosistem v2.38.1 — Native Gradient Stüdyosu, Yeni Medya Merkezi, Aether Pulse Radyo & Birleşik Güncelleme Merkezi", "Güncel",
+        new("2.38.4", "2026-12-29", "Aether Ekosistem v2.38.4 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        [
+            "Aether Ekosistem Güncellemesi (Browser/Folio v2.38.4 • Pulse PC v1.4.8 • Pulse Mobile v1.0.0)",
+            "Aether Browser v2.38.3 + Pulse v1.4.7 + Mobile v1.0.0",
+            "Aether Browser v2.38.1 + Pulse v1.4.5",
+            "Aether Browser v2.38.0 + Pulse v1.4.2",
+            "Aether Browser v2.38.0 + Pulse v1.4.2"
+        ]),
+        new("2.38.1", "2026-12-29", "Aether Ekosistem v2.38.1 — Native Gradient Stüdyosu, Yeni Medya Merkezi, Aether Pulse Radyo & Birleşik Güncelleme Merkezi", "Önceki",
         [
             "Temiz & Özgür Aether Browser: Kişisel özellikler (War Thunder vb.) kaldırıldı, fabrika varsayılanları sıfırlandı, Ayarlar ve tüm native aether:// sekmeleri için canlı gradient/renk tema stüdyosu, YouTube uyumlu görünür alan ekran görüntüsü ve genişletilmiş sağ tık menüsü (CSS/Overlay görsel açma, panoya görsel kopyalama, Pulse & Medya Merkezi gönderimi) eklendi.",
             "Yeni Nesil Medya Merkezi: Tek tıkla yt-dlp & FFmpeg kurulum/güncelleme, MP4/MKV/WEBM/MP3/M4A/FLAC/OPUS/WAV format seçici, zaman aralığı klip kesme, tüm çalma listesi indirme ve yerel FFmpeg medya dönüştürücü eklendi.",
@@ -623,6 +631,7 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.38.4", "2026-12-29 23:49", "Güncelleme", "Aether Ekosistem Güncellemesi (Browser/Folio v2.38.4 • Pulse PC v1.4.8 • Pulse Mobile v1.0.0) • Aether Browser v2.38.3 + Pulse v1.4.7 + Mobile v1.0.0 • Aether Browser v2.38.1 + Pulse v1.4.5 • Aether Browser v2.38.0 + Pulse v1.4.2 • Aether Browser v2.38.0 + ..."),
         new("2.36.1", "2026-12-28 11:20", "Marka & Logo Ailesi", "Aether Browser'ın adı ve logosu korunarak kardeş uygulamalar için uyumlu katlanmış-şerit ikiz logolar tasarlandı ve entegre edildi: Aether Folio (Kitap/Manga Okuyucu) ve Aether Pulse (Sinema/Müzik Oynatıcı)."),
         new("2.36.0", "2026-12-27 23:45", "Ekosistem Yükseltmesi", "Faz 1 (Aether Reader V3: CBZ/PDF Thumbnail Scrubber, 2.2x Manga Lens Zoom, EPUB gömülü illüstrasyonlar, sade okuma istatistikleri), Faz 2 (Aether Player v1.3.0: A-B görsel zaman çizelgesi şeridi, çoklu monitör tam ekran seçici, canlı altyazı stil stüdyosu, ETag 304 Setup'sız GitHub güncelleyici) ve Faz 3 (Workspace Snapshots, AES-256-GCM Aether Sync klasör senkronu ve Akıllı İndirme Zamanlayıcı + PC Uyut/Kapat sayacı) eklendi."),
         new("2.35.1", "2026-12-27 21:45", "Görev Çubuğu & Kimlik", "Sabitlenmiş 'Aether Browser' kısayolu ile çalışan 'Aether' penceresinin görev çubuğunda iki ayrı simge oluşturması çözüldü: AssemblyTitle/Product/MainWindow Title 'Aether Browser' yapıldı, Windows MUI önbelleği güncellendi ve tüm .lnk kısayollarına (Görev Çubuğu, Başlat, Masaüstü) System.AppUserModel.ID ('Aether.Browser.2') işlendi."),

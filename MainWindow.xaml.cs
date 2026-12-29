@@ -355,11 +355,13 @@ public partial class MainWindow : Window
             CheckAndOfferSessionRecovery();
 
         // Auto-open 3D What's New Slide Deck once after every version update!
-        if (!IsPrivate && !string.Equals(App.Settings.Data.LastSeenReleaseId, WhatsNewPageGenerator.CurrentReleaseId, StringComparison.Ordinal))
+        var curAppReleaseId = GitHubUpdateService.GetInstalledAppVersion();
+        if (!IsPrivate && !string.Equals(App.Settings.Data.LastSeenReleaseId, curAppReleaseId, StringComparison.Ordinal))
         {
-            App.Settings.Data.LastSeenReleaseId = WhatsNewPageGenerator.CurrentReleaseId;
+            App.Settings.Data.LastSeenReleaseId = curAppReleaseId;
             App.Settings.Save();
-            AddNewTab(WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings), switchTo: true);
+            var wnUri = WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings);
+            AddNewTab($"{wnUri}?v={Uri.EscapeDataString(curAppReleaseId)}&t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}", switchTo: true);
         }
 
         // Auto-Hide Top Chrome hover reveal (Arc / Zen mode)
@@ -7953,12 +7955,12 @@ public partial class MainWindow : Window
             }
             else if (action == "open_whatsnew")
             {
-                var uri = WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings);
+                var uri = $"{WhatsNewPageGenerator.WriteWhatsNewHtml(App.Settings)}?t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
                 var existing = _tabs.FirstOrDefault(t => GetInternalPageKind(t.CurrentUrl) == "whatsnew");
                 if (existing != null)
                 {
                     SwitchToTab(_tabs.IndexOf(existing));
-                    existing.Navigate($"{uri}?t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+                    existing.Navigate(uri);
                 }
                 else
                 {
