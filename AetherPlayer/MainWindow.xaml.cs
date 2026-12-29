@@ -1151,6 +1151,10 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _recommendCts;
     private string _lastRecommendKey = "";
+    private SongRecommendation? _activePreviewRec;
+    private string _prePreviewSource = "";
+    private long _prePreviewTimeMs;
+    private bool _prePreviewWasStream;
 
     private void SetMusicTitleAndArtist(string title, string? artistLine)
     {
@@ -1173,6 +1177,7 @@ public partial class MainWindow : Window
             _recommendCts?.Cancel();
             _lastRecommendKey = "";
             if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -1207,32 +1212,44 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                foreach (var rec in recs)
+                foreach (var rec in recs.Take(6))
                 {
                     var card = new Border
                     {
-                        Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)),
-                        BorderBrush = new SolidColorBrush(Color.FromArgb(58, 192, 132, 252)),
+                        Background = new SolidColorBrush(Color.FromArgb(220, 22, 23, 35)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(52, 192, 132, 252)),
                         BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(10),
-                        Padding = new Thickness(7, 5, 7, 5),
-                        Margin = new Thickness(4, 3, 4, 3),
+                        CornerRadius = new CornerRadius(11),
+                        Padding = new Thickness(8, 7, 8, 7),
+                        Margin = new Thickness(4),
                         Cursor = Cursors.Hand
                     };
-                    card.MouseEnter += (_, _) => card.Background = new SolidColorBrush(Color.FromArgb(62, 139, 92, 246));
-                    card.MouseLeave += (_, _) => card.Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+                    card.MouseEnter += (_, _) =>
+                    {
+                        card.Background = new SolidColorBrush(Color.FromArgb(235, 34, 30, 56));
+                        card.BorderBrush = new SolidColorBrush(Color.FromArgb(135, 192, 132, 252));
+                    };
+                    card.MouseLeave += (_, _) =>
+                    {
+                        card.Background = new SolidColorBrush(Color.FromArgb(220, 22, 23, 35));
+                        card.BorderBrush = new SolidColorBrush(Color.FromArgb(52, 192, 132, 252));
+                    };
 
-                    var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var grid = new Grid();
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                    // Album art thumbnail (28x28 rounded)
+                    // Album art thumbnail (36x36 rounded)
                     var artFrame = new Border
                     {
-                        Width = 28,
-                        Height = 28,
-                        CornerRadius = new CornerRadius(6),
-                        Background = new SolidColorBrush(Color.FromArgb(60, 139, 92, 246)),
-                        Margin = new Thickness(0, 0, 8, 0),
-                        ClipToBounds = true
+                        Width = 36,
+                        Height = 36,
+                        CornerRadius = new CornerRadius(8),
+                        Background = new SolidColorBrush(Color.FromArgb(65, 139, 92, 246)),
+                        Margin = new Thickness(0, 0, 9, 0),
+                        ClipToBounds = true,
+                        VerticalAlignment = VerticalAlignment.Center
                     };
                     if (!string.IsNullOrWhiteSpace(rec.CoverUrl) && Uri.TryCreate(rec.CoverUrl, UriKind.Absolute, out var coverUri))
                     {
@@ -1242,7 +1259,7 @@ public partial class MainWindow : Window
                             var bi = new BitmapImage();
                             bi.BeginInit();
                             bi.UriSource = coverUri;
-                            bi.DecodePixelWidth = 64;
+                            bi.DecodePixelWidth = 72;
                             bi.CacheOption = BitmapCacheOption.OnLoad;
                             bi.EndInit();
                             img.Source = bi;
@@ -1254,9 +1271,10 @@ public partial class MainWindow : Window
                     {
                         artFrame.Child = new TextBlock { Text = "♫", Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                     }
+                    Grid.SetColumn(artFrame, 0);
 
-                    // 2-line Title + Artist clickable block -> opens YouTube
-                    var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 175, Margin = new Thickness(0, 0, 8, 0) };
+                    // 2-line Title + Artist clickable block
+                    var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
                     infoStack.Children.Add(new TextBlock
                     {
                         Text = rec.Title,
@@ -1272,80 +1290,109 @@ public partial class MainWindow : Window
                             Text = rec.Artist,
                             Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                             FontSize = 10,
-                            TextTrimming = TextTrimming.CharacterEllipsis
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            Margin = new Thickness(0, 1, 0, 0)
                         });
                     }
                     infoStack.ToolTip = $"{rec.DisplayLabel}\nTıkla: YouTube'da aç";
                     infoStack.MouseLeftButtonUp += (_, me) => { me.Handled = true; OpenExternalUrl(rec.YouTubeUrl); };
                     artFrame.MouseLeftButtonUp += (_, me) => { me.Handled = true; OpenExternalUrl(rec.YouTubeUrl); };
+                    Grid.SetColumn(infoStack, 1);
 
-                    // Action buttons: Preview in Pulse (if available), YT, SP
+                    // Rounded Pill Mini-Buttons: Preview, YT, SP
+                    Button MakeMiniPill(string text, string tip, Color bg, Color fg)
+                    {
+                        var b = new Button
+                        {
+                            Content = text,
+                            ToolTip = tip,
+                            Style = (Style)FindResource("PillBtn"),
+                            Background = new SolidColorBrush(bg),
+                            Foreground = new SolidColorBrush(fg),
+                            BorderThickness = new Thickness(0),
+                            FontSize = 9.5,
+                            FontWeight = FontWeights.Bold,
+                            Padding = new Thickness(6, 3, 6, 3),
+                            Margin = new Thickness(3, 0, 0, 0),
+                            MinWidth = 24,
+                            Cursor = Cursors.Hand
+                        };
+                        return b;
+                    }
+
                     var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var capturedRec = rec;
 
                     if (!string.IsNullOrWhiteSpace(rec.PreviewUrl))
                     {
-                        var pvBtn = new Button
-                        {
-                            Content = "▶",
-                            ToolTip = $"Pulse içinde 30 sn önizleme dinle: {rec.DisplayLabel}",
-                            Background = new SolidColorBrush(Color.FromArgb(85, 139, 92, 246)),
-                            Foreground = Brushes.White,
-                            BorderThickness = new Thickness(0),
-                            FontSize = 10,
-                            Padding = new Thickness(6, 2, 6, 2),
-                            Margin = new Thickness(0, 0, 4, 0),
-                            Cursor = Cursors.Hand
-                        };
-                        var pvUrl = rec.PreviewUrl;
-                        var pvTitle = $"{rec.DisplayLabel} (Önizleme)";
-                        pvBtn.Click += (_, _) => _ = OpenStreamUrlAsync(pvUrl, pvTitle, addToPlaylistIfMissing: false);
+                        var pvBtn = MakeMiniPill("▶", $"Pulse içinde 30 sn önizleme dinle: {rec.DisplayLabel}", Color.FromArgb(110, 139, 92, 246), Colors.White);
+                        pvBtn.Click += (_, _) => StartRecommendationPreview(capturedRec);
                         btns.Children.Add(pvBtn);
                     }
 
-                    var ytBtn = new Button
-                    {
-                        Content = "YT",
-                        ToolTip = $"YouTube'da aç: {rec.DisplayLabel}",
-                        Background = new SolidColorBrush(Color.FromArgb(95, 220, 38, 38)),
-                        Foreground = new SolidColorBrush(Color.FromRgb(254, 226, 226)),
-                        BorderThickness = new Thickness(0),
-                        FontSize = 10,
-                        FontWeight = FontWeights.Bold,
-                        Padding = new Thickness(6, 2, 6, 2),
-                        Margin = new Thickness(0, 0, 4, 0),
-                        Cursor = Cursors.Hand
-                    };
-                    var ytUrl = rec.YouTubeUrl;
-                    ytBtn.Click += (_, _) => OpenExternalUrl(ytUrl);
-
-                    var spBtn = new Button
-                    {
-                        Content = "SP",
-                        ToolTip = $"Spotify'da aç: {rec.DisplayLabel}",
-                        Background = new SolidColorBrush(Color.FromArgb(95, 16, 185, 129)),
-                        Foreground = new SolidColorBrush(Color.FromRgb(209, 250, 229)),
-                        BorderThickness = new Thickness(0),
-                        FontSize = 10,
-                        FontWeight = FontWeights.Bold,
-                        Padding = new Thickness(6, 2, 6, 2),
-                        Cursor = Cursors.Hand
-                    };
-                    var spUrl = rec.SpotifyUrl;
-                    spBtn.Click += (_, _) => OpenExternalUrl(spUrl);
-
+                    var ytBtn = MakeMiniPill("YT", $"YouTube'da aç: {rec.DisplayLabel}", Color.FromArgb(110, 220, 38, 38), Color.FromRgb(254, 226, 226));
+                    ytBtn.Click += (_, _) => OpenExternalUrl(capturedRec.YouTubeUrl);
                     btns.Children.Add(ytBtn);
+
+                    var spBtn = MakeMiniPill("SP", $"Spotify'da aç: {rec.DisplayLabel}", Color.FromArgb(110, 16, 185, 129), Color.FromRgb(209, 250, 229));
+                    spBtn.Click += (_, _) => OpenExternalUrl(capturedRec.SpotifyUrl);
                     btns.Children.Add(spBtn);
 
-                    row.Children.Add(artFrame);
-                    row.Children.Add(infoStack);
-                    row.Children.Add(btns);
-                    card.Child = row;
+                    Grid.SetColumn(btns, 2);
+
+                    grid.Children.Add(artFrame);
+                    grid.Children.Add(infoStack);
+                    grid.Children.Add(btns);
+                    card.Child = grid;
                     MusicRecommendWrap.Children.Add(card);
                 }
-                MusicRecommendBorder.Visibility = Visibility.Visible;
+                if (_activePreviewRec == null)
+                    MusicRecommendBorder.Visibility = Visibility.Visible;
             });
         }
         catch { }
+    }
+
+    private void StartRecommendationPreview(SongRecommendation rec)
+    {
+        if (string.IsNullOrWhiteSpace(rec.PreviewUrl)) return;
+        // Save the user's current track so they can return with 1 click!
+        if (_activePreviewRec == null && !string.IsNullOrWhiteSpace(_currentMediaSource))
+        {
+            _prePreviewSource = _currentMediaSource;
+            _prePreviewWasStream = _isCurrentStream;
+            _prePreviewTimeMs = _mp != null ? Math.Max(0, _mp.Time) : 0;
+        }
+        _activePreviewRec = rec;
+        if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionLabel != null) PreviewActionLabel.Text = $"🎧 Önizleme: {rec.DisplayLabel}";
+        if (PreviewReturnBtn != null) PreviewReturnBtn.Visibility = string.IsNullOrWhiteSpace(_prePreviewSource) ? Visibility.Collapsed : Visibility.Visible;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Visible;
+        _ = OpenStreamUrlAsync(rec.PreviewUrl, $"{rec.DisplayLabel} (Önizleme)", addToPlaylistIfMissing: false);
+    }
+
+    private void PreviewOpenYtBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activePreviewRec != null) OpenExternalUrl(_activePreviewRec.YouTubeUrl);
+    }
+
+    private void PreviewOpenSpBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activePreviewRec != null) OpenExternalUrl(_activePreviewRec.SpotifyUrl);
+    }
+
+    private void PreviewReturnBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var backSrc = _prePreviewSource;
+        var wasStream = _prePreviewWasStream;
+        var backMs = _prePreviewTimeMs;
+        _activePreviewRec = null;
+        _prePreviewSource = "";
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
+        if (string.IsNullOrWhiteSpace(backSrc)) return;
+        _pendingStartMs = backMs;
+        if (wasStream) _ = OpenStreamUrlAsync(backSrc, addToPlaylistIfMissing: false);
+        else if (File.Exists(backSrc)) OpenMediaFile(backSrc, preservePlaylist: true);
     }
 
     private void MusicRecommendToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -1375,6 +1422,7 @@ public partial class MainWindow : Window
     private void MusicRecommendCloseBtn_Click(object sender, RoutedEventArgs e)
     {
         if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
     }
 
     private static void OpenExternalUrl(string url)
@@ -3453,6 +3501,7 @@ public partial class MainWindow : Window
                 MusicFullStage.Visibility = Visibility.Collapsed;
                 MusicQuickBar.Visibility = Visibility.Collapsed;
         if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
                 MusicMiniCard.Visibility = Visibility.Visible;
 
                 if (_isSidebarMode)
@@ -3494,6 +3543,7 @@ public partial class MainWindow : Window
             MusicMiniCard.Visibility = Visibility.Collapsed;
             MusicQuickBar.Visibility = Visibility.Collapsed;
         if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
         }
 
         // 4. PlaylistDrawer layout: Docked full-width below Now Playing Card in Sidebar Mode, or clean floating overlay
@@ -4054,6 +4104,7 @@ public partial class MainWindow : Window
         MusicMiniCard.Visibility = Visibility.Collapsed;
         MusicQuickBar.Visibility = Visibility.Collapsed;
         if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
         MusicQueueBadge.Visibility = Visibility.Collapsed;
         MediaInfoBadge.Visibility = Visibility.Collapsed;
         SetAlbumCoverBrush(null);
@@ -4928,6 +4979,7 @@ public partial class MainWindow : Window
         MusicMiniCard.Visibility = Visibility.Collapsed;
         MusicQuickBar.Visibility = Visibility.Collapsed;
         if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
+        if (PreviewActionBar != null) PreviewActionBar.Visibility = Visibility.Collapsed;
         PlaylistDrawer.Visibility = Visibility.Collapsed;
         HoverPreviewBorder.Visibility = Visibility.Collapsed;
         OsdBorder.Visibility = Visibility.Collapsed;
