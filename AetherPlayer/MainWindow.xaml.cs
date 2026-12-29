@@ -1180,10 +1180,10 @@ public partial class MainWindow : Window
             _ = RefreshLiveSongRecommendationsAsync(title, artistLine);
     }
 
-    private async Task RefreshLiveSongRecommendationsAsync(string title, string? artistLine, bool force = false)
+    private async Task RefreshLiveSongRecommendationsAsync(string title, string? artistLine, bool force = false, bool shuffle = false)
     {
         var key = $"{title}|{artistLine}";
-        if (!force && string.Equals(key, _lastRecommendKey, StringComparison.OrdinalIgnoreCase))
+        if (!force && !shuffle && string.Equals(key, _lastRecommendKey, StringComparison.OrdinalIgnoreCase))
             return;
         _lastRecommendKey = key;
 
@@ -1193,15 +1193,15 @@ public partial class MainWindow : Window
 
         try
         {
-            await Task.Delay(350, ct);
-            var recs = await SongRecommendationService.GetRecommendationsAsync(title, artistLine, ct);
+            if (!shuffle) await Task.Delay(300, ct);
+            var recs = await SongRecommendationService.GetRecommendationsAsync(title, artistLine, shuffle, ct);
             if (ct.IsCancellationRequested) return;
 
             await Dispatcher.InvokeAsync(() =>
             {
                 if (ct.IsCancellationRequested || MusicRecommendWrap == null || MusicRecommendBorder == null) return;
                 MusicRecommendWrap.Children.Clear();
-                if (recs.Count == 0)
+                if (recs.Count == 0 || !_isAudioMode || _isSidebarMode || _isWindowShade || ActualHeight < 420)
                 {
                     MusicRecommendBorder.Visibility = Visibility.Collapsed;
                     return;
@@ -1209,64 +1209,138 @@ public partial class MainWindow : Window
 
                 foreach (var rec in recs)
                 {
-                    var pill = new Border
+                    var card = new Border
                     {
-                        Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
-                        BorderBrush = new SolidColorBrush(Color.FromArgb(65, 192, 132, 252)),
+                        Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(58, 192, 132, 252)),
                         BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(99),
-                        Padding = new Thickness(9, 3, 6, 3),
-                        Margin = new Thickness(3, 2, 3, 2)
-                    };
-                    var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-                    var titleBtn = new Button
-                    {
-                        Content = rec.DisplayLabel.Length > 34 ? rec.DisplayLabel[..33] + "…" : rec.DisplayLabel,
-                        ToolTip = $"{rec.DisplayLabel} — YouTube'da açmak için tıkla",
-                        Background = Brushes.Transparent,
-                        BorderThickness = new Thickness(0),
-                        Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
-                        FontSize = 11,
-                        Padding = new Thickness(0, 0, 6, 0),
+                        CornerRadius = new CornerRadius(10),
+                        Padding = new Thickness(7, 5, 7, 5),
+                        Margin = new Thickness(4, 3, 4, 3),
                         Cursor = Cursors.Hand
                     };
-                    titleBtn.Click += (_, _) => OpenExternalUrl(rec.YouTubeUrl);
+                    card.MouseEnter += (_, _) => card.Background = new SolidColorBrush(Color.FromArgb(62, 139, 92, 246));
+                    card.MouseLeave += (_, _) => card.Background = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+
+                    var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                    // Album art thumbnail (28x28 rounded)
+                    var artFrame = new Border
+                    {
+                        Width = 28,
+                        Height = 28,
+                        CornerRadius = new CornerRadius(6),
+                        Background = new SolidColorBrush(Color.FromArgb(60, 139, 92, 246)),
+                        Margin = new Thickness(0, 0, 8, 0),
+                        ClipToBounds = true
+                    };
+                    if (!string.IsNullOrWhiteSpace(rec.CoverUrl) && Uri.TryCreate(rec.CoverUrl, UriKind.Absolute, out var coverUri))
+                    {
+                        try
+                        {
+                            var img = new Image { Stretch = Stretch.UniformToFill };
+                            var bi = new BitmapImage();
+                            bi.BeginInit();
+                            bi.UriSource = coverUri;
+                            bi.DecodePixelWidth = 64;
+                            bi.CacheOption = BitmapCacheOption.OnLoad;
+                            bi.EndInit();
+                            img.Source = bi;
+                            artFrame.Child = img;
+                        }
+                        catch { artFrame.Child = new TextBlock { Text = "♫", Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }; }
+                    }
+                    else
+                    {
+                        artFrame.Child = new TextBlock { Text = "♫", Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                    }
+
+                    // 2-line Title + Artist clickable block -> opens YouTube
+                    var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, MaxWidth = 175, Margin = new Thickness(0, 0, 8, 0) };
+                    infoStack.Children.Add(new TextBlock
+                    {
+                        Text = rec.Title,
+                        Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    if (!string.IsNullOrWhiteSpace(rec.Artist))
+                    {
+                        infoStack.Children.Add(new TextBlock
+                        {
+                            Text = rec.Artist,
+                            Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                            FontSize = 10,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        });
+                    }
+                    infoStack.ToolTip = $"{rec.DisplayLabel}\nTıkla: YouTube'da aç";
+                    infoStack.MouseLeftButtonUp += (_, me) => { me.Handled = true; OpenExternalUrl(rec.YouTubeUrl); };
+                    artFrame.MouseLeftButtonUp += (_, me) => { me.Handled = true; OpenExternalUrl(rec.YouTubeUrl); };
+
+                    // Action buttons: Preview in Pulse (if available), YT, SP
+                    var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+                    if (!string.IsNullOrWhiteSpace(rec.PreviewUrl))
+                    {
+                        var pvBtn = new Button
+                        {
+                            Content = "▶",
+                            ToolTip = $"Pulse içinde 30 sn önizleme dinle: {rec.DisplayLabel}",
+                            Background = new SolidColorBrush(Color.FromArgb(85, 139, 92, 246)),
+                            Foreground = Brushes.White,
+                            BorderThickness = new Thickness(0),
+                            FontSize = 10,
+                            Padding = new Thickness(6, 2, 6, 2),
+                            Margin = new Thickness(0, 0, 4, 0),
+                            Cursor = Cursors.Hand
+                        };
+                        var pvUrl = rec.PreviewUrl;
+                        var pvTitle = $"{rec.DisplayLabel} (Önizleme)";
+                        pvBtn.Click += (_, _) => _ = OpenStreamUrlAsync(pvUrl, pvTitle, addToPlaylistIfMissing: false);
+                        btns.Children.Add(pvBtn);
+                    }
 
                     var ytBtn = new Button
                     {
                         Content = "YT",
-                        ToolTip = $"YouTube'da ara: {rec.DisplayLabel}",
-                        Background = new SolidColorBrush(Color.FromArgb(75, 239, 68, 68)),
-                        Foreground = new SolidColorBrush(Color.FromRgb(254, 202, 202)),
+                        ToolTip = $"YouTube'da aç: {rec.DisplayLabel}",
+                        Background = new SolidColorBrush(Color.FromArgb(95, 220, 38, 38)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(254, 226, 226)),
                         BorderThickness = new Thickness(0),
-                        FontSize = 9.5,
+                        FontSize = 10,
                         FontWeight = FontWeights.Bold,
-                        Padding = new Thickness(5, 1, 5, 1),
-                        Margin = new Thickness(0, 0, 3, 0),
+                        Padding = new Thickness(6, 2, 6, 2),
+                        Margin = new Thickness(0, 0, 4, 0),
                         Cursor = Cursors.Hand
                     };
-                    ytBtn.Click += (_, _) => OpenExternalUrl(rec.YouTubeUrl);
+                    var ytUrl = rec.YouTubeUrl;
+                    ytBtn.Click += (_, _) => OpenExternalUrl(ytUrl);
 
                     var spBtn = new Button
                     {
                         Content = "SP",
-                        ToolTip = $"Spotify'da ara: {rec.DisplayLabel}",
-                        Background = new SolidColorBrush(Color.FromArgb(75, 16, 185, 129)),
-                        Foreground = new SolidColorBrush(Color.FromRgb(167, 243, 208)),
+                        ToolTip = $"Spotify'da aç: {rec.DisplayLabel}",
+                        Background = new SolidColorBrush(Color.FromArgb(95, 16, 185, 129)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(209, 250, 229)),
                         BorderThickness = new Thickness(0),
-                        FontSize = 9.5,
+                        FontSize = 10,
                         FontWeight = FontWeights.Bold,
-                        Padding = new Thickness(5, 1, 5, 1),
+                        Padding = new Thickness(6, 2, 6, 2),
                         Cursor = Cursors.Hand
                     };
-                    spBtn.Click += (_, _) => OpenExternalUrl(rec.SpotifyUrl);
+                    var spUrl = rec.SpotifyUrl;
+                    spBtn.Click += (_, _) => OpenExternalUrl(spUrl);
 
-                    sp.Children.Add(titleBtn);
-                    sp.Children.Add(ytBtn);
-                    sp.Children.Add(spBtn);
-                    pill.Child = sp;
-                    MusicRecommendWrap.Children.Add(pill);
+                    btns.Children.Add(ytBtn);
+                    btns.Children.Add(spBtn);
+
+                    row.Children.Add(artFrame);
+                    row.Children.Add(infoStack);
+                    row.Children.Add(btns);
+                    card.Child = row;
+                    MusicRecommendWrap.Children.Add(card);
                 }
                 MusicRecommendBorder.Visibility = Visibility.Visible;
             });
@@ -1285,12 +1359,37 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(MusicTitleText.Text))
         {
             ShowOsd("✨ Benzer şarkılar aranıyor...");
-            _ = RefreshLiveSongRecommendationsAsync(MusicTitleText.Text, MusicArtistText.Text, force: true);
+            _ = RefreshLiveSongRecommendationsAsync(MusicTitleText.Text, MusicArtistText.Text, force: true, shuffle: false);
         }
+    }
+
+    private void MusicRecommendRefreshBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(MusicTitleText.Text))
+        {
+            ShowOsd("↻ Farklı benzer şarkılar getiriliyor...");
+            _ = RefreshLiveSongRecommendationsAsync(MusicTitleText.Text, MusicArtistText.Text, force: true, shuffle: true);
+        }
+    }
+
+    private void MusicRecommendCloseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
     }
 
     private static void OpenExternalUrl(string url)
     {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        try
+        {
+            var aetherExe = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AetherBrowser", "Aether.exe");
+            if (File.Exists(aetherExe))
+            {
+                Process.Start(new ProcessStartInfo(aetherExe, $"\"{url}\"") { UseShellExecute = false });
+                return;
+            }
+        }
+        catch { }
         try
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
@@ -3353,6 +3452,7 @@ public partial class MainWindow : Window
             {
                 MusicFullStage.Visibility = Visibility.Collapsed;
                 MusicQuickBar.Visibility = Visibility.Collapsed;
+        if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
                 MusicMiniCard.Visibility = Visibility.Visible;
 
                 if (_isSidebarMode)
@@ -3393,6 +3493,7 @@ public partial class MainWindow : Window
         {
             MusicMiniCard.Visibility = Visibility.Collapsed;
             MusicQuickBar.Visibility = Visibility.Collapsed;
+        if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
         }
 
         // 4. PlaylistDrawer layout: Docked full-width below Now Playing Card in Sidebar Mode, or clean floating overlay
@@ -3952,6 +4053,7 @@ public partial class MainWindow : Window
         MusicModeOverlay.Visibility = Visibility.Collapsed;
         MusicMiniCard.Visibility = Visibility.Collapsed;
         MusicQuickBar.Visibility = Visibility.Collapsed;
+        if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
         MusicQueueBadge.Visibility = Visibility.Collapsed;
         MediaInfoBadge.Visibility = Visibility.Collapsed;
         SetAlbumCoverBrush(null);
@@ -4825,6 +4927,7 @@ public partial class MainWindow : Window
         BottomBar.Visibility = Visibility.Collapsed;
         MusicMiniCard.Visibility = Visibility.Collapsed;
         MusicQuickBar.Visibility = Visibility.Collapsed;
+        if (MusicRecommendBorder != null) MusicRecommendBorder.Visibility = Visibility.Collapsed;
         PlaylistDrawer.Visibility = Visibility.Collapsed;
         HoverPreviewBorder.Visibility = Visibility.Collapsed;
         OsdBorder.Visibility = Visibility.Collapsed;

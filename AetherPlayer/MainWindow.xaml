@@ -155,18 +155,6 @@
                                        HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="700" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed"/>
                             <TextBlock x:Name="MusicLyricNext" Text="" FontSize="12.5" Foreground="#94A3B8"
                                        HorizontalAlignment="Center" TextAlignment="Center" MaxWidth="660" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
-                            <!-- Live Song Recommendations Strip (Real-Time Related Tracks -> YouTube / Spotify) -->
-                            <Border x:Name="MusicRecommendBorder" Visibility="Collapsed" Margin="0,14,0,0" Padding="10,7"
-                                    CornerRadius="12" Background="#B810101A" BorderBrush="#33C084FC" BorderThickness="1"
-                                    MaxWidth="720" HorizontalAlignment="Center">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,5">
-                                        <TextBlock x:Name="MusicRecommendHeader" Text="✨ Benzer Şarkı Önerileri (YouTube / Spotify)"
-                                                   FontSize="11" FontWeight="SemiBold" Foreground="#C084FC" VerticalAlignment="Center"/>
-                                    </DockPanel>
-                                    <WrapPanel x:Name="MusicRecommendWrap" HorizontalAlignment="Center"/>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
                     </Grid>
                 </Grid>
@@ -219,6 +207,30 @@
                             </WrapPanel>
                         </StackPanel>
                     </Grid>
+                </Border>
+
+                <!-- 2a-rec. Interactive Live Song Recommendations Panel (OUTSIDE MusicModeOverlay so clicks ALWAYS work!) -->
+                <Border x:Name="MusicRecommendBorder" Visibility="Collapsed" Panel.ZIndex="20"
+                        VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                        Margin="18,0,18,148" Padding="12,9"
+                        CornerRadius="14" Background="#E610101B" BorderBrush="#44C084FC" BorderThickness="1"
+                        MaxWidth="820">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.55" Color="#000000"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,7">
+                            <TextBlock x:Name="MusicRecommendHeader" Text="✨ Benzer Şarkı Önerileri"
+                                       FontSize="11.5" FontWeight="SemiBold" Foreground="#C084FC" VerticalAlignment="Center"/>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="MusicRecommendRefreshBtn" Content="↻ Farklı Öneriler" Style="{StaticResource PillBtn}"
+                                        Padding="8,2" FontSize="10.5" Margin="8,0,4,0" Click="MusicRecommendRefreshBtn_Click"/>
+                                <Button Content="✕" Style="{StaticResource PillBtn}"
+                                        Padding="7,2" FontSize="10.5" Click="MusicRecommendCloseBtn_Click"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <WrapPanel x:Name="MusicRecommendWrap" HorizontalAlignment="Center"/>
+                    </StackPanel>
                 </Border>
 
                 <!-- 2a. Interactive Quick Music Bar (shown only in spacious Full Music Mode, above BottomBar) -->

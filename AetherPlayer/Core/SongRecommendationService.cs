@@ -9,14 +9,17 @@ public sealed record SongRecommendation(
     string Title,
     string Artist,
     string YouTubeUrl,
-    string SpotifyUrl)
+    string SpotifyUrl,
+    string CoverUrl = "",
+    string PreviewUrl = "")
 {
     public string DisplayLabel => string.IsNullOrWhiteSpace(Artist) ? Title : $"{Artist} — {Title}";
 }
 
 /// <summary>
-/// Live real-time Song Recommendation Engine powered by Deezer Public API (related artists + top tracks)
+/// Live real-time Song Recommendation Engine powered by Deezer Public API (related artists + top tracks + album art + 30s preview)
 /// with iTunes Search API fallback (zero API keys required).
+/// Guarantees artist diversity and deduplication across remix/featuring variants.
 /// </summary>
 public static partial class SongRecommendationService
 {
@@ -31,20 +34,22 @@ public static partial class SongRecommendationService
     }
 
     public static async Task<List<SongRecommendation>> GetRecommendationsAsync(
-        string? rawTitle, string? rawArtist, CancellationToken ct = default)
+        string? rawTitle, string? rawArtist, bool shuffle = false, CancellationToken ct = default)
     {
         var (cleanTitle, cleanArtist) = ParseCleanTrackInfo(rawTitle, rawArtist);
         if (string.IsNullOrWhiteSpace(cleanTitle) && string.IsNullOrWhiteSpace(cleanArtist))
             return [];
 
         var cacheKey = $"{cleanArtist}|{cleanTitle}";
-        if (Cache.TryGetValue(cacheKey, out var cached))
-            return cached;
+        if (!shuffle && Cache.TryGetValue(cacheKey, out var cached) && cached.Count > 0)
+            return cached.Take(6).ToList();
 
-        var results = new List<SongRecommendation>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pool = new List<SongRecommendation>();
+        var seenSongs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var artistCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
         if (!string.IsNullOrWhiteSpace(cleanTitle))
-            seen.Add(NormalizeKey(cleanTitle));
+            seenSongs.Add(NormalizeSongKey(cleanTitle));
 
         // 1. Deezer Public API: find track -> get artist -> fetch related artists' top tracks
         try
@@ -63,8 +68,7 @@ public static partial class SongRecommendationService
 
             if (artistId > 0)
             {
-                // Fetch related artists
-                var relUrl = $"https://api.deezer.com/artist/{artistId}/related?limit=6";
+                var relUrl = $"https://api.deezer.com/artist/{artistId}/related?limit=12";
                 using var relDoc = JsonDocument.Parse(await Http.GetStringAsync(relUrl, ct));
                 var relatedIds = new List<long>();
                 if (relDoc.RootElement.TryGetProperty("data", out var relArr))
@@ -76,22 +80,40 @@ public static partial class SongRecommendationService
                     }
                 }
 
-                // Fetch top tracks from up to 4 related artists
-                foreach (var relId in relatedIds.Take(4))
+                if (shuffle && relatedIds.Count > 1)
                 {
-                    if (ct.IsCancellationRequested || results.Count >= 5) break;
+                    var rng = Random.Shared;
+                    for (int i = relatedIds.Count - 1; i > 0; i--)
+                    {
+                        int j = rng.Next(i + 1);
+                        (relatedIds[i], relatedIds[j]) = (relatedIds[j], relatedIds[i]);
+                    }
+                }
+
+                // Fetch 1-2 top tracks from up to 6 distinct related artists (max 1 per artist for variety!)
+                foreach (var relId in relatedIds.Take(7))
+                {
+                    if (ct.IsCancellationRequested || pool.Count >= 6) break;
                     try
                     {
-                        var topUrl = $"https://api.deezer.com/artist/{relId}/top?limit=3";
+                        var topUrl = $"https://api.deezer.com/artist/{relId}/top?limit=5";
                         using var topDoc = JsonDocument.Parse(await Http.GetStringAsync(topUrl, ct));
                         if (!topDoc.RootElement.TryGetProperty("data", out var topArr)) continue;
-                        foreach (var tr in topArr.EnumerateArray())
+                        var candidates = topArr.EnumerateArray().ToList();
+                        if (shuffle && candidates.Count > 1)
+                            candidates = candidates.OrderBy(_ => Random.Shared.Next()).ToList();
+
+                        foreach (var tr in candidates)
                         {
                             var tTitle = tr.TryGetProperty("title_short", out var ts) ? ts.GetString()
                                 : (tr.TryGetProperty("title", out var tt) ? tt.GetString() : null);
                             var tArtist = tr.TryGetProperty("artist", out var ta) && ta.TryGetProperty("name", out var tn)
                                 ? tn.GetString() : "";
-                            if (TryAdd(results, seen, tTitle, tArtist) && results.Count >= 5)
+                            var cover = tr.TryGetProperty("album", out var al) && al.TryGetProperty("cover_medium", out var cm)
+                                ? (cm.GetString() ?? "") : "";
+                            var preview = tr.TryGetProperty("preview", out var pv) ? (pv.GetString() ?? "") : "";
+
+                            if (TryAdd(pool, seenSongs, artistCounts, tTitle, tArtist, cover, preview, maxPerArtist: 1))
                                 break;
                         }
                     }
@@ -99,11 +121,11 @@ public static partial class SongRecommendationService
                 }
 
                 // Top up with same artist's other popular tracks if fewer than 4 related found
-                if (results.Count < 4)
+                if (pool.Count < 4)
                 {
                     try
                     {
-                        var selfTopUrl = $"https://api.deezer.com/artist/{artistId}/top?limit=8";
+                        var selfTopUrl = $"https://api.deezer.com/artist/{artistId}/top?limit=10";
                         using var selfDoc = JsonDocument.Parse(await Http.GetStringAsync(selfTopUrl, ct));
                         if (selfDoc.RootElement.TryGetProperty("data", out var selfArr))
                         {
@@ -113,7 +135,11 @@ public static partial class SongRecommendationService
                                     : (tr.TryGetProperty("title", out var tt) ? tt.GetString() : null);
                                 var tArtist = tr.TryGetProperty("artist", out var ta) && ta.TryGetProperty("name", out var tn)
                                     ? tn.GetString() : cleanArtist;
-                                if (TryAdd(results, seen, tTitle, tArtist) && results.Count >= 5)
+                                var cover = tr.TryGetProperty("album", out var al) && al.TryGetProperty("cover_medium", out var cm)
+                                    ? (cm.GetString() ?? "") : "";
+                                var preview = tr.TryGetProperty("preview", out var pv) ? (pv.GetString() ?? "") : "";
+
+                                if (TryAdd(pool, seenSongs, artistCounts, tTitle, tArtist, cover, preview, maxPerArtist: 2) && pool.Count >= 6)
                                     break;
                             }
                         }
@@ -125,20 +151,26 @@ public static partial class SongRecommendationService
         catch { }
 
         // 2. iTunes Search API fallback if Deezer yielded too few
-        if (results.Count < 3 && !ct.IsCancellationRequested)
+        if (pool.Count < 4 && !ct.IsCancellationRequested)
         {
             try
             {
                 var term = !string.IsNullOrWhiteSpace(cleanArtist) ? cleanArtist : cleanTitle;
-                var itunesUrl = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(term)}&media=music&entity=song&limit=10";
+                var itunesUrl = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(term)}&media=music&entity=song&limit=15";
                 using var doc = JsonDocument.Parse(await Http.GetStringAsync(itunesUrl, ct));
                 if (doc.RootElement.TryGetProperty("results", out var arr))
                 {
-                    foreach (var item in arr.EnumerateArray())
+                    var items = arr.EnumerateArray().ToList();
+                    if (shuffle && items.Count > 1)
+                        items = items.OrderBy(_ => Random.Shared.Next()).ToList();
+
+                    foreach (var item in items)
                     {
                         var tTitle = item.TryGetProperty("trackName", out var tn) ? tn.GetString() : null;
                         var tArtist = item.TryGetProperty("artistName", out var an) ? an.GetString() : null;
-                        if (TryAdd(results, seen, tTitle, tArtist) && results.Count >= 5)
+                        var cover = item.TryGetProperty("artworkUrl100", out var aw) ? (aw.GetString() ?? "") : "";
+                        var preview = item.TryGetProperty("previewUrl", out var pv) ? (pv.GetString() ?? "") : "";
+                        if (TryAdd(pool, seenSongs, artistCounts, tTitle, tArtist, cover, preview, maxPerArtist: 1) && pool.Count >= 6)
                             break;
                     }
                 }
@@ -146,24 +178,40 @@ public static partial class SongRecommendationService
             catch { }
         }
 
-        if (results.Count > 0)
-            Cache[cacheKey] = results;
+        if (pool.Count > 0 && !shuffle)
+            Cache[cacheKey] = pool;
 
-        return results;
+        return pool.Take(6).ToList();
     }
 
-    private static bool TryAdd(List<SongRecommendation> list, HashSet<string> seen, string? title, string? artist)
+    private static bool TryAdd(
+        List<SongRecommendation> list,
+        HashSet<string> seenSongs,
+        Dictionary<string, int> artistCounts,
+        string? title,
+        string? artist,
+        string coverUrl,
+        string previewUrl,
+        int maxPerArtist)
     {
         if (string.IsNullOrWhiteSpace(title)) return false;
         var t = title.Trim();
         var a = (artist ?? "").Trim();
-        var key = NormalizeKey(t);
-        if (string.IsNullOrEmpty(key) || !seen.Add(key)) return false;
+
+        var songKey = NormalizeSongKey(t);
+        if (string.IsNullOrEmpty(songKey) || !seenSongs.Add(songKey)) return false;
+
+        if (!string.IsNullOrWhiteSpace(a))
+        {
+            artistCounts.TryGetValue(a, out int cur);
+            if (cur >= maxPerArtist) return false;
+            artistCounts[a] = cur + 1;
+        }
 
         var fullQuery = string.IsNullOrWhiteSpace(a) ? t : $"{a} - {t}";
         var yt = $"https://www.youtube.com/results?search_query={Uri.EscapeDataString(fullQuery)}";
         var sp = $"https://open.spotify.com/search/{Uri.EscapeDataString(fullQuery)}";
-        list.Add(new SongRecommendation(t, a, yt, sp));
+        list.Add(new SongRecommendation(t, a, yt, sp, coverUrl, previewUrl));
         return true;
     }
 
@@ -172,7 +220,6 @@ public static partial class SongRecommendationService
         var title = (rawTitle ?? "").Trim();
         var artist = (rawArtist ?? "").Trim();
 
-        // Strip common filename noise like "03. ", "(MP3_160K)", "[Official Video]", underscores
         title = TrackPrefixRx().Replace(title, "");
         title = NoiseTagRx().Replace(title, "");
         title = title.Replace('_', ' ').Trim();
@@ -193,14 +240,25 @@ public static partial class SongRecommendationService
         return (title, artist);
     }
 
-    private static string NormalizeKey(string s) =>
-        NonAlnumRx().Replace(s.ToLowerInvariant(), "");
+    // Strips parenthetical/bracketed suffixes like (feat. X), (Remix), (Radio Edit) before deduplicating
+    private static string NormalizeSongKey(string s)
+    {
+        var stripped = ParenSuffixRx().Replace(s, "");
+        stripped = DashVersionRx().Replace(stripped, "");
+        return NonAlnumRx().Replace(stripped.ToLowerInvariant(), "");
+    }
 
     [GeneratedRegex(@"^\s*\d{1,3}[\.\-\s]+", RegexOptions.Compiled)]
     private static partial Regex TrackPrefixRx();
 
     [GeneratedRegex(@"\s*[\(\[](mp3[_\-\s]?\d+k?|flac|wav|official\s*(music\s*)?(video|audio|mv|lyric\s*video)|hd|4k|lyrics?|audio)[\)\]]", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex NoiseTagRx();
+
+    [GeneratedRegex(@"\s*[\(\[][^\)\]]*[\)\]]", RegexOptions.Compiled)]
+    private static partial Regex ParenSuffixRx();
+
+    [GeneratedRegex(@"\s*-\s*(remaster(ed)?|remix|radio\s*edit|acoustic|live|single\s*version|instrumental).*$", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex DashVersionRx();
 
     [GeneratedRegex(@"\s{2,}", RegexOptions.Compiled)]
     private static partial Regex MultiSpaceRx();

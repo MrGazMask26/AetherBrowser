@@ -167,6 +167,9 @@ public class BookReaderV2Window : Window
     private Button? _imageBorderBtn;
     private Button? _showStatsBtn;
     private Border? _readingRulerBar;
+    private Border? _typoPreviewCard;
+    private TextBlock? _typoPreviewText;
+    private TextBlock? _typoPreviewNote;
     private WrapPanel? _shelfFilterPillsPanel;
     private TextBlock? _accentHeaderTb;
     private Button? _welcomeOpenFileBtn;
@@ -975,30 +978,31 @@ public class BookReaderV2Window : Window
         };
         Deactivated += (_, _) => HideLensZoom();
 
-        // Translucent Reading Ruler (Okuma Cetveli) for Novel/EPUB focus tracking
+        // Translucent Reading Ruler (Okuma Cetveli) — works on ALL open books (EPUB/TXT/MD/FB2/PDF/Manga)!
         _readingRulerBar = new Border
         {
-            Height = 34,
+            Height = 38,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed,
-            BorderThickness = new Thickness(0, 1, 0, 1)
+            BorderThickness = new Thickness(0, 1.5, 0, 1.5)
         };
         _readingRulerBar.SetResourceReference(Border.BackgroundProperty, "FolioAccentSoft");
         _readingRulerBar.SetResourceReference(Border.BorderBrushProperty, "FolioAccent");
-        _readingRulerBar.Opacity = 0.35;
+        _readingRulerBar.Opacity = 0.92;
+        Panel.SetZIndex(_readingRulerBar, 60);
         _viewportHost.Children.Add(_readingRulerBar);
         _viewportHost.PreviewMouseMove += (_, me) =>
         {
             if (_readingRulerBar == null) return;
-            if (!_store.ReadingRulerEnabled || _session?.IsNovel != true || _welcomeDropZone.Visibility == Visibility.Visible)
+            if (!_store.ReadingRulerEnabled || _session == null || _welcomeDropZone.Visibility == Visibility.Visible)
             {
                 if (_readingRulerBar.Visibility != Visibility.Collapsed) _readingRulerBar.Visibility = Visibility.Collapsed;
                 return;
             }
             var pt = me.GetPosition(_viewportHost);
-            _readingRulerBar.Margin = new Thickness(0, Math.Max(0, pt.Y - 17), 0, 0);
+            _readingRulerBar.Margin = new Thickness(0, Math.Max(0, pt.Y - 19), 0, 0);
             if (_readingRulerBar.Visibility != Visibility.Visible) _readingRulerBar.Visibility = Visibility.Visible;
         };
 
@@ -2303,13 +2307,13 @@ public class BookReaderV2Window : Window
             {
                 p.Inlines.Add(new Run(trimmed) { Foreground = MakeBrush("#8E857B") });
             }
-            else if (savedHighlights is { Count: > 0 })
+            else if (savedHighlights is { Count: > 0 } && savedHighlights.Any(h => !string.IsNullOrEmpty(h.Text) && trimmed.Contains(h.Text, StringComparison.OrdinalIgnoreCase)))
             {
                 AppendParagraphWithHighlights(p, trimmed, savedHighlights, hlBgBrush);
             }
             else if (_store.BionicReadingEnabled)
             {
-                AppendBionicRuns(p, trimmed);
+                AppendBionicRuns(p, trimmed, fgBrush);
             }
             else
             {
@@ -2514,8 +2518,16 @@ public class BookReaderV2Window : Window
         return dlg.ShowDialog() == true ? tb.Text.Trim() : null;
     }
 
-    private static void AppendBionicRuns(Paragraph p, string text)
+    private static void AppendBionicRuns(Paragraph p, string text, Brush? baseFg = null)
     {
+        Brush? tailBrush = null;
+        if (baseFg is SolidColorBrush scb)
+        {
+            var c = scb.Color;
+            var faded = new SolidColorBrush(Color.FromArgb((byte)Math.Round(c.A * 0.72), c.R, c.G, c.B));
+            faded.Freeze();
+            tailBrush = faded;
+        }
         int i = 0;
         while (i < text.Length)
         {
@@ -2530,10 +2542,14 @@ public class BookReaderV2Window : Window
                 int s = i;
                 while (i < text.Length && !char.IsWhiteSpace(text[i])) i++;
                 var word = text[s..i];
-                int boldLen = word.Length <= 2 ? 1 : (int)Math.Ceiling(word.Length * 0.42);
+                int boldLen = word.Length <= 2 ? 1 : Math.Max(2, (int)Math.Ceiling(word.Length * 0.45));
                 p.Inlines.Add(new Run(word[..boldLen]) { FontWeight = FontWeights.Bold });
                 if (boldLen < word.Length)
-                    p.Inlines.Add(new Run(word[boldLen..]));
+                {
+                    var tailRun = new Run(word[boldLen..]) { FontWeight = FontWeights.Normal };
+                    if (tailBrush != null) tailRun.Foreground = tailBrush;
+                    p.Inlines.Add(tailRun);
+                }
             }
         }
     }
@@ -4661,6 +4677,71 @@ public class BookReaderV2Window : Window
         // 5. Auto-Scroll
         _autoScrollBtn.Content = _autoScrolling ? $"Durdur ({_autoScrollSpeed:0.0}x)" : "Oto-Kaydır (A)";
         SetPillActive(_autoScrollBtn, _autoScrolling);
+
+        UpdateTypographyPreview();
+    }
+
+    private void UpdateTypographyPreview()
+    {
+        if (_typoPreviewCard == null || _typoPreviewText == null || _typoPreviewNote == null) return;
+        var (bg, _, _, border, fg, muted, _) = GetReaderThemePalette();
+        _typoPreviewCard.Background = MakeBrush(bg);
+        _typoPreviewCard.BorderBrush = MakeBrush(border);
+
+        var ff = new FontFamily(string.IsNullOrWhiteSpace(_store.NovelFontFamily) ? "Georgia" : _store.NovelFontFamily);
+        double pt = Math.Clamp(_store.NovelFontSize <= 0 ? 17.5 : _store.NovelFontSize, 12, 22);
+        double previewSize = Math.Clamp(pt * 0.76, 10.5, 16.5);
+        double lh = Math.Clamp(_store.NovelLineHeight <= 0 ? 1.72 : _store.NovelLineHeight, 1.3, 2.2);
+        var wt = string.Equals(_store.NovelFontWeight, "medium", StringComparison.OrdinalIgnoreCase) ? FontWeights.Medium : FontWeights.Normal;
+        var fgBrush = MakeBrush(fg);
+
+        _typoPreviewText.FontFamily = ff;
+        _typoPreviewText.FontSize = previewSize;
+        _typoPreviewText.FontWeight = wt;
+        _typoPreviewText.Foreground = fgBrush;
+        _typoPreviewText.LineHeight = previewSize * lh;
+        _typoPreviewText.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        _typoPreviewText.TextAlignment = _store.NovelJustify ? TextAlignment.Justify : TextAlignment.Left;
+
+        const string sample = "Aether Folio, okuma deneyimini gözlerini yormadan kişiselleştirmeni sağlar.";
+        var prefix = _store.NovelFirstLineIndent ? "      " : "";
+        _typoPreviewText.Inlines.Clear();
+        if (_store.BionicReadingEnabled)
+        {
+            if (!string.IsNullOrEmpty(prefix)) _typoPreviewText.Inlines.Add(new Run(prefix));
+            var c = ((SolidColorBrush)fgBrush).Color;
+            var faded = new SolidColorBrush(Color.FromArgb((byte)Math.Round(c.A * 0.70), c.R, c.G, c.B));
+            faded.Freeze();
+            foreach (var part in sample.Split(' '))
+            {
+                int bLen = part.Length <= 2 ? 1 : Math.Max(2, (int)Math.Ceiling(part.Length * 0.45));
+                _typoPreviewText.Inlines.Add(new Run(part[..bLen]) { FontWeight = FontWeights.Bold });
+                if (bLen < part.Length)
+                    _typoPreviewText.Inlines.Add(new Run(part[bLen..] + " ") { FontWeight = FontWeights.Normal, Foreground = faded });
+                else
+                    _typoPreviewText.Inlines.Add(new Run(" "));
+            }
+        }
+        else
+        {
+            _typoPreviewText.Inlines.Add(new Run(prefix + sample));
+        }
+
+        if (_session == null)
+        {
+            _typoPreviewNote.Text = "Canlı önizleme — EPUB / TXT / MD / FB2 kitap açtığında otomatik uygulanır";
+            _typoPreviewNote.Foreground = MakeBrush(muted);
+        }
+        else if (_session.IsNovel)
+        {
+            _typoPreviewNote.Text = "✓ Açık metin kitabına anlık uygulanıyor";
+            _typoPreviewNote.Foreground = MakeBrush("#34D399");
+        }
+        else
+        {
+            _typoPreviewNote.Text = "ℹ PDF / Manga sabit sayfa görüntüsüdür — tipografi EPUB/TXT/MD/FB2 kitaplarda uygulanır (Okuma Cetveli tüm kitaplarda çalışır)";
+            _typoPreviewNote.Foreground = MakeBrush("#FBBF24");
+        }
     }
 
     private void AdjustNovelFontSize(double delta)
@@ -4940,9 +5021,25 @@ public class BookReaderV2Window : Window
         tabAppearance.Children.Add(_showStatsBtn);
 
         // ══════════════════════════════════════════════════
-        // TAB 2: TİPOGRAFİ (8 Fonts, Size, LineHeight, ParaSpacing, Width, Padding, Weight/Justify/Indent)
+        // TAB 2: TİPOGRAFİ (Canlı Önizleme + 8 Fonts, Size, LineHeight, ParaSpacing, Width, Padding, Weight/Justify/Indent)
         // ══════════════════════════════════════════════════
         var tabTypography = new StackPanel { Visibility = Visibility.Collapsed };
+
+        _typoPreviewText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        _typoPreviewNote = new TextBlock { FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
+        var previewInner = new StackPanel();
+        previewInner.Children.Add(_typoPreviewText);
+        previewInner.Children.Add(_typoPreviewNote);
+        _typoPreviewCard = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = previewInner
+        };
+        tabTypography.Children.Add(_typoPreviewCard);
+
         tabTypography.Children.Add(SecHdr("YAZI TİPİ (8 FONT)"));
         var fontRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
         string[] fonts = ["Georgia", "Cambria", "Palatino Linotype", "Book Antiqua", "Garamond", "Segoe UI", "Calibri", "Consolas"];
@@ -5093,15 +5190,27 @@ public class BookReaderV2Window : Window
             SyncAaStudioVisualStates();
             ReRenderNovelPreservingScroll();
         };
-        _readingRulerBtn = MakeEditorialBtn("Okuma Cetveli: Kapalı", "İmleci takip eden odak okuma şeridi");
+        _readingRulerBtn = MakeEditorialBtn("Okuma Cetveli: Kapalı", "İmleci takip eden odak okuma şeridi (Tüm kitaplarda çalışır)");
         _readingRulerBtn.Margin = new Thickness(0, 0, 5, 5);
         _readingRulerBtn.Click += (_, _) =>
         {
             _store.ReadingRulerEnabled = !_store.ReadingRulerEnabled;
-            if (!_store.ReadingRulerEnabled && _readingRulerBar != null)
-                _readingRulerBar.Visibility = Visibility.Collapsed;
+            if (_readingRulerBar != null)
+            {
+                if (_store.ReadingRulerEnabled && _session != null && _welcomeDropZone.Visibility != Visibility.Visible)
+                {
+                    double midY = Math.Max(40, (_viewportHost.ActualHeight / 2.0) - 19);
+                    _readingRulerBar.Margin = new Thickness(0, midY, 0, 0);
+                    _readingRulerBar.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _readingRulerBar.Visibility = Visibility.Collapsed;
+                }
+            }
             BookReaderEngine.SaveStore(_store);
             SyncAaStudioVisualStates();
+            ShowZenToast(_store.ReadingRulerEnabled ? "Okuma Cetveli: Açık (imleci takip eder)" : "Okuma Cetveli: Kapalı");
         };
         _bionicBtn = MakeEditorialBtn("Bionic Okuma: Kapalı", "Hızlı okuma için kelimelerin ilk harflerini kalınlaştır");
         _bionicBtn.Margin = new Thickness(0, 0, 5, 5);
