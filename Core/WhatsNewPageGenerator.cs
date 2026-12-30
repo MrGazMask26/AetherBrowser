@@ -24,11 +24,28 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.38.9";
+    public const string CurrentReleaseId = "2.38.11";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.38.9", "2026-12-30", "Aether Ekosistem v2.38.9 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        new("2.38.11", "2026-12-30", "Aether Ekosistem v2.38.11 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        [
+            "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak çözümlenip yüksek kalite MP3 olarak indirilir.",
+            "Aether Pulse v1.4.8: Canlı radyo, podcast ve URL/yayın çözümleyici geliştirildi.",
+            "Kurulum (Setup) & Uninstaller güncellendi: bileşen bazlı canlı indirme ve tam kaldırma desteği.",
+            "Aether Pulse Mobile v1.0.0 Android APK güncellemesi.",
+            "Aether Pulse Desktop v1.4.9 iyileştirmeleri (1 dosya güncellendi).",
+            "Aether Pulse Desktop v1.4.13 iyileştirmeleri (1 dosya güncellendi)."
+        ]),
+        new("2.38.10", "2026-12-30", "Aether Ekosistem v2.38.10 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak çözümlenip yüksek kalite MP3 olarak indirilir.",
+            "Aether Pulse v1.4.8: Canlı radyo, podcast ve URL/yayın çözümleyici geliştirildi.",
+            "Kurulum (Setup) & Uninstaller güncellendi: bileşen bazlı canlı indirme ve tam kaldırma desteği.",
+            "Aether Pulse Mobile v1.0.0 Android APK güncellemesi.",
+            "Aether Pulse Desktop v1.4.9 iyileştirmeleri (1 dosya güncellendi)."
+        ]),
+        new("2.38.9", "2026-12-30", "Aether Ekosistem v2.38.9 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
         [
             "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak çözümlenip yüksek kalite MP3 olarak indirilir.",
             "Aether Pulse v1.4.8: Canlı radyo, podcast ve URL/yayın çözümleyici geliştirildi.",
@@ -666,6 +683,8 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.38.11", "2026-12-30 23:30", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
+        new("2.38.10", "2026-12-30 23:17", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
         new("2.38.9", "2026-12-30 23:11", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
         new("2.38.8", "2026-12-30 23:04", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
         new("2.38.7", "2026-12-30 22:53", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),

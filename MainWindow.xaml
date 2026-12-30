@@ -519,8 +519,8 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Standalone Media Tools Status Bar (yt-dlp + FFmpeg auto-bootstrap) -->
-                    <Border DockPanel.Dock="Top" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="8,5" Margin="0,0,0,6">
+                    <!-- Standalone Media Tools Status Bar (auto-hides when yt-dlp & FFmpeg are ready) -->
+                    <Border x:Name="MediaToolsBanner" DockPanel.Dock="Top" Visibility="Collapsed" Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="8,5" Margin="0,0,0,6">
                         <DockPanel>
                             <Button x:Name="MediaToolsInstallBtn" DockPanel.Dock="Right" Content="↓ Araçları Kur" Style="{StaticResource PillButton}" Padding="8,2" FontSize="10.5" Click="InstallMediaTools_Click"
                                     ToolTip="yt-dlp ve FFmpeg araçlarını otomatik indir veya güncelle"/>

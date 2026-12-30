@@ -6591,6 +6591,7 @@ public partial class MainWindow : Window
     private void MediaPanelBtn_Click(object sender, RoutedEventArgs e)
     {
         MediaCenterPane.Visibility = MediaCenterPane.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        if (MediaCenterPane.Visibility == Visibility.Visible) RefreshMediaToolsStatusUi();
         ActiveTab?.SyncViewportBounds();
     }
 
@@ -6639,6 +6640,8 @@ public partial class MainWindow : Window
     {
         if (MediaToolsStatusLbl == null || MediaToolsInstallBtn == null) return;
         var st = MediaToolsManager.GetStatus();
+        if (MediaToolsBanner != null)
+            MediaToolsBanner.Visibility = st.AllReady ? Visibility.Collapsed : Visibility.Visible;
         MediaToolsStatusLbl.Text = st.Summary;
         MediaToolsStatusLbl.Foreground = new SolidColorBrush(st.AllReady ? Color.FromRgb(52, 211, 153) : Color.FromRgb(251, 191, 36));
         MediaToolsInstallBtn.Content = st.AllReady ? "↻ Güncelle" : "↓ Araçları Kur";
