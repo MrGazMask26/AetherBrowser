@@ -414,61 +414,115 @@ public sealed class IdmHlsDownloader
     }
 
     // ------------------------------------------------------------------ run
+    private sealed record AudioTrackDownload(HlsRendition Rendition, HlsMedia Media, string FilePath, bool IsFmp4, string IsoLang, string Title);
+
+    private HlsMaster? TryRecoverCachedMaster(string fallbackBaseUrl)
+    {
+        if (_ctx.CachedPlaylists == null || _ctx.CachedPlaylists.Count == 0) return null;
+        string baseUrl = _ctx.CachedPlaylists.TryGetValue("__decrypted_base__", out var b) && !string.IsNullOrWhiteSpace(b)
+            ? b : fallbackBaseUrl;
+        if (_ctx.CachedPlaylists.TryGetValue("__decrypted_master__", out var dm) && !string.IsNullOrWhiteSpace(dm))
+        {
+            var m = ParseMaster(dm, baseUrl);
+            if (m != null && (m.Renditions.Count > 0 || m.Variants.Count > 0)) return m;
+        }
+        foreach (var kv in _ctx.CachedPlaylists)
+        {
+            if (kv.Key.StartsWith("__", StringComparison.Ordinal)) continue;
+            if (string.IsNullOrWhiteSpace(kv.Value)) continue;
+            if (kv.Value.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase) ||
+                kv.Value.Contains("#EXT-X-MEDIA:", StringComparison.OrdinalIgnoreCase))
+            {
+                var m = ParseMaster(kv.Value, kv.Key.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? kv.Key : baseUrl);
+                if (m != null && (m.Renditions.Count > 0 || m.Variants.Count > 0)) return m;
+            }
+        }
+        return null;
+    }
+
     public async Task<IdmHlsResult> RunAsync(CancellationToken ct)
     {
         _phase = "playlist";
         Report(true);
         var (master, media0, finalUrl) = await LoadPlaylistAsync(_ctx, _ctx.Url, ct);
 
+        // If user clicked a sub-playlist URL, recover cached master playlist so ALL AUDIO & SUBTITLES renditions are still discovered!
+        var effectiveMaster = master ?? TryRecoverCachedMaster(finalUrl);
+
         string videoUrl = finalUrl;
-        string? audioUrl = null;
+        var audioRenditions = new List<HlsRendition>();
         HlsMedia? videoMedia = media0;
+        string? preferredAudioGroup = null;
+
         if (master != null)
         {
             var v = PickVariant(master, _opt.TargetHeight) ?? throw new IdmNotSupportedException("HLS listesinde oynatılabilir kalite bulunamadı.");
             videoUrl = v.Url;
-            if (!string.IsNullOrEmpty(v.AudioGroup))
-            {
-                var aud = master.Renditions
-                    .Where(r => r.Type.Equals("AUDIO", StringComparison.OrdinalIgnoreCase) && r.GroupId == v.AudioGroup && !string.IsNullOrEmpty(r.Uri))
-                    .OrderByDescending(r => r.IsDefault).FirstOrDefault();
-                audioUrl = aud?.Uri;
-            }
+            preferredAudioGroup = v.AudioGroup;
             var (_, vm, vfinal) = await LoadPlaylistAsync(_ctx, videoUrl, ct, allowDecryptedFallback: true, preferMaster: false);
             videoMedia = vm ?? throw new IdmNotSupportedException("İç içe master listesi desteklenmiyor.");
             videoUrl = vfinal;
         }
+
+        // Collect ALL distinct AUDIO renditions (Turkish/English/Japanese/Dub/Original — never drop extra audio tracks!)
+        if (effectiveMaster != null)
+        {
+            var allAuds = effectiveMaster.Renditions
+                .Where(r => r.Type.Equals("AUDIO", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(r.Uri))
+                .ToList();
+
+            var seenAudUris = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var orderedAuds = allAuds
+                .OrderByDescending(r => !string.IsNullOrEmpty(preferredAudioGroup) && r.GroupId == preferredAudioGroup)
+                .ThenByDescending(r => r.IsDefault)
+                .ThenBy(r =>
+                {
+                    var l = IdmSubtitleHelper.NormalizeShortLang(!string.IsNullOrWhiteSpace(r.Language) ? r.Language : IdmSubtitleHelper.InferLangFromText(r.Name + " " + r.Uri));
+                    return l switch { "tr" => 0, "en" => 1, "ja" => 2, _ => 10 };
+                })
+                .ToList();
+
+            foreach (var r in orderedAuds)
+            {
+                if (!string.IsNullOrEmpty(r.Uri) && seenAudUris.Add(r.Uri) && audioRenditions.Count < 12)
+                    audioRenditions.Add(r);
+            }
+        }
+
         if (videoMedia == null || videoMedia.Segments.Count == 0)
             throw new IdmNotSupportedException("HLS listesinde segment yok.");
         if (!videoMedia.EndList)
             throw new IdmNotSupportedException("Canlı yayın (ENDLIST yok) — canlı kayıt motoru kullanılacak.");
 
-        HlsMedia? audioMedia = null;
-        if (audioUrl != null)
+        // Load ALL distinct audio track playlists
+        var audioMedias = new List<(HlsRendition Rendition, HlsMedia Media)>();
+        var seenFirstAudioSeg = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var audRend in audioRenditions)
         {
             try
             {
-                var (_, am, _) = await LoadPlaylistAsync(_ctx, audioUrl, ct, allowDecryptedFallback: false);
-                audioMedia = am;
-                if (audioMedia != null && !audioMedia.EndList) audioMedia = null;
-                // Guard against duplicate track (e.g. audioUrl resolved to the exact same segments as videoMedia)
-                if (audioMedia != null && audioMedia.Segments.Count > 0 && videoMedia.Segments.Count > 0 &&
-                    string.Equals(audioMedia.Segments[0].Url, videoMedia.Segments[0].Url, StringComparison.OrdinalIgnoreCase))
-                    audioMedia = null;
+                if (string.IsNullOrEmpty(audRend.Uri)) continue;
+                var (_, am, _) = await LoadPlaylistAsync(_ctx, audRend.Uri, ct, allowDecryptedFallback: false);
+                if (am == null || !am.EndList || am.Segments.Count == 0) continue;
+                // Guard against duplicate track pointing to the exact same segments as video or another audio track
+                if (videoMedia.Segments.Count > 0 &&
+                    string.Equals(am.Segments[0].Url, videoMedia.Segments[0].Url, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!seenFirstAudioSeg.Add(am.Segments[0].Url)) continue;
+                audioMedias.Add((audRend, am));
             }
-            catch
-            {
-                audioMedia = null;
-            }
+            catch { /* Continue loading remaining audio tracks if one rendition fails */ }
         }
 
-        foreach (var m in new[] { videoMedia, audioMedia })
-            if (m != null && m.Segments.Any(s => s.Key != null && s.Key.Method != "AES-128"))
-                throw new IdmNotSupportedException("Bu akış SAMPLE-AES/DRM ile şifreli.");
+        if (videoMedia.Segments.Any(s => s.Key != null && s.Key.Method != "AES-128"))
+            throw new IdmNotSupportedException("Bu akış SAMPLE-AES/DRM ile şifreli.");
+        foreach (var (_, am) in audioMedias)
+            if (am.Segments.Any(s => s.Key != null && s.Key.Method != "AES-128"))
+                throw new IdmNotSupportedException("Bu ses akışı SAMPLE-AES/DRM ile şifreli.");
 
         var tmp = TempDir(_destBase);
         Directory.CreateDirectory(tmp);
-        _segTotal = videoMedia.Segments.Count + (audioMedia?.Segments.Count ?? 0);
+        _segTotal = videoMedia.Segments.Count + audioMedias.Sum(x => x.Media.Segments.Count);
         _segDone = 0; _bytes = 0;
 
         _phase = "download";
@@ -476,20 +530,33 @@ public sealed class IdmHlsDownloader
         var vFile = Path.Combine(tmp, "video" + (fmp4 ? ".mp4" : ".ts"));
         await DownloadTrackAsync(videoMedia, Path.Combine(tmp, "v"), vFile, ct);
 
-        string? aFile = null;
-        bool afmp4 = false;
-        if (audioMedia != null && audioMedia.Segments.Count > 0)
+        var downloadedAudios = new List<AudioTrackDownload>();
+        for (int ai = 0; ai < audioMedias.Count; ai++)
         {
-            afmp4 = audioMedia.MapUrl != null || LooksFmp4(audioMedia.Segments[0].Url);
-            aFile = Path.Combine(tmp, "audio" + (afmp4 ? ".m4a" : ".ts"));
-            await DownloadTrackAsync(audioMedia, Path.Combine(tmp, "a"), aFile, ct);
+            var (rend, am) = audioMedias[ai];
+            bool aFmp4 = am.MapUrl != null || LooksFmp4(am.Segments[0].Url);
+            var aPath = Path.Combine(tmp, $"audio_{ai}" + (aFmp4 ? ".m4a" : ".ts"));
+            try
+            {
+                await DownloadTrackAsync(am, Path.Combine(tmp, $"a_{ai}"), aPath, ct);
+                if (File.Exists(aPath) && new FileInfo(aPath).Length > 0)
+                {
+                    var shortLang = IdmSubtitleHelper.NormalizeShortLang(rend.Language);
+                    if (string.IsNullOrEmpty(shortLang)) shortLang = IdmSubtitleHelper.InferLangFromText(rend.Name + " " + rend.Uri);
+                    var iso = IdmSubtitleHelper.ToIso639_2(shortLang);
+                    var lbl = !string.IsNullOrWhiteSpace(rend.Name) ? IdmSubtitleHelper.CleanMeta(rend.Name)
+                        : (!string.IsNullOrEmpty(shortLang) ? IdmSubtitleHelper.LangDisplayName(shortLang) : $"Ses {ai + 1}");
+                    downloadedAudios.Add(new AudioTrackDownload(rend, am, aPath, aFmp4, iso, lbl));
+                }
+            }
+            catch { /* Keep other downloaded audio tracks even if one fails */ }
         }
 
-        // Download HLS SUBTITLES renditions & page/iframe captured external subtitles (.vtt / .srt / .ass)
+        // Download ALL HLS SUBTITLES renditions (from master or recovered cached master) & ALL page/iframe captured subtitles
         List<DownloadedSubtitle> subtitles = [];
         try
         {
-            subtitles = await IdmSubtitleHelper.DownloadSubtitlesAsync(_ctx, master, Path.Combine(tmp, "subs"), ct);
+            subtitles = await IdmSubtitleHelper.DownloadSubtitlesAsync(_ctx, effectiveMaster, Path.Combine(tmp, "subs"), ct);
         }
         catch { subtitles = []; }
 
@@ -506,21 +573,41 @@ public sealed class IdmHlsDownloader
         long minValidBytes = vFileSize > 256 * 1024 ? Math.Max(128 * 1024, (long)(vFileSize * 0.45)) : 1;
         bool IsValidMux(string p) => File.Exists(p) && new FileInfo(p).Length >= minValidBytes;
 
-        if (aFile != null)
+        if (downloadedAudios.Count > 0)
         {
             if (haveFfmpeg)
             {
                 string lastErr = "";
                 bool ok = false;
-                var bsf = afmp4 ? "" : " -bsf:a aac_adtstoasc";
+                bool allAudioFmp4 = downloadedAudios.All(a => a.IsFmp4);
+                var bsf = allAudioFmp4 ? "" : " -bsf:a aac_adtstoasc";
 
-                // Attempt 0: Single self-contained file with Video + Audio + Subtitles!
+                // Build inputs, maps & metadata for ALL downloaded audio tracks (input indices 1..N)
+                var audInputsSb = new StringBuilder();
+                var audMapsSb = new StringBuilder();
+                var audMetaSb = new StringBuilder();
+                for (int i = 0; i < downloadedAudios.Count; i++)
+                {
+                    var a = downloadedAudios[i];
+                    audInputsSb.Append($" -i \"{a.FilePath}\"");
+                    audMapsSb.Append($" -map {i + 1}:a:0?");
+                    audMetaSb.Append($" -metadata:s:a:{i} language={a.IsoLang}");
+                    if (!string.IsNullOrWhiteSpace(a.Title))
+                        audMetaSb.Append($" -metadata:s:a:{i} title=\"{a.Title}\"");
+                    audMetaSb.Append(i == 0 ? " -disposition:a:0 default" : $" -disposition:a:{i} 0");
+                }
+                string audInputs = audInputsSb.ToString();
+                string audMaps = audMapsSb.ToString();
+                string audMeta = audMetaSb.ToString();
+                int subFirstIdx = 1 + downloadedAudios.Count;
+
+                // Attempt 0: Single self-contained file with Video + ALL Audio Tracks + ALL Subtitles!
                 // When .ass/.ssa fansub tracks exist, prefer .mkv (-c:s copy) to preserve full styling & guarantee 100% mux success.
                 if (subtitles.Count > 0 && hasAssSubs)
                 {
                     finalPath = UniqueOut(".mkv");
-                    var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: true);
-                    var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0 -map 1:a:0 -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
+                    var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: subFirstIdx, isMkv: true);
+                    var argsMkv = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs}{subInMkv} -map 0:v:0{audMaps} -c:v copy -c:a copy{audMeta}{subMapMkv} \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsMkv, ct);
                     if (ok && IsValidMux(finalPath))
                         subsEmbedded = true;
@@ -532,13 +619,13 @@ public sealed class IdmHlsDownloader
                     finalPath = UniqueOut(".mp4");
                     if (subtitles.Count > 0)
                     {
-                        var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: false);
-                        var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0 -map 1:a:0 -c:v copy -c:a copy{bsf}{subMap} -movflags +faststart \"{finalPath}\"";
+                        var (subIn, subMap) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: subFirstIdx, isMkv: false);
+                        var argsSub = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs}{subIn} -map 0:v:0{audMaps} -c:v copy -c:a copy{bsf}{audMeta}{subMap} -movflags +faststart \"{finalPath}\"";
                         (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub, ct);
                         if (!ok || !IsValidMux(finalPath))
                         {
                             try { File.Delete(finalPath); } catch { }
-                            var argsSub2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subIn} -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k{subMap} -movflags +faststart \"{finalPath}\"";
+                            var argsSub2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs}{subIn} -map 0:v:0{audMaps} -c:v copy -c:a aac -b:a 192k{audMeta}{subMap} -movflags +faststart \"{finalPath}\"";
                             (ok, lastErr) = await RunFfmpegAsync(ffmpeg, argsSub2, ct);
                         }
                         if (ok && IsValidMux(finalPath))
@@ -548,35 +635,35 @@ public sealed class IdmHlsDownloader
                     }
                 }
 
-                // Attempt 1: Fast lossless MP4 mux (+genpts/igndts + aac_adtstoasc for TS/ADTS audio)
+                // Attempt 1: Fast lossless MP4 mux with ALL audio tracks (+genpts/igndts + aac_adtstoasc)
                 if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
                     finalPath = UniqueOut(".mp4");
-                    var args1 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c copy{bsf} -movflags +faststart \"{finalPath}\"";
+                    var args1 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs} -map 0:v:0?{audMaps} -c copy{bsf}{audMeta} -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args1, ct);
                 }
                 if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
-                    // Attempt 2: MP4 copy without aac_adtstoasc (in case audio is already ASC/MP4 or non-AAC)
-                    var args2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c copy -movflags +faststart \"{finalPath}\"";
+                    // Attempt 2: MP4 copy without aac_adtstoasc (in case audio is already ASC/MP4 or mixed)
+                    var args2 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs} -map 0:v:0?{audMaps} -c copy{audMeta} -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args2, ct);
                 }
                 if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
-                    // Attempt 3: Video stream copy + clean AAC audio re-encode (fixes corrupted ADTS/Opus/AC3 in MP4)
-                    var args3 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\" -map 0:v:0? -map 1:a:0 -c:v copy -c:a aac -b:a 192k -movflags +faststart \"{finalPath}\"";
+                    // Attempt 3: Video stream copy + clean AAC audio re-encode for ALL audio tracks
+                    var args3 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs} -map 0:v:0?{audMaps} -c:v copy -c:a aac -b:a 192k{audMeta} -movflags +faststart \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args3, ct);
                 }
                 if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
-                    // Attempt 4: MKV container (accepts almost any codec/timestamp combination + subtitles)
+                    // Attempt 4: MKV container (accepts ANY combination of codecs + ALL audio tracks + ALL subtitles!)
                     finalPath = UniqueOut(".mkv");
-                    var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: 2, isMkv: true);
-                    var args4 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -i \"{aFile}\"{subInMkv} -map 0:v:0 -map 1:a:0? -c:v copy -c:a copy{subMapMkv} \"{finalPath}\"";
+                    var (subInMkv, subMapMkv) = IdmSubtitleHelper.BuildFfmpegSubArgs(subtitles, firstInputIdx: subFirstIdx, isMkv: true);
+                    var args4 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\"{audInputs}{subInMkv} -map 0:v:0{audMaps} -c:v copy -c:a copy{audMeta}{subMapMkv} \"{finalPath}\"";
                     (ok, lastErr) = await RunFfmpegAsync(ffmpeg, args4, ct);
                     if (ok && IsValidMux(finalPath) && subtitles.Count > 0) subsEmbedded = true;
                     else if (!IsValidMux(finalPath)) ok = false;
@@ -584,13 +671,13 @@ public sealed class IdmHlsDownloader
                 if (!ok || !IsValidMux(finalPath))
                 {
                     try { File.Delete(finalPath); } catch { }
-                    // Attempt 5: If aFile had no valid audio stream, try remuxing vFile alone (in case vFile already contains audio)
+                    // Attempt 5: Fallback remux vFile alone (in case vFile already contains muxed audio)
                     finalPath = UniqueOut(".mp4");
                     var args5 = $"-y -hide_banner -loglevel error -fflags +genpts+igndts+discardcorrupt -i \"{vFile}\" -map 0:v? -map 0:a? -c copy -movflags +faststart \"{finalPath}\"";
                     (ok, _) = await RunFfmpegAsync(ffmpeg, args5, ct);
                     if (ok && IsValidMux(finalPath))
                     {
-                        warning = "Ayrı ses akışı birleştirilemediği için ana video akışı kaydedildi.";
+                        warning = "Ayrı ses akışları birleştirilemediği için ana video akışı kaydedildi.";
                     }
                     else
                     {
@@ -604,8 +691,13 @@ public sealed class IdmHlsDownloader
             {
                 finalPath = UniqueOut(fmp4 ? ".mp4" : ".ts");
                 File.Move(vFile, finalPath);
-                File.Move(aFile, Path.ChangeExtension(finalPath, null) + ".ses" + Path.GetExtension(aFile));
-                warning = "ffmpeg bulunamadı: görüntü ve ses ayrı dosyalar olarak kaydedildi (ffmpeg kurunca birleşik MP4 olur).";
+                for (int i = 0; i < downloadedAudios.Count; i++)
+                {
+                    var a = downloadedAudios[i];
+                    var suffix = downloadedAudios.Count == 1 ? ".ses" : $".ses_{i + 1}_{a.IsoLang}";
+                    File.Move(a.FilePath, Path.ChangeExtension(finalPath, null) + suffix + Path.GetExtension(a.FilePath));
+                }
+                warning = $"ffmpeg bulunamadı: görüntü ve {downloadedAudios.Count} ses dosyası ayrı kaydedildi.";
             }
         }
         else if (!fmp4 && _opt.OutputMp4 && haveFfmpeg)

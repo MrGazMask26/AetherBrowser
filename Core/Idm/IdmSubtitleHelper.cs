@@ -72,7 +72,7 @@ public static class IdmSubtitleHelper
 
         var ordered = candidates
             .OrderBy(c => Score(c.Lang, c.Label, c.Url))
-            .Take(4)
+            .Take(24)
             .ToList();
 
         Directory.CreateDirectory(tmpDir);
@@ -442,7 +442,7 @@ public static class IdmSubtitleHelper
         return sb.ToString();
     }
 
-    private static string NormalizeShortLang(string raw)
+    internal static string NormalizeShortLang(string raw)
     {
         var s = (raw ?? "").Trim().ToLowerInvariant();
         if (s.Length == 0) return "";
@@ -456,24 +456,34 @@ public static class IdmSubtitleHelper
             "fra" or "fre" or "french" or "français" => "fr",
             "spa" or "spanish" or "español" => "es",
             "rus" or "russian" => "ru",
-            "jpn" or "japanese" => "ja",
+            "jpn" or "japanese" or "japonca" => "ja",
+            "kor" or "korean" or "korece" => "ko",
+            "ara" or "arabic" or "arapça" => "ar",
+            "ita" or "italian" or "italyanca" => "it",
+            "por" or "portuguese" => "pt",
+            "chi" or "zho" or "chinese" => "zh",
             _ => s.Length <= 3 ? s : ""
         };
     }
 
-    private static string InferLangFromText(string text)
+    internal static string InferLangFromText(string text)
     {
         var s = (text ?? "").ToLowerInvariant();
         if (s.Contains("turkish") || s.Contains("türkçe") || s.Contains("turkce") || Regex.IsMatch(s, @"(^|[._/\-\s])(tr|tur)([._/\-\s]|$)")) return "tr";
         if (s.Contains("english") || s.Contains("ingilizce") || Regex.IsMatch(s, @"(^|[._/\-\s])(en|eng)([._/\-\s]|$)")) return "en";
+        if (s.Contains("japanese") || s.Contains("japonca") || Regex.IsMatch(s, @"(^|[._/\-\s])(ja|jp|jpn)([._/\-\s]|$)")) return "ja";
+        if (s.Contains("korean") || s.Contains("korece") || Regex.IsMatch(s, @"(^|[._/\-\s])(ko|kor)([._/\-\s]|$)")) return "ko";
         if (s.Contains("german") || s.Contains("deutsch") || Regex.IsMatch(s, @"(^|[._/\-\s])(de|deu|ger)([._/\-\s]|$)")) return "de";
-        if (s.Contains("french") || Regex.IsMatch(s, @"(^|[._/\-\s])(fr|fra|fre)([._/\-\s]|$)")) return "fr";
-        if (s.Contains("spanish") || Regex.IsMatch(s, @"(^|[._/\-\s])(es|spa)([._/\-\s]|$)")) return "es";
+        if (s.Contains("french") || s.Contains("français") || Regex.IsMatch(s, @"(^|[._/\-\s])(fr|fra|fre)([._/\-\s]|$)")) return "fr";
+        if (s.Contains("spanish") || s.Contains("español") || Regex.IsMatch(s, @"(^|[._/\-\s])(es|spa)([._/\-\s]|$)")) return "es";
         if (s.Contains("russian") || Regex.IsMatch(s, @"(^|[._/\-\s])(ru|rus)([._/\-\s]|$)")) return "ru";
+        if (s.Contains("arabic") || s.Contains("arapça") || Regex.IsMatch(s, @"(^|[._/\-\s])(ar|ara)([._/\-\s]|$)")) return "ar";
+        if (s.Contains("italian") || Regex.IsMatch(s, @"(^|[._/\-\s])(it|ita)([._/\-\s]|$)")) return "it";
+        if (s.Contains("portuguese") || Regex.IsMatch(s, @"(^|[._/\-\s])(pt|por)([._/\-\s]|$)")) return "pt";
         return "";
     }
 
-    private static string ToIso639_2(string shortLang) => shortLang switch
+    internal static string ToIso639_2(string shortLang) => shortLang switch
     {
         "tr" => "tur",
         "en" => "eng",
@@ -490,7 +500,7 @@ public static class IdmSubtitleHelper
         _ => "und"
     };
 
-    private static string LangDisplayName(string shortLang) => shortLang switch
+    internal static string LangDisplayName(string shortLang) => shortLang switch
     {
         "tr" => "Türkçe",
         "en" => "English",
@@ -499,8 +509,12 @@ public static class IdmSubtitleHelper
         "es" => "Español",
         "ru" => "Русский",
         "ja" => "日本語",
+        "ko" => "한국어",
+        "ar" => "العربية",
+        "it" => "Italiano",
+        "pt" => "Português",
         _ => "Altyazı"
     };
 
-    private static string CleanMeta(string s) => s.Replace("\"", "").Replace("\r", "").Replace("\n", "").Trim();
+    internal static string CleanMeta(string s) => s.Replace("\"", "").Replace("\r", "").Replace("\n", "").Trim();
 }

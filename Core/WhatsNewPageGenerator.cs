@@ -24,11 +24,16 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.38.12";
+    public const string CurrentReleaseId = "2.38.13";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.38.12", "2026-12-30", "Aether Ekosistem v2.38.12 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        new("2.38.13", "2026-12-30", "Aether Ekosistem v2.38.13 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
+        ]),
+        new("2.38.12", "2026-12-30", "Aether Ekosistem v2.38.12 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
         [
             "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak çözümlenip yüksek kalite MP3 olarak indirilir.",
             "Aether Pulse v1.4.8: Canlı radyo, podcast ve URL/yayın çözümleyici geliştirildi.",
@@ -692,6 +697,7 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.38.13", "2026-12-30 23:53", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
         new("2.38.12", "2026-12-30 23:34", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
         new("2.38.11", "2026-12-30 23:30", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
         new("2.38.10", "2026-12-30 23:17", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),

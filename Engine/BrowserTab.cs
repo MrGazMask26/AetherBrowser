@@ -4624,7 +4624,7 @@ public class BrowserTab : Grid
                 const seenSubs = new Set();
                 function emitSub(subUrl, label, lang) {
                     if (!subUrl || typeof subUrl !== 'string') return;
-                    const trimmedSrc = subUrl.trim();
+                    const trimmedSrc = subUrl.trim().replace(/\\\//g, '/');
                     if (!trimmedSrc || trimmedSrc === '#' || trimmedSrc.startsWith('data:') || trimmedSrc.startsWith('javascript:') || trimmedSrc.startsWith('about:')) return;
                     let abs = trimmedSrc;
                     try { abs = new URL(trimmedSrc, location.href).href; } catch(e) { return; }
@@ -4632,10 +4632,41 @@ public class BrowserTab : Grid
                     // Never emit the current HTML page itself (e.g. from empty <track src=""> whose .src resolves to location.href)
                     if (abs === location.href || abs.split('#')[0] === location.href.split('#')[0]) return;
                     if (seenSubs.has(abs)) return;
+                    if (seenSubs.size > 80) seenSubs.clear();
                     seenSubs.add(abs);
                     const p = { url: abs, label: label || '', lang: lang || '', pageUrl: location.href };
                     if (window === window.top) post({ type: 'sub_detected', ...p });
                     else { try { window.top.postMessage({ __aetherSubDetected: true, ...p }, '*'); } catch(e) {} }
+                }
+
+                // Scan JSON / JS player configs (JWPlayer, Artplayer, Plyr, Video.js, Shaka, anime/film players) for ALL subtitle & stream URLs
+                const subUrlRe = /https?:\\?\/\\?\/[^\s"'<>\\]+?\.(?:vtt|srt|ass|ssa)(?:\?[^\s"'<>\\]*)?/gi;
+                const m3u8UrlRe = /https?:\\?\/\\?\/[^\s"'<>\\]+?\.(?:m3u8|mpd)(?:\?[^\s"'<>\\]*)?/gi;
+                function scanTextForManifestSubs(txt) {
+                    if (typeof txt !== 'string' || txt.length < 16 || txt.length > 524288) return;
+                    const hasSubExt = txt.indexOf('.vtt') >= 0 || txt.indexOf('.srt') >= 0 || txt.indexOf('.ass') >= 0 || txt.indexOf('.ssa') >= 0;
+                    if (hasSubExt) {
+                        let m; subUrlRe.lastIndex = 0;
+                        let count = 0;
+                        while ((m = subUrlRe.exec(txt)) !== null && count++ < 32) {
+                            const u = m[0].replace(/\\\//g, '/');
+                            // Try to pick nearby "label":"..." or "lang":"..." in JSON object
+                            const winStart = Math.max(0, m.index - 140);
+                            const winEnd = Math.min(txt.length, m.index + m[0].length + 140);
+                            const ctxSlice = txt.slice(winStart, winEnd);
+                            const lblM = /"(?:label|name|title)"\s*:\s*"([^"]{1,40})"/i.exec(ctxSlice);
+                            const lngM = /"(?:lang|language|srclang|code)"\s*:\s*"([^"]{2,16})"/i.exec(ctxSlice);
+                            emitSub(u, lblM ? lblM[1] : '', lngM ? lngM[1] : '');
+                        }
+                    }
+                    if (txt.indexOf('.m3u8') >= 0 || txt.indexOf('.mpd') >= 0) {
+                        let m2; m3u8UrlRe.lastIndex = 0;
+                        let c2 = 0;
+                        while ((m2 = m3u8UrlRe.exec(txt)) !== null && c2++ < 12) {
+                            const u2 = m2[0].replace(/\\\//g, '/');
+                            emitMedia(u2, u2.toLowerCase().includes('.mpd') ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
+                        }
+                    }
                 }
                 function scanTracks() {
                     try {
@@ -4686,6 +4717,9 @@ public class BrowserTab : Grid
                                                 /\.(vtt|srt|ass|ssa)(\?|$)/i.test(absUrl))) {
                                                 emitSub(absUrl, '', '');
                                             }
+                                            if (head.startsWith('{') || head.startsWith('[')) {
+                                                scanTextForManifestSubs(rt);
+                                            }
                                         }
                                     }
                                 } catch(e) {}
@@ -4728,6 +4762,7 @@ public class BrowserTab : Grid
                                         const isHlsLike = ct.includes('mpegurl') || /\.m3u8(\?|$)/i.test(finalUrl) || /\/hls\/.*(master|playlist|index)/i.test(finalUrl);
                                         const isDashLike = ct.includes('dash+xml') || /\.mpd(\?|$)/i.test(finalUrl);
                                         const isSubLike = ct.includes('vtt') || ct.includes('subrip') || /\.(vtt|srt|ass|ssa)(\?|$)/i.test(finalUrl);
+                                        const isJsonLike = ct.includes('json') || ct.includes('javascript');
                                         if (isHlsLike || isDashLike || isSubLike) {
                                             if (isDashLike) emitMedia(finalUrl, 'application/dash+xml');
                                             if (isSubLike) emitSub(finalUrl, '', '');
@@ -4735,6 +4770,8 @@ public class BrowserTab : Grid
                                                 emitMedia(finalUrl, 'application/vnd.apple.mpegurl');
                                                 resp.clone().text().then(txt => emitHls(txt, finalUrl)).catch(() => {});
                                             }
+                                        } else if (isJsonLike) {
+                                            resp.clone().text().then(txt => scanTextForManifestSubs(txt)).catch(() => {});
                                         }
                                     } catch(e) {}
                                 }).catch(() => {});
