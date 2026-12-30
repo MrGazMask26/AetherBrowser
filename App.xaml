@@ -126,19 +126,27 @@
                 </Setter>
             </Style>
 
-            <!-- Sleek Dark ContextMenu & MenuItem with Readable Dark Hover -->
+            <!-- Windows 11 / Brave Fluent Dark ContextMenu & MenuItem -->
             <Style TargetType="ContextMenu">
-                <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
-                <Setter Property="Foreground" Value="#E2E8F0"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+                <Setter Property="Background" Value="#F514161F"/>
+                <Setter Property="Foreground" Value="#EEF2F6"/>
+                <Setter Property="BorderBrush" Value="#26FFFFFF"/>
                 <Setter Property="BorderThickness" Value="1"/>
-                <Setter Property="HasDropShadow" Value="True"/>
+                <Setter Property="MinWidth" Value="228"/>
+                <Setter Property="HasDropShadow" Value="False"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ContextMenu">
-                            <Border Background="{TemplateBinding Background}"
+                            <Border Margin="8,6,10,12"
+                                    Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="1" CornerRadius="10" Padding="4">
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="4,5"
+                                    SnapsToDevicePixels="True">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="6" Opacity="0.58" Direction="270"/>
+                                </Border.Effect>
                                 <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                             </Border>
                         </ControlTemplate>
@@ -147,29 +155,49 @@
             </Style>
 
             <Style TargetType="MenuItem">
-                <Setter Property="Foreground" Value="#E2E8F0"/>
+                <Setter Property="Foreground" Value="#E6ECF3"/>
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="FontSize" Value="12.5"/>
-                <Setter Property="Padding" Value="10,6"/>
+                <Setter Property="FontWeight" Value="Normal"/>
+                <Setter Property="Padding" Value="8,6.5,10,6.5"/>
+                <Setter Property="Margin" Value="0,1"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuItem">
-                            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="22"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="16"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="chk" Grid.Column="0" Text="✓" Foreground="{DynamicResource AccentBrightBrush}" FontWeight="Bold"
-                                               Margin="0,0,8,0" Visibility="Collapsed" VerticalAlignment="Center"/>
-                                    <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="arrow" Grid.Column="2" Text="▸" Foreground="#94A3B8" Margin="12,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
+                                    <!-- Icon or Checkmark gutter (aligned like Brave / Win11 Explorer) -->
+                                    <ContentPresenter x:Name="IconHost" Grid.Column="0" ContentSource="Icon"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Width="15" Height="15" Margin="0,0,4,0"/>
+                                    <TextBlock x:Name="chk" Grid.Column="0" Text="✓" Foreground="{DynamicResource AccentBrightBrush}"
+                                               FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="Collapsed"/>
+                                    <!-- Label -->
+                                    <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True"
+                                                      VerticalAlignment="Center" Margin="2,0,16,0"/>
+                                    <!-- Right-aligned Keyboard Shortcut (Ctrl+C, F12, etc.) -->
+                                    <TextBlock x:Name="GestureTxt" Grid.Column="2" Text="{TemplateBinding InputGestureText}"
+                                               Foreground="#7C8799" FontSize="11" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                                    <!-- Submenu Chevron -->
+                                    <TextBlock x:Name="arrow" Grid.Column="3" Text="›" Foreground="#8A96A8" FontSize="14"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    <!-- Submenu Popup -->
                                     <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
-                                           Placement="Right" AllowsTransparency="True" Focusable="False">
-                                        <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
-                                                BorderThickness="1" CornerRadius="10" Padding="4">
-                                            <StackPanel IsItemsHost="True"/>
+                                           Placement="Right" HorizontalOffset="-4" VerticalOffset="-5"
+                                           AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                                        <Border Margin="6,5,10,12" Background="#F714161F" BorderBrush="#28FFFFFF"
+                                                BorderThickness="1" CornerRadius="10" Padding="4,5" MinWidth="210">
+                                            <Border.Effect>
+                                                <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="5" Opacity="0.55" Direction="270"/>
+                                            </Border.Effect>
+                                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                                         </Border>
                                     </Popup>
                                 </Grid>
@@ -177,16 +205,21 @@
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsChecked" Value="True">
                                     <Setter TargetName="chk" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/>
                                 </Trigger>
                                 <Trigger Property="HasItems" Value="True">
                                     <Setter TargetName="arrow" Property="Visibility" Value="Visible"/>
                                 </Trigger>
                                 <Trigger Property="IsHighlighted" Value="True">
-                                    <Setter TargetName="bd" Property="Background" Value="#16FFFFFF"/>
+                                    <Setter TargetName="bd" Property="Background" Value="#1BFFFFFF"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    <Setter TargetName="GestureTxt" Property="Foreground" Value="#B4C0D2"/>
+                                    <Setter TargetName="arrow" Property="Foreground" Value="#FFFFFF"/>
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Foreground" Value="#586375"/>
+                                    <Setter TargetName="GestureTxt" Property="Foreground" Value="#475161"/>
+                                    <Setter TargetName="IconHost" Property="Opacity" Value="0.38"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -196,12 +229,12 @@
 
             <Style TargetType="Separator">
                 <Setter Property="Height" Value="1"/>
-                <Setter Property="Margin" Value="6,4"/>
-                <Setter Property="Background" Value="{DynamicResource LineBrush}"/>
+                <Setter Property="Margin" Value="8,4"/>
+                <Setter Property="Background" Value="#18FFFFFF"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Separator">
-                            <Border Height="1" Background="{TemplateBinding Background}"/>
+                            <Border Height="1" Background="{TemplateBinding Background}" SnapsToDevicePixels="True"/>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>

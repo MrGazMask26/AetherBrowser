@@ -13,7 +13,7 @@ using AetherV2.Core.Idm;
 
 namespace AetherV2.Core;
 
-public record VideoProbeResult(bool Ok, string Title, string Summary, string Error = "");
+public record VideoProbeResult(bool Ok, string Title, string Summary, string Error = "", List<int>? AvailableHeights = null, string Uploader = "");
 
 public class DownloadItem : INotifyPropertyChanged
 {
@@ -318,9 +318,9 @@ public class DownloadService
     }
 
     // ------------------------------------------------------------------
-    // 1. Video Probe (v1 _probe_active_page_video)
+    // 1. Video Probe (Rich format & resolution discovery + Cookie/UA support)
     // ------------------------------------------------------------------
-    public async Task<VideoProbeResult> ProbeVideoAsync(string url)
+    public async Task<VideoProbeResult> ProbeVideoAsync(string url, string? referer = null, string? cookie = null, string? userAgent = null)
     {
         var ytdlp = FindYtDlp();
         if (ytdlp == null)
@@ -334,8 +334,19 @@ public class DownloadService
         {
             try
             {
-                var args = $"{ytdlp.Value.PrefixArgs} --dump-single-json --no-download --no-warnings --no-playlist {BuildNodeArgs()}-f \"bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b\" \"{url}\"".Trim();
-                var psi = new ProcessStartInfo(ytdlp.Value.Exe, args)
+                var sbArgs = new StringBuilder();
+                if (!string.IsNullOrEmpty(ytdlp.Value.PrefixArgs)) sbArgs.Append(ytdlp.Value.PrefixArgs).Append(' ');
+                sbArgs.Append($"--dump-single-json --no-download --no-warnings --no-playlist {BuildNodeArgs()}");
+                bool isYt = url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) || url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase);
+                if (!isYt && !string.IsNullOrWhiteSpace(referer))
+                    sbArgs.Append($"--add-header \"Referer:{referer.Replace("\"", "")}\" ");
+                if (!string.IsNullOrWhiteSpace(userAgent))
+                    sbArgs.Append($"--user-agent \"{userAgent.Replace("\"", "")}\" ");
+                if (!string.IsNullOrWhiteSpace(cookie))
+                    sbArgs.Append($"--add-header \"Cookie:{cookie.Replace("\"", "")}\" ");
+                sbArgs.Append($"-f \"bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b\" \"{url}\"");
+
+                var psi = new ProcessStartInfo(ytdlp.Value.Exe, sbArgs.ToString().Trim())
                 {
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
@@ -347,7 +358,7 @@ public class DownloadService
                 if (proc == null) return new VideoProbeResult(false, "Başlatılamadı", "");
                 var outTask = proc.StandardOutput.ReadToEndAsync();
                 var errTask = proc.StandardError.ReadToEndAsync();
-                if (!proc.WaitForExit(20000))
+                if (!proc.WaitForExit(22000))
                 {
                     try { proc.Kill(entireProcessTree: true); } catch { }
                     return new VideoProbeResult(false, "Zaman aşımı", "Video bilgisi alma zaman aşımına uğradı.");
@@ -362,8 +373,25 @@ public class DownloadService
                 var root = doc.RootElement;
                 var title = root.TryGetProperty("title", out var tp) ? (tp.GetString() ?? "Video") : "Video";
                 var extractor = root.TryGetProperty("extractor_key", out var ep) ? (ep.GetString() ?? "Video") : "Video";
+                var uploader = root.TryGetProperty("uploader", out var up) ? (up.GetString() ?? "") : "";
                 double dur = root.TryGetProperty("duration", out var dp) && dp.ValueKind == JsonValueKind.Number ? dp.GetDouble() : 0;
                 int height = root.TryGetProperty("height", out var hp) && hp.ValueKind == JsonValueKind.Number ? hp.GetInt32() : 0;
+
+                // Discover all standard available heights from formats[]
+                var heightsSet = new HashSet<int>();
+                if (root.TryGetProperty("formats", out var fmtsArr) && fmtsArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var f in fmtsArr.EnumerateArray())
+                    {
+                        if (f.TryGetProperty("height", out var fh) && fh.ValueKind == JsonValueKind.Number)
+                        {
+                            int h = fh.GetInt32();
+                            if (h >= 240 && h <= 4320) heightsSet.Add(h);
+                        }
+                    }
+                }
+                if (height >= 240) heightsSet.Add(height);
+                var availHeights = heightsSet.OrderByDescending(x => x).Take(6).ToList();
 
                 long totalBytes = 0;
                 if (root.TryGetProperty("requested_formats", out var rfArr) && rfArr.ValueKind == JsonValueKind.Array)
@@ -388,11 +416,15 @@ public class DownloadService
                         totalBytes = (long)(tbrp.GetDouble() * 1000.0 / 8.0 * dur);
                 }
 
-                var parts = new List<string> { $"{extractor}" };
-                if (height > 0) parts.Add($"▸ {height}p MP4");
-                if (dur > 0) parts.Add($"⏱ {FormatDuration(dur)}");
-                if (totalBytes > 0) parts.Add($"⬡ ~{FormatBytes(totalBytes)}");
-                return new VideoProbeResult(true, $"▸ {title}", string.Join(" • ", parts));
+                var parts = new List<string> { extractor };
+                if (!string.IsNullOrWhiteSpace(uploader)) parts.Add(uploader);
+                if (height > 0) parts.Add($"{height}p");
+                if (dur > 0) parts.Add(FormatDuration(dur));
+                if (totalBytes > 0) parts.Add($"~{FormatBytes(totalBytes)}");
+                var summary = string.Join(" • ", parts);
+                if (availHeights.Count > 1)
+                    summary += "\nMevcut: " + string.Join(" · ", availHeights.Select(h => $"{h}p"));
+                return new VideoProbeResult(true, $"▸ {title}", summary, "", availHeights, uploader);
             }
             catch (Exception ex)
             {
@@ -435,7 +467,9 @@ public class DownloadService
         string? customSubfolder = null,
         string? containerFormat = null,
         string? clipRange = null,
-        bool allowPlaylist = false)
+        bool allowPlaylist = false,
+        string? extraCookie = null,
+        string? extraUserAgent = null)
     {
         var fmtClean = (containerFormat ?? (audioOnly ? "mp3" : "mp4")).Trim().ToLowerInvariant();
         bool effectiveAudioOnly = audioOnly || fmtClean is "mp3" or "m4a" or "flac" or "opus" or "wav";
@@ -457,6 +491,7 @@ public class DownloadService
         UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(() => RunYtDlpAsync(item, url, title, referer, destDir, effectiveAudioOnly, q, subs, isSearchQuery,
+            extraUserAgent: extraUserAgent, extraCookie: extraCookie,
             containerFormat: fmtClean, clipRange: clipRange, allowPlaylist: allowPlaylist));
         return item;
     }
@@ -694,12 +729,26 @@ public class DownloadService
             if (!audioOnly && downloadSubs)
                 ConvertDownloadedVttsToSrt(destDir, prefix);
 
-            var ext = audioOnly ? ".mp3" : ".mp4";
-            var finalFile = Path.Combine(destDir, $"{prefix}{ext}");
-            item.OutputPath = File.Exists(finalFile) ? finalFile : destDir;
+            var expectedExt = "." + fmtNorm;
+            var exactFile = Path.Combine(destDir, $"{prefix}{expectedExt}");
+            string resolvedOut = exactFile;
+            if (!File.Exists(resolvedOut))
+            {
+                try
+                {
+                    var match = Directory.GetFiles(destDir, $"{prefix}.*")
+                        .Where(f => !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .FirstOrDefault();
+                    resolvedOut = match ?? destDir;
+                }
+                catch { resolvedOut = destDir; }
+            }
+            item.OutputPath = resolvedOut;
             item.Percent = 100;
             item.IsDone = true;
-            item.Status = "✓ Tamamlandı";
+            var sizeStr = File.Exists(resolvedOut) ? $" ({FormatBytes(new FileInfo(resolvedOut).Length)})" : "";
+            item.Status = $"✓ Tamamlandı{sizeStr}";
             Log("SUCCESS", $"İndirildi: {item.OutputPath}");
             return true;
         }

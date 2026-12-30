@@ -2894,20 +2894,43 @@ public partial class MainWindow : Window
     {
         var tab = _tabs[idx];
         var m = new ContextMenu();
+
+        static TextBlock TabGlyph(string g, string hex = "#9AA6B8") => new()
+        {
+            Text = g,
+            FontSize = 12,
+            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
         if (_selectedTabs.Count > 1)
         {
             var selSnap = _selectedTabs.ToList();
-            var mSelSleep = new MenuItem { Header = $"Seçili {selSnap.Count} Sekmeyi Uyut" };
+            var mSelSleep = new MenuItem { Header = $"Seçili {selSnap.Count} Sekmeyi Uyut", Icon = TabGlyph("☾") };
             mSelSleep.Click += (_, _) => { foreach (var st in selSnap) if (st != ActiveTab && !st.IsPinned) st.SleepTab(); _selectedTabs.Clear(); RebuildTabStrips(); };
-            var mSelClose = new MenuItem { Header = $"Seçili {selSnap.Count} Sekmeyi Kapat" };
+            var mSelClose = new MenuItem { Header = $"Seçili {selSnap.Count} Sekmeyi Kapat", Icon = TabGlyph("×") };
             mSelClose.Click += (_, _) => { foreach (var st in selSnap) { int ti = _tabs.IndexOf(st); if (ti >= 0 && !st.IsPinned) CloseTab(ti); } _selectedTabs.Clear(); };
-            var mSelClear = new MenuItem { Header = "Seçimi Temizle" };
+            var mSelClear = new MenuItem { Header = "Seçimi Temizle", Icon = TabGlyph("◌") };
             mSelClear.Click += (_, _) => { _selectedTabs.Clear(); RebuildTabStrips(); };
             m.Items.Add(mSelSleep); m.Items.Add(mSelClose); m.Items.Add(mSelClear);
             m.Items.Add(new Separator());
         }
 
-        var mPin = new MenuItem { Header = tab.IsPinned ? LocalizationService.T("menu.unpin_tab") : LocalizationService.T("menu.pin_tab") };
+        // Brave-familiar top section: New Tab -> Reload -> Duplicate -> Pin -> Mute
+        var mNewTab = new MenuItem { Header = "Yeni sekme", Icon = TabGlyph("+"), InputGestureText = "Ctrl+T" };
+        mNewTab.Click += (_, _) => AddNewTab("", true);
+        m.Items.Add(mNewTab);
+
+        var mReloadTab = new MenuItem { Header = "Yenile", Icon = TabGlyph("↻"), InputGestureText = "Ctrl+R" };
+        mReloadTab.Click += (_, _) => tab.Reload();
+        m.Items.Add(mReloadTab);
+
+        var mDup = new MenuItem { Header = LocalizationService.T("menu.duplicate_tab"), Icon = TabGlyph("⧉") };
+        mDup.Click += (_, _) => DuplicateTab(tab);
+        m.Items.Add(mDup);
+
+        var mPin = new MenuItem { Header = tab.IsPinned ? LocalizationService.T("menu.unpin_tab") : LocalizationService.T("menu.pin_tab"), Icon = TabGlyph("◈") };
         mPin.Click += (_, _) =>
         {
             var prevAct = ActiveTab;
@@ -2926,15 +2949,11 @@ public partial class MainWindow : Window
         };
         m.Items.Add(mPin);
 
-        var mDup = new MenuItem { Header = LocalizationService.T("menu.duplicate_tab") };
-        mDup.Click += (_, _) => DuplicateTab(tab);
-        m.Items.Add(mDup);
-
-        var mMute = new MenuItem { Header = tab.IsMuted ? LocalizationService.T("menu.unmute_tab") : LocalizationService.T("menu.mute_tab") };
+        var mMute = new MenuItem { Header = tab.IsMuted ? LocalizationService.T("menu.unmute_tab") : LocalizationService.T("menu.mute_tab"), Icon = TabGlyph(tab.IsMuted ? "♪" : "×") };
         mMute.Click += (_, _) => { tab.SetVolume(tab.VolumePercent, !tab.IsMuted); RebuildTabStrips(); UpdateVolumeButton(); };
         m.Items.Add(mMute);
 
-        var mMuteOthers = new MenuItem { Header = LocalizationService.T("menu.mute_others") };
+        var mMuteOthers = new MenuItem { Header = LocalizationService.T("menu.mute_others"), Icon = TabGlyph("◌") };
         mMuteOthers.Click += (_, _) =>
         {
             foreach (var other in _tabs)
@@ -2944,7 +2963,7 @@ public partial class MainWindow : Window
         };
         m.Items.Add(mMuteOthers);
 
-        var mVol = new MenuItem { Header = $"{LocalizationService.T("menu.tab_volume")} ({tab.VolumePercent}%)" };
+        var mVol = new MenuItem { Header = $"{LocalizationService.T("menu.tab_volume")} ({tab.VolumePercent}%)", Icon = TabGlyph("♪") };
         foreach (var pct in new[] { 25, 50, 100, 150, 200 })
         {
             var vp = pct;
@@ -2954,25 +2973,17 @@ public partial class MainWindow : Window
         }
         m.Items.Add(mVol);
 
-        var mBoost = new MenuItem { Header = LocalizationService.T("menu.site_boost") };
-        mBoost.Click += (_, _) => OpenSiteBoostCss(tab);
-        m.Items.Add(mBoost);
+        m.Items.Add(new Separator());
 
-        var mPwa = new MenuItem { Header = LocalizationService.T("menu.install_pwa") };
-        mPwa.Click += (_, _) => InstallActiveSiteAsApp(tab);
-        m.Items.Add(mPwa);
-
-        var mSplit = new MenuItem { Header = LocalizationService.T("menu.split_view") };
+        var mSplit = new MenuItem { Header = LocalizationService.T("menu.split_view"), Icon = TabGlyph("◫") };
         mSplit.Click += (_, _) => OpenInSplitView(tab.CurrentUrl);
         m.Items.Add(mSplit);
 
-        var mNewWin = new MenuItem { Header = LocalizationService.T("menu.new_window"), IsEnabled = _tabs.Count > 1 };
+        var mNewWin = new MenuItem { Header = LocalizationService.T("menu.new_window"), Icon = TabGlyph("↗"), IsEnabled = _tabs.Count > 1 };
         mNewWin.Click += (_, _) => DetachTabToNewWindow(idx);
         m.Items.Add(mNewWin);
 
-        m.Items.Add(new Separator());
-
-        var mGrp = new MenuItem { Header = LocalizationService.T("menu.tab_group") };
+        var mGrp = new MenuItem { Header = LocalizationService.T("menu.tab_group"), Icon = TabGlyph("❖") };
         // List existing custom groups in current workspace first so user can quickly join them
         var existingGroups = _tabs
             .Where(x => x.WorkspaceId == _activeWorkspaceId && !string.IsNullOrWhiteSpace(x.GroupName))
@@ -3098,7 +3109,17 @@ public partial class MainWindow : Window
 
         m.Items.Add(new Separator());
 
-        var mTools = new MenuItem { Header = LocalizationService.T("menu.site_tools") };
+        var mTools = new MenuItem { Header = LocalizationService.T("menu.site_tools"), Icon = TabGlyph("⌘") };
+        var mBoost = new MenuItem { Header = LocalizationService.T("menu.site_boost") };
+        mBoost.Click += (_, _) => OpenSiteBoostCss(tab);
+        mTools.Items.Add(mBoost);
+
+        var mPwa = new MenuItem { Header = LocalizationService.T("menu.install_pwa") };
+        mPwa.Click += (_, _) => InstallActiveSiteAsApp(tab);
+        mTools.Items.Add(mPwa);
+
+        mTools.Items.Add(new Separator());
+
         var mSiteProf = new MenuItem { Header = "Site Profili (Zoom, Ses, İzinler)" };
         mSiteProf.Click += (_, _) => { SwitchToTab(idx); OpenSiteProfileForActiveTab(); };
         mTools.Items.Add(mSiteProf);
@@ -3171,9 +3192,13 @@ public partial class MainWindow : Window
         };
         m.Items.Add(mCloseOthers);
 
-        var mClose = new MenuItem { Header = LocalizationService.T("menu.close_tab"), IsEnabled = !tab.IsPinned };
+        var mClose = new MenuItem { Header = LocalizationService.T("menu.close_tab"), Icon = TabGlyph("×"), InputGestureText = "Ctrl+W", IsEnabled = !tab.IsPinned };
         mClose.Click += (_, _) => CloseTab(idx);
         m.Items.Add(mClose);
+
+        var mReopen = new MenuItem { Header = "Kapatılan sekmeyi yeniden aç", Icon = TabGlyph("↺"), InputGestureText = "Ctrl+Shift+T", IsEnabled = _closedTabs.Count > 0 };
+        mReopen.Click += (_, _) => ReopenLastClosedTab();
+        m.Items.Add(mReopen);
 
         return m;
     }
@@ -6113,6 +6138,23 @@ public partial class MainWindow : Window
         }
 
         var row2 = new StackPanel { Orientation = Orientation.Horizontal };
+        ComboBox? hlsQualCombo = null;
+        if (!isAudio && m.StreamType is "HLS" or "DASH")
+        {
+            hlsQualCombo = new ComboBox
+            {
+                Width = 72,
+                FontSize = 10.5,
+                Margin = new Thickness(0, 0, 5, 0),
+                SelectedIndex = 0,
+                ToolTip = "İndirme çözünürlüğü"
+            };
+            hlsQualCombo.Items.Add(new ComboBoxItem { Content = "En İyi", Tag = "0" });
+            hlsQualCombo.Items.Add(new ComboBoxItem { Content = "1080p", Tag = "1080" });
+            hlsQualCombo.Items.Add(new ComboBoxItem { Content = "720p", Tag = "720" });
+            hlsQualCombo.Items.Add(new ComboBoxItem { Content = "480p", Tag = "480" });
+            row2.Children.Add(hlsQualCombo);
+        }
         var dlBtn = new Button
         {
             Content = isAudio ? "Ses İndir" : (m.StreamType is "SUB" or "EBOOK" ? "Dosya İndir" : (isMaster ? (subCount > 0 ? "★ 3'ü 1 Arada İndir" : "★ Ana MP4 İndir") : "IDM MP4 İndir")),
@@ -6123,11 +6165,13 @@ public partial class MainWindow : Window
         {
             var tab = ActiveTab;
             var cookies = tab != null ? await tab.GetCookieHeaderAsync(m.Url) : "";
+            var ua = tab?.GetEffectiveUserAgent() ?? AetherV2.Core.Idm.IdmHttp.DefaultUserAgent;
+            int targetH = int.TryParse((hlsQualCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var th) ? th : 0;
             var ctx = new AetherV2.Core.Idm.IdmRequestContext
             {
                 Url = m.Url,
                 Referer = string.IsNullOrWhiteSpace(m.Referer) ? (tab?.CurrentUrl ?? m.Url) : m.Referer,
-                UserAgent = tab?.GetEffectiveUserAgent() ?? AetherV2.Core.Idm.IdmHttp.DefaultUserAgent,
+                UserAgent = ua,
                 Cookie = cookies,
                 CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(m.Url),
                 BrowserFetchAsync = tab != null ? (u, ct) => tab.FetchBytesViaBrowserAsync(u, ct) : null,
@@ -6149,11 +6193,12 @@ public partial class MainWindow : Window
             if (m.StreamType is "EBOOK" or "SUB" or "MP4" or "WEBM" or "MEDIA" && !isAudio)
                 _downloads.StartIdmDirectDownload(ctx, m.Title, m.StreamType);
             else if (m.StreamType == "HLS" && !isAudio)
-                _downloads.StartIdmHlsDownload(ctx, m.Title, targetHeight: 0);
+                _downloads.StartIdmHlsDownload(ctx, m.Title, targetHeight: targetH);
             else if (isAudio && m.StreamType == "AUDIO")
                 _downloads.StartIdmDirectDownload(ctx, m.Title, "AUDIO");
             else
-                _downloads.StartVideoDownload(m.Url, m.Title, m.Referer, audioOnly: isAudio || m.StreamType == "AUDIO");
+                _downloads.StartVideoDownload(m.Url, m.Title, ctx.Referer, audioOnly: isAudio || m.StreamType == "AUDIO",
+                    quality: targetH > 0 ? targetH.ToString() : "best", extraCookie: cookies, extraUserAgent: ua);
             MediaTabs.SelectedIndex = 4;
         };
         row2.Children.Add(dlBtn);
@@ -6392,6 +6437,102 @@ public partial class MainWindow : Window
         Margin = new Thickness(2, 6, 0, 3)
     };
 
+    private static bool IsKnownVideoPlatformUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return false;
+        var u = url.ToLowerInvariant();
+        return u.Contains("youtube.com/watch") || u.Contains("youtube.com/shorts/") || u.Contains("youtu.be/") ||
+               u.Contains("tiktok.com/") || u.Contains("instagram.com/reel") || u.Contains("instagram.com/p/") ||
+               u.Contains("twitter.com/") && u.Contains("/status/") || u.Contains("x.com/") && u.Contains("/status/") ||
+               u.Contains("twitch.tv/") || u.Contains("kick.com/") || u.Contains("vimeo.com/") ||
+               u.Contains("dailymotion.com/video") || u.Contains("reddit.com/") && u.Contains("/comments/") ||
+               u.Contains("facebook.com/watch") || u.Contains("facebook.com/reel") || u.Contains("bilibili.com/video") ||
+               u.Contains("rumble.com/");
+    }
+
+    private Border BuildActivePageVideoCard(BrowserTab tab)
+    {
+        var url = tab.CurrentUrl;
+        var title = string.IsNullOrWhiteSpace(tab.CurrentTitle) ? url : tab.CurrentTitle;
+        var card = new Border
+        {
+            Background = (Brush)Application.Current.Resources["CardBrush"],
+            BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A78BFA")),
+            BorderThickness = new Thickness(1.5),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        var sp = new StackPanel();
+        var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var badge = new Border
+        {
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7C3AED")),
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            Child = new TextBlock { Text = "★ SAYFA VİDEOSU", Foreground = Brushes.White, FontSize = 9.5, FontWeight = FontWeights.Bold }
+        };
+        DockPanel.SetDock(badge, Dock.Left);
+        topRow.Children.Add(badge);
+        topRow.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 11.5,
+            Foreground = Brushes.White,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = url
+        });
+        sp.Children.Add(topRow);
+
+        async void QuickDownload(string q, bool audio)
+        {
+            var cookies = await tab.GetCookieHeaderAsync(url);
+            var ua = tab.GetEffectiveUserAgent();
+            _downloads.StartVideoDownload(url, title, url, audioOnly: audio, quality: q,
+                downloadSubs: !audio && App.Settings.Data.AutoDownloadSubtitles,
+                containerFormat: audio ? "mp3" : "mp4",
+                extraCookie: cookies, extraUserAgent: ua);
+            MediaTabs.SelectedIndex = 4;
+            AppendMediaLog("INFO", audio ? $"Hızlı MP3 indirmesi başladı: {title}" : $"Hızlı video indirmesi başladı ({q}): {title}");
+        }
+
+        var btnRow = new WrapPanel();
+        Button MakeQuick(string lbl, Action act)
+        {
+            var b = new Button
+            {
+                Content = lbl,
+                Style = (Style)Application.Current.Resources["PillButton"],
+                Padding = new Thickness(8, 3, 8, 3),
+                FontSize = 10.5,
+                Margin = new Thickness(0, 0, 4, 3)
+            };
+            b.Click += (_, _) => act();
+            return b;
+        }
+        btnRow.Children.Add(MakeQuick("↓ En İyi MP4", () => QuickDownload("best", false)));
+        btnRow.Children.Add(MakeQuick("1080p", () => QuickDownload("1080", false)));
+        btnRow.Children.Add(MakeQuick("720p", () => QuickDownload("720", false)));
+        btnRow.Children.Add(MakeQuick("♪ MP3", () => QuickDownload("best", true)));
+        btnRow.Children.Add(MakeQuick("⌕ İncele", () => { MediaTabs.SelectedIndex = 1; ProbePageVideo_Click(this, new RoutedEventArgs()); }));
+        sp.Children.Add(btnRow);
+        card.Child = sp;
+        return card;
+    }
+
+    private async void DeepScanCapturedMedia_Click(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab == null) return;
+        StreamsInfoLbl.Text = "⌕ Sayfa ve önbellek akışları derin taranıyor...";
+        int newlyFound = await tab.DeepScanPageMediaAsync();
+        RefreshCapturedMediaList();
+        ShowQuickToast(newlyFound > 0 ? $"✓ {newlyFound} yeni medya akışı yakalandı" : "Derin tarama tamamlandı");
+    }
+
     private void RefreshCapturedMediaList()
     {
         CapturedStreamsPanel.Children.Clear();
@@ -6416,15 +6557,19 @@ public partial class MainWindow : Window
         var ebooks = tab.CapturedVideos.Where(v => v.StreamType == "EBOOK").ToList();
         var audios = tab.CapturedVideos.Where(v => v.StreamType == "AUDIO").ToList();
 
-        int totalNonAudio = directVideos.Count + hlsStreams.Count + subs.Count + ebooks.Count;
-        MediaPanelBtn.Content = $"{LocalizationService.T("btn.media")} ({tab.CapturedVideos.Count})";
+        bool hasPlatformVideo = IsKnownVideoPlatformUrl(tab.CurrentUrl);
+        int totalNonAudio = directVideos.Count + hlsStreams.Count + subs.Count + ebooks.Count + (hasPlatformVideo ? 1 : 0);
+        MediaPanelBtn.Content = $"{LocalizationService.T("btn.media")} ({tab.CapturedVideos.Count + (hasPlatformVideo ? 1 : 0)})";
         TabStreamsItem.Header = totalNonAudio > 0 ? $"◈ Akış ({totalNonAudio})" : "◈ Akış";
         TabMusicItem.Header = audios.Count > 0 ? $"♪ Müzik ({audios.Count})" : "♪ Müzik";
 
+        if (hasPlatformVideo && _activeStreamFilter is "ALL" or "VIDEO")
+            CapturedStreamsPanel.Children.Add(BuildActivePageVideoCard(tab));
+
         if (totalNonAudio == 0)
-            StreamsInfoLbl.Text = "Henüz medya akışı yakalanmadı.";
+            StreamsInfoLbl.Text = "Henüz medya akışı yakalanmadı. Videoyu oynatın veya 'Derin Tara'ya basın.";
         else
-            StreamsInfoLbl.Text = $"{directVideos.Count + hlsStreams.Count} video/akış • {subs.Count} altyazı" + (ebooks.Count > 0 ? $" • {ebooks.Count} kitap" : "");
+            StreamsInfoLbl.Text = $"{directVideos.Count + hlsStreams.Count + (hasPlatformVideo ? 1 : 0)} video/akış • {subs.Count} altyazı" + (ebooks.Count > 0 ? $" • {ebooks.Count} kitap" : "");
 
         void AddGroup(string label, List<CapturedMediaItem> list)
         {
@@ -6453,17 +6598,23 @@ public partial class MainWindow : Window
     {
         try
         {
-            var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
-            var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
+            var manualLines = (ManualVideoUrlBox?.Text ?? "")
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var tab = ActiveTab;
+            var targetUrl = manualLines.FirstOrDefault() ?? (tab?.CurrentUrl ?? "");
             if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
                 AppendMediaLog("WARN", "Geçerli bir video sayfası veya linki yok.");
                 return;
             }
             VideoProbeBox.Visibility = Visibility.Visible;
-            VideoProbeTitleLbl.Text = "⌕ Video bilgisi ve boyutu hesaplanıyor...";
+            VideoProbeTitleLbl.Text = "⌕ Video bilgisi, çözünürlükler ve boyut hesaplanıyor...";
             VideoProbeInfoLbl.Text = "Lütfen bekleyin...";
-            var res = await _downloads.ProbeVideoAsync(targetUrl);
+            var cookies = tab != null ? await tab.GetCookieHeaderAsync(targetUrl) : "";
+            var ua = tab?.GetEffectiveUserAgent();
+            var res = await _downloads.ProbeVideoAsync(targetUrl, referer: tab?.CurrentUrl, cookie: cookies, userAgent: ua);
             VideoProbeTitleLbl.Text = res.Title;
             VideoProbeInfoLbl.Text = res.Summary;
             AppendMediaLog(res.Ok ? "SUCCESS" : "WARN", res.Ok ? $"İncelendi: {res.Title}" : res.Error);
@@ -6526,41 +6677,69 @@ public partial class MainWindow : Window
         ShowQuickToast($"↻ FFmpeg dönüştürme başlatıldı → {fmt.ToUpperInvariant()}");
     }
 
-    private void DownloadPageVideoAudio_Click(object sender, RoutedEventArgs e)
+    private async void DownloadPageVideoAudio_Click(object sender, RoutedEventArgs e)
     {
-        var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
-        var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
-        if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-        var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
+        var tab = ActiveTab;
+        var manualUrls = (ManualVideoUrlBox?.Text ?? "")
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var targets = manualUrls.Count > 0 ? manualUrls : (tab?.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) == true ? [tab.CurrentUrl] : new List<string>());
+        if (targets.Count == 0) return;
+
         var selectedFmt = (MediaFormatCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "mp3";
         var audioFmt = selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav" ? selectedFmt : "mp3";
         var clip = (VideoClipRangeBox?.Text ?? "").Trim();
         bool allowPl = VideoPlaylistCheck?.IsChecked == true;
-        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: true, quality: "best", downloadSubs: false,
-            containerFormat: audioFmt, clipRange: clip, allowPlaylist: allowPl);
-        if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
+        var ua = tab?.GetEffectiveUserAgent();
+
+        foreach (var targetUrl in targets)
+        {
+            var title = manualUrls.Count == 0 ? (tab?.CurrentTitle ?? targetUrl) : targetUrl;
+            var cookies = tab != null ? await tab.GetCookieHeaderAsync(targetUrl) : "";
+            _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: true, quality: "best", downloadSubs: false,
+                containerFormat: audioFmt, clipRange: clip, allowPlaylist: allowPl, extraCookie: cookies, extraUserAgent: ua);
+        }
+        if (manualUrls.Count > 0) ManualVideoUrlBox!.Text = "";
         MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("INFO", $"Sadece ses ({audioFmt.ToUpperInvariant()}) indirmesi başlatıldı.");
+        AppendMediaLog("INFO", targets.Count > 1
+            ? $"{targets.Count} bağlantı için ses ({audioFmt.ToUpperInvariant()}) indirmesi başlatıldı."
+            : $"Sadece ses ({audioFmt.ToUpperInvariant()}) indirmesi başlatıldı.");
     }
 
-    private void DownloadPageVideo_Click(object sender, RoutedEventArgs e)
+    private async void DownloadPageVideo_Click(object sender, RoutedEventArgs e)
     {
-        var manual = (ManualVideoUrlBox?.Text ?? "").Trim();
-        var targetUrl = manual.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? manual : (ActiveTab?.CurrentUrl ?? "");
-        if (!targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
-        var title = string.IsNullOrEmpty(manual) ? (ActiveTab?.CurrentTitle ?? targetUrl) : targetUrl;
+        var tab = ActiveTab;
+        var manualUrls = (ManualVideoUrlBox?.Text ?? "")
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var targets = manualUrls.Count > 0 ? manualUrls : (tab?.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) == true ? [tab.CurrentUrl] : new List<string>());
+        if (targets.Count == 0) return;
+
         var quality = (VideoQualityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? App.Settings.Data.DefaultVideoQuality;
         var selectedFmt = (MediaFormatCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "mp4";
         bool isAudioOnly = quality == "audio_mp3" || selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav";
         bool subs = !isAudioOnly && VideoSubsCheck.IsChecked == true;
         var clip = (VideoClipRangeBox?.Text ?? "").Trim();
         bool allowPl = VideoPlaylistCheck?.IsChecked == true;
-        _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: isAudioOnly, quality: isAudioOnly ? "best" : quality, downloadSubs: subs,
-            containerFormat: isAudioOnly ? (selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav" ? selectedFmt : "mp3") : selectedFmt,
-            clipRange: clip, allowPlaylist: allowPl);
-        if (!string.IsNullOrEmpty(manual)) ManualVideoUrlBox!.Text = "";
+        var effFmt = isAudioOnly ? (selectedFmt is "mp3" or "m4a" or "flac" or "opus" or "wav" ? selectedFmt : "mp3") : selectedFmt;
+        var ua = tab?.GetEffectiveUserAgent();
+
+        foreach (var targetUrl in targets)
+        {
+            var title = manualUrls.Count == 0 ? (tab?.CurrentTitle ?? targetUrl) : targetUrl;
+            var cookies = tab != null ? await tab.GetCookieHeaderAsync(targetUrl) : "";
+            _downloads.StartVideoDownload(targetUrl, title, targetUrl, audioOnly: isAudioOnly,
+                quality: isAudioOnly ? "best" : quality, downloadSubs: subs,
+                containerFormat: effFmt, clipRange: clip, allowPlaylist: allowPl,
+                extraCookie: cookies, extraUserAgent: ua);
+        }
+        if (manualUrls.Count > 0) ManualVideoUrlBox!.Text = "";
         MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("INFO", isAudioOnly ? $"Sadece ses ({selectedFmt.ToUpperInvariant()}) indirmesi başlatıldı." : $"Medya indirmesi başlatıldı ({quality} • {selectedFmt.ToUpperInvariant()}).");
+        AppendMediaLog("INFO", targets.Count > 1
+            ? $"{targets.Count} medya indirmesi sıraya alındı ({quality} • {effFmt.ToUpperInvariant()})."
+            : (isAudioOnly ? $"Sadece ses ({effFmt.ToUpperInvariant()}) indirmesi başlatıldı." : $"Medya indirmesi başlatıldı ({quality} • {effFmt.ToUpperInvariant()})."));
     }
 
     private async void DownloadPageMp3_Click(object sender, RoutedEventArgs e)

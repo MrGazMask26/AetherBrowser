@@ -788,20 +788,26 @@
                 </Setter>
             </Style>
 
-            <!-- Sleek Obsidian ContextMenu for Track Pickers -->
+            <!-- Windows 11 / Brave Fluent Dark ContextMenu (Aether Pulse Desktop) -->
             <Style TargetType="ContextMenu">
-                <Setter Property="Background" Value="#F012121A"/>
-                <Setter Property="Foreground" Value="#F1F5F9"/>
-                <Setter Property="BorderBrush" Value="#33C084FC"/>
+                <Setter Property="Background" Value="#F512131C"/>
+                <Setter Property="Foreground" Value="#EEF2F6"/>
+                <Setter Property="BorderBrush" Value="#28FFFFFF"/>
                 <Setter Property="BorderThickness" Value="1"/>
-                <Setter Property="HasDropShadow" Value="True"/>
+                <Setter Property="MinWidth" Value="218"/>
+                <Setter Property="HasDropShadow" Value="False"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="ContextMenu">
-                            <Border Background="{TemplateBinding Background}"
+                            <Border Margin="8,6,10,12"
+                                    Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="1" CornerRadius="12" Padding="5">
-                                <StackPanel IsItemsHost="True"/>
+                                    BorderThickness="1" CornerRadius="10" Padding="4,5"
+                                    SnapsToDevicePixels="True">
+                                <Border.Effect>
+                                    <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="6" Opacity="0.58" Direction="270"/>
+                                </Border.Effect>
+                                <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                             </Border>
                         </ControlTemplate>
                     </Setter.Value>
@@ -882,32 +888,57 @@
             </Style>
 
             <Style TargetType="MenuItem">
-                <Setter Property="Foreground" Value="#E2E8F0"/>
-                <Setter Property="FontSize" Value="12"/>
-                <Setter Property="Padding" Value="10,6"/>
+                <Setter Property="Foreground" Value="#E6ECF3"/>
+                <Setter Property="FontSize" Value="12.5"/>
+                <Setter Property="Padding" Value="8,6.5,10,6.5"/>
+                <Setter Property="Margin" Value="0,1"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="MenuItem">
                             <Grid>
-                                <Border x:Name="bd" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
-                                    <DockPanel>
-                                        <TextBlock x:Name="SubArrow" Text="▸" DockPanel.Dock="Right" Foreground="#94A3B8"
-                                                   FontSize="11" Margin="14,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
-                                        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
-                                    </DockPanel>
+                                <Border x:Name="bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="22"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="16"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ContentPresenter x:Name="IconHost" Grid.Column="0" ContentSource="Icon"
+                                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          Width="15" Height="15" Margin="0,0,4,0"/>
+                                        <TextBlock x:Name="CheckMark" Grid.Column="0" Text="✓" Foreground="#C084FC"
+                                                   FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Visibility="Collapsed"/>
+                                        <ContentPresenter Grid.Column="1" ContentSource="Header" VerticalAlignment="Center" Margin="2,0,14,0"/>
+                                        <TextBlock x:Name="GestureTxt" Grid.Column="2" Text="{TemplateBinding InputGestureText}"
+                                                   Foreground="#7C8799" FontSize="11" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                                        <TextBlock x:Name="SubArrow" Grid.Column="3" Text="›" Foreground="#8A96A8"
+                                                   FontSize="14" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                    </Grid>
                                 </Border>
-                                <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="2" VerticalOffset="-4"
+                                <Popup x:Name="PART_Popup" Placement="Right" HorizontalOffset="-4" VerticalOffset="-5"
                                        IsOpen="{TemplateBinding IsSubmenuOpen}" AllowsTransparency="True" Focusable="False"
                                        PopupAnimation="Fade">
-                                    <Border Background="#F412121C" BorderBrush="#44C084FC" BorderThickness="1"
-                                            CornerRadius="12" Padding="5" MinWidth="180">
+                                    <Border Margin="6,5,10,12" Background="#F712131C" BorderBrush="#28FFFFFF" BorderThickness="1"
+                                            CornerRadius="10" Padding="4,5" MinWidth="200">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#000000" BlurRadius="20" ShadowDepth="5" Opacity="0.55" Direction="270"/>
+                                        </Border.Effect>
                                         <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                                     </Border>
                                 </Popup>
                             </Grid>
                             <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
                                 <Trigger Property="Role" Value="SubmenuHeader">
+                                    <Setter TargetName="SubArrow" Property="Visibility" Value="Visible"/>
+                                </Trigger>
+                                <Trigger Property="HasItems" Value="True">
                                     <Setter TargetName="SubArrow" Property="Visibility" Value="Visible"/>
                                 </Trigger>
                                 <MultiTrigger>
@@ -915,16 +946,17 @@
                                         <Condition Property="IsHighlighted" Value="True"/>
                                         <Condition Property="IsEnabled" Value="True"/>
                                     </MultiTrigger.Conditions>
-                                    <Setter TargetName="bd" Property="Background" Value="#308B5CF6"/>
+                                    <Setter TargetName="bd" Property="Background" Value="#268B5CF6"/>
                                     <Setter Property="Foreground" Value="#FFFFFF"/>
+                                    <Setter TargetName="GestureTxt" Property="Foreground" Value="#C4B5FD"/>
                                     <Setter TargetName="SubArrow" Property="Foreground" Value="#C084FC"/>
                                 </MultiTrigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Opacity" Value="0.4"/>
+                                    <Setter Property="Opacity" Value="0.45"/>
                                     <Setter Property="Cursor" Value="Arrow"/>
                                     <Setter TargetName="bd" Property="Background" Value="Transparent"/>
-                                    <Setter Property="Foreground" Value="#64748B"/>
-                                    <Setter TargetName="SubArrow" Property="Foreground" Value="#64748B"/>
+                                    <Setter Property="Foreground" Value="#586375"/>
+                                    <Setter TargetName="SubArrow" Property="Foreground" Value="#586375"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

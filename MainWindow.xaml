@@ -572,6 +572,7 @@
                                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
                                     <TextBlock x:Name="StreamsInfoLbl" Text="Henüz medya akışı yakalanmadı." Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <Button Content="Temizle" Style="{StaticResource PillButton}" Padding="7,2" FontSize="10.5" DockPanel.Dock="Right" Click="ClearCapturedMedia_Click"/>
+                                    <Button Content="⌕ Derin Tara" Style="{StaticResource PillButton}" Padding="7,2" FontSize="10.5" Margin="0,0,4,0" DockPanel.Dock="Right" Click="DeepScanCapturedMedia_Click" ToolTip="Sayfadaki video/ses öğelerini ve önbellek akışlarını derin tara"/>
                                 </DockPanel>
                                 <WrapPanel x:Name="StreamFilterRow" DockPanel.Dock="Top" Margin="0,0,0,5">
                                     <Button Content="Tümü" Tag="ALL" Style="{StaticResource PillButton}" Padding="6,1" FontSize="10" Margin="0,0,3,3" Click="StreamFilterBtn_Click"/>
@@ -638,9 +639,10 @@
                                                      ToolTip="Klip kesme aralığı (isteğe bağlı, örn: 00:15-01:45)"/>
                                         </DockPanel>
                                         <TextBox x:Name="ManualVideoUrlBox" Margin="0,0,0,6" Padding="7,5" FontSize="11.5"
+                                                 AcceptsReturn="True" MaxHeight="68" VerticalScrollBarVisibility="Auto"
                                                  Background="{DynamicResource BgBrush}" Foreground="White" CaretBrush="White"
                                                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                                                 ToolTip="İsteğe bağlı: Farklı bir video/playlist/akış linki yapıştır (boş bırakırsan aktif sekme indirilir)"/>
+                                                 ToolTip="İsteğe bağlı: Bir veya birden fazla video/playlist/akış linkini satır satır yapıştır (boş bırakırsan aktif sekme indirilir)"/>
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
