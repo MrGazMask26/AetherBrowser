@@ -7,6 +7,7 @@
         MinWidth="760" MinHeight="500"
         Background="{DynamicResource BgBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets"
         WindowStyle="None"
         ResizeMode="CanResize">
 
@@ -75,7 +76,7 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0">
                 <Border x:Name="PrivateBadge" Visibility="Collapsed" Background="#251640" BorderBrush="#8B5CF6"
                         BorderThickness="1" CornerRadius="10" Padding="9,2">
-                    <TextBlock Text="&#xE727;  Gizli" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI" Foreground="#DDD6FE" FontSize="11" FontWeight="SemiBold"/>
+                    <TextBlock Text="&#xE727;  Gizli" FontFamily="Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="#DDD6FE" FontSize="11" FontWeight="SemiBold"/>
                 </Border>
             </StackPanel>
 
@@ -131,7 +132,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="SecurityIcon" Grid.Column="0" Text="&#xE72E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI" VerticalAlignment="Center" Margin="2,0,6,0" FontSize="12" Foreground="#94A3B8"
+                        <TextBlock x:Name="SecurityIcon" Grid.Column="0" Text="&#xE72E;" FontFamily="Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets" VerticalAlignment="Center" Margin="2,0,6,0" FontSize="12" Foreground="#94A3B8"
                                    Cursor="Hand" ToolTip="Site Bilgisi &amp; Kalıcı Site Profili (Zoom • Ses • İzinler)"
                                    MouseLeftButtonUp="SecurityIcon_Click"/>
                         <Button x:Name="ContainerPillBtn" Grid.Column="1" Content="&#xE77B;  Kişisel" Style="{StaticResource PillButton}"
@@ -535,7 +536,7 @@
                                 <Setter Property="Background" Value="Transparent"/>
                                 <Setter Property="Foreground" Value="#94A3B8"/>
                                 <Setter Property="Padding" Value="8,5"/>
-                                <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI"/>
+                                <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets"/>
                                 <Setter Property="FontSize" Value="11"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                                 <Setter Property="Template">

@@ -5664,7 +5664,7 @@ public class BookReaderV2Window : Window
                         <Setter Property="BorderThickness" Value="1"/>
                         <Setter Property="Width" Value="30"/>
                         <Setter Property="Height" Value="28"/>
-                        <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+                        <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets"/>
                         <Setter Property="FontSize" Value="13"/>
                         <Setter Property="Cursor" Value="Hand"/>
                         <Setter Property="Focusable" Value="False"/>

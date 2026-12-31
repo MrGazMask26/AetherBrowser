@@ -8,6 +8,7 @@
         MinWidth="330" MinHeight="212"
         Background="#000000"
         Foreground="#F1F5F9"
+        FontFamily="Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets"
         WindowStyle="None"
         ResizeMode="CanResize"
         UseLayoutRounding="True"

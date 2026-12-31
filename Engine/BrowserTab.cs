@@ -3895,7 +3895,7 @@ public class BrowserTab : Grid
                 "▯" => "\uED14", "▭" => "\uE91B", "↗" => "\uE8A7", "⌘" => "\uE713", "☾" => "\uE708",
                 "▫" => "\uE943", _ => g
             };
-            var fluentFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI");
+            var fluentFamily = new System.Windows.Media.FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
 
             UIElement MakeGlyph(string glyph, string colorHex = "#9AA6B8") => new TextBlock
             {

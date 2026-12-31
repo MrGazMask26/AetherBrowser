@@ -517,7 +517,12 @@ public partial class MainWindow : Window
         MediaPanelBtn.Visibility = d.ShowMediaPanelBtn ? Visibility.Visible : Visibility.Collapsed;
 
         UrlBox.FontSize = Math.Clamp(d.UiFontSize, 11.0, 15.0);
-        try { if (!string.IsNullOrWhiteSpace(d.FontFamily)) FontFamily = new FontFamily(d.FontFamily); } catch { }
+        try
+        {
+            var baseFont = string.IsNullOrWhiteSpace(d.FontFamily) ? "Segoe UI Variable, Segoe UI" : d.FontFamily;
+            FontFamily = new FontFamily($"{baseFont}, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
+        }
+        catch { }
         ApplyChromeIconStyle(d.IconStyle);
 
         // Custom Brand Logo
@@ -590,8 +595,8 @@ public partial class MainWindow : Window
 
     private void ApplyChromeIconStyle(string style)
     {
-        var fluentFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-        var uiFont = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
+        var fluentFont = new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
+        var uiFont = new FontFamily((string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily) + ", Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
 
         if (style == "fluent")
         {
@@ -2904,7 +2909,7 @@ public partial class MainWindow : Window
                 "↗" => "\uE8A7", "❖" => "\uE8F1", "⌘" => "\uE713", "↺" => "\uE7A7",
                 "☾" => "\uE708", _ => g
             },
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI"),
+            FontFamily = new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets"),
             FontSize = 12,
             Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -3318,7 +3323,7 @@ public partial class MainWindow : Window
         var style = App.Settings.Data.IconStyle;
         if (style == "fluent")
         {
-            ReloadBtn.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+            ReloadBtn.FontFamily = new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
             ReloadBtn.Content = loading ? "\uE711" : "\uE72C";
         }
         else if (style == "minimal")
@@ -3465,7 +3470,7 @@ public partial class MainWindow : Window
 
         if (App.Settings.Data.IconStyle == "fluent")
         {
-            SecurityIcon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+            SecurityIcon.FontFamily = new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
             SecurityIcon.Text = isNewTab ? "\uE721" : (isSettings ? "\uE713" : (isWhatsNew ? "\uE734" : (tab.CurrentUrl.StartsWith("https://") ? "\uE72E" : "\uE7BA")));
         }
         else
@@ -4213,7 +4218,7 @@ public partial class MainWindow : Window
         bool saved = u.StartsWith("http") && App.Settings.IsBookmarked(u);
         if (App.Settings.Data.IconStyle == "fluent")
         {
-            StarBtn.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+            StarBtn.FontFamily = new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
             StarBtn.Content = saved ? "\uE735" : "\uE734";
         }
         else
@@ -4480,7 +4485,7 @@ public partial class MainWindow : Window
             Child = stack
         };
         // Prevent inheriting Segoe Fluent Icons from MediaCtrlBtn (fixes □□□□ tofu boxes!)
-        System.Windows.Documents.TextElement.SetFontFamily(popBorder, new FontFamily("Segoe UI Variable, Segoe UI"));
+        System.Windows.Documents.TextElement.SetFontFamily(popBorder, new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets"));
         System.Windows.Documents.TextElement.SetForeground(popBorder, (Brush)Application.Current.Resources["TextPrimaryBrush"]);
         pop.Child = popBorder;
         pop.IsOpen = true;
@@ -5673,8 +5678,8 @@ public partial class MainWindow : Window
     {
         var tab = ActiveTab;
         var style = App.Settings.Data.IconStyle;
-        var uiFont = new FontFamily(string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily);
-        var fluentFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        var uiFont = new FontFamily((string.IsNullOrWhiteSpace(App.Settings.Data.FontFamily) ? "Segoe UI" : App.Settings.Data.FontFamily) + ", Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
+        var fluentFont = new FontFamily("Segoe UI Variable, Segoe UI, Segoe Fluent Icons, Segoe MDL2 Assets");
 
         if (tab == null || !tab.IsTranslated)
         {
