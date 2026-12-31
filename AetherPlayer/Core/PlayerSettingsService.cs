@@ -15,6 +15,7 @@ public sealed class PlayerSettingsData
     public string WheelAction { get; set; } = "volume";           // volume | seek
     public bool WheelEnabled { get; set; } = true;
     public bool AutoSkipIntro { get; set; } = false;
+    public bool ShowSkipIntroButton { get; set; } = true;
     public int LastVolume { get; set; } = 100;
     public bool IsMuted { get; set; } = false;
     public bool EqEnabled { get; set; } = false;

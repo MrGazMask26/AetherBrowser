@@ -469,7 +469,8 @@ public class DownloadService
         string? clipRange = null,
         bool allowPlaylist = false,
         string? extraCookie = null,
-        string? extraUserAgent = null)
+        string? extraUserAgent = null,
+        IdmRequestContext? capturedSubCtx = null)
     {
         var fmtClean = (containerFormat ?? (audioOnly ? "mp3" : "mp4")).Trim().ToLowerInvariant();
         bool effectiveAudioOnly = audioOnly || fmtClean is "mp3" or "m4a" or "flac" or "opus" or "wav";
@@ -490,9 +491,36 @@ public class DownloadService
         var item = new DownloadItem { Title = title, Kind = fmtClean.ToUpperInvariant() };
         UiPost(() => Items.Insert(0, item));
 
-        _ = Task.Run(() => RunYtDlpAsync(item, url, title, referer, destDir, effectiveAudioOnly, q, subs, isSearchQuery,
-            extraUserAgent: extraUserAgent, extraCookie: extraCookie,
-            containerFormat: fmtClean, clipRange: clipRange, allowPlaylist: allowPlaylist));
+        _ = Task.Run(async () =>
+        {
+            var ok = await RunYtDlpAsync(item, url, title, referer, destDir, effectiveAudioOnly, q, subs, isSearchQuery,
+                extraUserAgent: extraUserAgent, extraCookie: extraCookie,
+                containerFormat: fmtClean, clipRange: clipRange, allowPlaylist: allowPlaylist);
+            if (ok && !effectiveAudioOnly && capturedSubCtx != null && capturedSubCtx.IncludeSubtitles && capturedSubCtx.SubtitleCandidates.Count > 0 &&
+                !string.IsNullOrWhiteSpace(item.OutputPath) && File.Exists(item.OutputPath))
+            {
+                var outVideo = item.OutputPath;
+                var subTmp = outVideo + ".aethersubs";
+                try
+                {
+                    var dlSubs = await IdmSubtitleHelper.DownloadSubtitlesAsync(capturedSubCtx, null, subTmp, item.Cts.Token);
+                    if (dlSubs.Count > 0)
+                    {
+                        var ff = FindTool("ffmpeg.exe");
+                        string? muxed = !string.IsNullOrWhiteSpace(ff)
+                            ? await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ff, outVideo, dlSubs, item.Cts.Token)
+                            : null;
+                        if (!string.IsNullOrEmpty(muxed)) outVideo = muxed!;
+                        IdmSubtitleHelper.SaveSidecarSubtitles(dlSubs, outVideo);
+                        item.OutputPath = outVideo;
+                        var sz = File.Exists(outVideo) ? new FileInfo(outVideo).Length : 0;
+                        item.Status = $"✓ Tamamlandı ({FormatBytes(sz)} • {dlSubs.Count} altyazı gömüldü + eklendi)";
+                    }
+                }
+                catch { }
+                finally { try { if (Directory.Exists(subTmp)) Directory.Delete(subTmp, true); } catch { } }
+            }
+        });
         return item;
     }
 
@@ -1078,6 +1106,36 @@ public class DownloadService
                               (prog.Connections > 1 ? $" • {prog.Connections}×" : "");
             });
 
+            async Task AttachCapturedSubtitlesAfterFallbackAsync()
+            {
+                if (audioOnly || !ctx.IncludeSubtitles || ctx.SubtitleCandidates.Count == 0) return;
+                var outVideo = item.OutputPath;
+                if (string.IsNullOrWhiteSpace(outVideo) || !File.Exists(outVideo)) return;
+                var subTmp = outVideo + ".aethersubs";
+                try
+                {
+                    item.Status = $"Altyazılar indiriliyor ({ctx.SubtitleCandidates.Count} aday)...";
+                    var subs = await IdmSubtitleHelper.DownloadSubtitlesAsync(ctx, null, subTmp, item.Cts.Token);
+                    if (subs.Count > 0)
+                    {
+                        var ff = FindTool("ffmpeg.exe");
+                        string? muxed = !string.IsNullOrWhiteSpace(ff)
+                            ? await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ff, outVideo, subs, item.Cts.Token)
+                            : null;
+                        bool emb = !string.IsNullOrEmpty(muxed);
+                        if (emb) outVideo = muxed!;
+                        IdmSubtitleHelper.SaveSidecarSubtitles(subs, outVideo);
+                        item.OutputPath = outVideo;
+                        item.Title = Path.GetFileName(outVideo);
+                        var sz = File.Exists(outVideo) ? new FileInfo(outVideo).Length : 0;
+                        item.Status = $"✓ Tamamlandı ({FormatBytes(sz)} • {subs.Count} altyazı{(emb ? " gömüldü + eklendi" : " eklendi")})";
+                        Log("SUCCESS", $"Yakalanan {subs.Count} altyazı eklendi: {outVideo}");
+                    }
+                }
+                catch { }
+                finally { try { if (Directory.Exists(subTmp)) Directory.Delete(subTmp, true); } catch { } }
+            }
+
             try
             {
                 var res = await hls.RunAsync(item.Cts.Token);
@@ -1113,10 +1171,13 @@ public class DownloadService
                 item.Percent = 100;
                 item.IsDone = true;
                 var finalSize = File.Exists(finalPath) ? new FileInfo(finalPath).Length : 0;
+                var trackInfo = new List<string> { FormatBytes(finalSize) };
+                if (!audioOnly && res.AudioCount > 0) trackInfo.Add($"{res.AudioCount} ses");
+                if (!audioOnly && res.SubtitleCount > 0) trackInfo.Add(res.SubsEmbedded ? $"{res.SubtitleCount} altyazı gömüldü" : $"{res.SubtitleCount} altyazı eklendi");
                 item.Status = string.IsNullOrEmpty(res.Warning)
-                    ? (audioOnly ? $"✓ Tamamlandı — Sadece Ses ({FormatBytes(finalSize)})" : $"✓ Tamamlandı — Ses+Görüntü ({FormatBytes(finalSize)})")
+                    ? (audioOnly ? $"✓ Tamamlandı — Sadece Ses ({FormatBytes(finalSize)})" : $"✓ Tamamlandı ({string.Join(" • ", trackInfo)})")
                     : $"✓ {res.Warning}";
-                Log("SUCCESS", $"IDM HLS tamamlandı: {finalPath}");
+                Log("SUCCESS", $"IDM HLS tamamlandı: {finalPath} ({string.Join(" • ", trackInfo)})");
             }
             catch (HttpRequestException hre) when (hre.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
             {
@@ -1124,8 +1185,9 @@ public class DownloadService
                 Log("WARN", $"IDM HLS 403 aldı, yt-dlp + tarayıcı başlıkları ile yeniden deneniyor...");
                 item.Status = "403 koruması aşılıyor (yt-dlp)...";
                 var qStr = targetHeight > 0 ? targetHeight.ToString() : "best";
-                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: audioOnly, quality: qStr, downloadSubs: !audioOnly && App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
+                var ok = await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: audioOnly, quality: qStr, downloadSubs: !audioOnly && App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                     extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
+                if (ok) await AttachCapturedSubtitlesAfterFallbackAsync();
             }
             catch (IdmNotSupportedException nse)
             {
@@ -1133,8 +1195,9 @@ public class DownloadService
                 Log("INFO", $"Yerel HLS desteklemiyor ({nse.Message}), yt-dlp devralıyor...");
                 item.Status = "yt-dlp devralıyor...";
                 var qStr = targetHeight > 0 ? targetHeight.ToString() : "best";
-                await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: audioOnly, quality: qStr, downloadSubs: !audioOnly && App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
+                var ok = await RunYtDlpAsync(item, ctx.Url, title, ctx.Referer, destDir, audioOnly: audioOnly, quality: qStr, downloadSubs: !audioOnly && App.Settings.Data.AutoDownloadSubtitles, isSearchQuery: false,
                     extraUserAgent: ctx.UserAgent, extraCookie: ctx.Cookie);
+                if (ok) await AttachCapturedSubtitlesAfterFallbackAsync();
             }
             catch (Exception ex)
             {
@@ -1227,7 +1290,7 @@ public class DownloadService
 
                 var finalPath = await dl.RunAsync(probe, ct);
                 string subNote = "";
-                if (item.Kind == "Video" && ctx.IncludeSubtitles && ctx.SubtitleCandidates.Count > 0)
+                if (DownloadItem.NormalizeCategory(item.Kind) == "Video" && ctx.IncludeSubtitles && ctx.SubtitleCandidates.Count > 0)
                 {
                     var subTmp = finalPath + ".aethersubs";
                     try
@@ -1242,8 +1305,8 @@ public class DownloadService
                                 : null;
                             bool embedded = !string.IsNullOrEmpty(muxedPath);
                             if (embedded) finalPath = muxedPath!;
-                            else IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
-                            subNote = embedded ? $" • {subs.Count} altyazı gömüldü" : $" • {subs.Count} altyazı eklendi";
+                            IdmSubtitleHelper.SaveSidecarSubtitles(subs, finalPath);
+                            subNote = embedded ? $" • {subs.Count} altyazı gömüldü + eklendi" : $" • {subs.Count} altyazı eklendi";
                         }
                     }
                     catch { }

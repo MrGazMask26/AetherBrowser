@@ -24,11 +24,37 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.38.13";
+    public const string CurrentReleaseId = "2.38.17";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.38.13", "2026-12-30", "Aether Ekosistem v2.38.13 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        new("2.38.17", "2026-12-31", "Aether Ekosistem v2.38.17 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi).",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (5 dosya güncellendi).",
+            "Aether Pulse Mobile v1.2.1 Android APK güncellemesi."
+        ]),
+        new("2.38.16", "2026-12-31", "Aether Ekosistem v2.38.16 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi).",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi)."
+        ]),
+        new("2.38.15", "2026-12-31", "Aether Ekosistem v2.38.15 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi)."
+        ]),
+        new("2.38.14", "2026-12-31", "Aether Ekosistem v2.38.14 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
+        ]),
+        new("2.38.13", "2026-12-30", "Aether Ekosistem v2.38.13 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
         [
             "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
             "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
@@ -697,6 +723,10 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.38.17", "2026-12-31 20:26", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi). • Aether Pulse Des..."),
+        new("2.38.16", "2026-12-31 00:50", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi). • Aether Pulse Des..."),
+        new("2.38.15", "2026-12-31 00:21", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi)."),
+        new("2.38.14", "2026-12-31 00:08", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
         new("2.38.13", "2026-12-30 23:53", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
         new("2.38.12", "2026-12-30 23:34", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),
         new("2.38.11", "2026-12-30 23:30", "Güncelleme", "Spotify Tekil MP3 İndirme Düzeltildi: Medya Merkezi → Müzik sekmesinde hem yapıştırılan open.spotify.com/track/... bağlantıları hem de açık Spotify sekmesindeki şarkılar Spotify oEmbed + sayfa metaverisi + güncel DOM okuyucu ile Sanatçı - Şarkı Adı olarak ç..."),

@@ -23,6 +23,7 @@
                 <Setter Property="BorderThickness" Value="0"/>
                 <Setter Property="Width" Value="30"/>
                 <Setter Property="Height" Value="28"/>
+                <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI"/>
                 <Setter Property="FontSize" Value="13"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Focusable" Value="False"/>
@@ -53,6 +54,7 @@
                 <Setter Property="BorderBrush" Value="#14FFFFFF"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="Padding" Value="9,3.5"/>
+                <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI"/>
                 <Setter Property="FontSize" Value="11.5"/>
                 <Setter Property="FontWeight" Value="Medium"/>
                 <Setter Property="Cursor" Value="Hand"/>
@@ -157,6 +159,7 @@
             <Style TargetType="MenuItem">
                 <Setter Property="Foreground" Value="#E6ECF3"/>
                 <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI"/>
                 <Setter Property="FontSize" Value="12.5"/>
                 <Setter Property="FontWeight" Value="Normal"/>
                 <Setter Property="Padding" Value="8,6.5,10,6.5"/>

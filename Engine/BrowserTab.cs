@@ -240,6 +240,7 @@ public class BrowserTab : Grid
     public List<CapturedMediaItem> CapturedVideos { get; } = [];
     private readonly HashSet<string> _capturedUrlSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _cachedHlsPlaylists = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte[]> _cachedSubtitles = new(StringComparer.OrdinalIgnoreCase);
     private double _pendingMediaSeekSec;
     private string _lastCapturedHlsUrl = "";
     private string _lastStrippedUrl = "";
@@ -267,6 +268,9 @@ public class BrowserTab : Grid
 
     public Dictionary<string, string> GetCachedHlsPlaylistsSnapshot() =>
         new(_cachedHlsPlaylists, StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<string, byte[]> GetCachedSubtitlesSnapshot() =>
+        new(_cachedSubtitles, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Fetches a URL directly inside WebView2's live Chromium network stack (real Chrome TLS, cookies, zstd/br)
@@ -1210,13 +1214,22 @@ public class BrowserTab : Grid
                     string reqOrigin = "";
                     try { if (args.Request.Headers.Contains("Referer")) reqReferer = args.Request.Headers.GetHeader("Referer"); } catch { }
                     try { if (args.Request.Headers.Contains("Origin")) reqOrigin = args.Request.Headers.GetHeader("Origin"); } catch { }
-                    if (args.Response != null &&
-                        ((ct != null && ct.Contains("mpegurl", StringComparison.OrdinalIgnoreCase)) ||
-                         reqUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase)))
+                    bool isHlsCandidate = (ct != null && ct.Contains("mpegurl", StringComparison.OrdinalIgnoreCase)) ||
+                                          reqUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ||
+                                          reqUrl.Contains("/master.txt", StringComparison.OrdinalIgnoreCase) ||
+                                          (reqUrl.Contains("/hls/", StringComparison.OrdinalIgnoreCase) &&
+                                           (reqUrl.Contains("master", StringComparison.OrdinalIgnoreCase) || reqUrl.Contains("playlist", StringComparison.OrdinalIgnoreCase) || reqUrl.Contains("index", StringComparison.OrdinalIgnoreCase)));
+                    bool isSubCandidate = (ct != null && (ct.Contains("vtt", StringComparison.OrdinalIgnoreCase) || ct.Contains("subrip", StringComparison.OrdinalIgnoreCase))) ||
+                                          reqUrl.Contains(".vtt", StringComparison.OrdinalIgnoreCase) ||
+                                          reqUrl.Contains(".srt", StringComparison.OrdinalIgnoreCase) ||
+                                          reqUrl.Contains(".ass", StringComparison.OrdinalIgnoreCase) ||
+                                          reqUrl.Contains(".ssa", StringComparison.OrdinalIgnoreCase);
+
+                    if (args.Response != null && (isHlsCandidate || isSubCandidate) && sizeBytes <= 4 * 1024 * 1024)
                     {
                         var respRef = args.Response;
                         var capUrl = reqUrl;
-                        _lastCapturedHlsUrl = capUrl;
+                        if (isHlsCandidate) _lastCapturedHlsUrl = capUrl;
                         _ = Task.Run(async () =>
                         {
                             try
@@ -1224,12 +1237,22 @@ public class BrowserTab : Grid
                                 var stream = await Dispatcher.InvokeAsync(async () => await respRef.GetContentAsync()).Task.Unwrap();
                                 if (stream != null)
                                 {
-                                    using var sr = new StreamReader(stream, System.Text.Encoding.UTF8);
-                                    var body = await sr.ReadToEndAsync();
-                                    if (!string.IsNullOrWhiteSpace(body) && body.Contains("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                                    using var ms = new MemoryStream();
+                                    await stream.CopyToAsync(ms);
+                                    var rawBytes = ms.ToArray();
+                                    if (rawBytes.Length > 0)
                                     {
-                                        if (_cachedHlsPlaylists.Count > 24) _cachedHlsPlaylists.Clear();
-                                        _cachedHlsPlaylists[capUrl] = body;
+                                        if (isSubCandidate)
+                                        {
+                                            if (_cachedSubtitles.Count > 48) _cachedSubtitles.Clear();
+                                            _cachedSubtitles[capUrl] = rawBytes;
+                                        }
+                                        var body = System.Text.Encoding.UTF8.GetString(rawBytes);
+                                        if (!string.IsNullOrWhiteSpace(body) && body.Contains("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            if (_cachedHlsPlaylists.Count > 32) _cachedHlsPlaylists.Clear();
+                                            _cachedHlsPlaylists[capUrl] = body;
+                                        }
                                     }
                                 }
                             }
@@ -1643,8 +1666,14 @@ public class BrowserTab : Grid
                 var pageUrl = root.TryGetProperty("pageUrl", out var pp) ? (pp.GetString() ?? "") : CurrentUrl;
                 var label = root.TryGetProperty("label", out var lp) ? (lp.GetString() ?? "") : "";
                 var lang = root.TryGetProperty("lang", out var lgp) ? (lgp.GetString() ?? "") : "";
+                var body = root.TryGetProperty("body", out var bp) ? (bp.GetString() ?? "") : "";
                 if (!string.IsNullOrWhiteSpace(subUrl) && subUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (!string.IsNullOrWhiteSpace(body) && body.Length >= 12)
+                    {
+                        if (_cachedSubtitles.Count > 48) _cachedSubtitles.Clear();
+                        _cachedSubtitles[subUrl] = System.Text.Encoding.UTF8.GetBytes(body);
+                    }
                     DetectMediaUrl(subUrl, CoreWebView2WebResourceContext.Fetch, string.IsNullOrWhiteSpace(pageUrl) ? CurrentUrl : pageUrl, "text/vtt", 0);
                     if (!string.IsNullOrWhiteSpace(label) || !string.IsNullOrWhiteSpace(lang))
                     {
@@ -1653,7 +1682,8 @@ public class BrowserTab : Grid
                         {
                             var found = CapturedVideos[idx];
                             var tag = string.IsNullOrWhiteSpace(label) ? lang : (string.IsNullOrWhiteSpace(lang) ? label : $"{label} ({lang})");
-                            CapturedVideos[idx] = found with { Title = $"{tag} - {found.Title}" };
+                            if (!found.Title.StartsWith(tag + " - ", StringComparison.OrdinalIgnoreCase))
+                                CapturedVideos[idx] = found with { Title = $"{tag} - {found.Title}" };
                         }
                     }
                 }
@@ -3856,10 +3886,22 @@ public class BrowserTab : Grid
             System.Windows.Media.SolidColorBrush IconBrush(string hex = "#9AA6B8") =>
                 new((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex));
 
+            static string MapFluent(string g) => g switch
+            {
+                "←" => "\uE72B", "→" => "\uE72A", "↻" => "\uE72C", "⎙" => "\uE749", "↓" => "\uE896",
+                "✂" => "\uE8C6", "⧉" => "\uE8C8", "⎘" => "\uE77F", "↺" => "\uE7A7", "▤" => "\uE8A5",
+                "✓" => "\uE73E", "⌕" => "\uE721", "◎" => "\uE722", "◈" => "\uE734", "+" => "\uE710",
+                "◌" => "\uE727", "◫" => "\uE745", "✦" => "\uE71B", "▸" => "\uE768", "⬡" => "\uE77B",
+                "▯" => "\uED14", "▭" => "\uE91B", "↗" => "\uE8A7", "⌘" => "\uE713", "☾" => "\uE708",
+                "▫" => "\uE943", _ => g
+            };
+            var fluentFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI");
+
             UIElement MakeGlyph(string glyph, string colorHex = "#9AA6B8") => new TextBlock
             {
-                Text = glyph,
-                FontSize = 12,
+                Text = MapFluent(glyph),
+                FontFamily = fluentFamily,
+                FontSize = 12.5,
                 Foreground = IconBrush(colorHex),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
@@ -3904,7 +3946,8 @@ public class BrowserTab : Grid
             {
                 var btn = new Button
                 {
-                    Content = glyph,
+                    Content = MapFluent(glyph),
+                    FontFamily = fluentFamily,
                     ToolTip = tip,
                     IsEnabled = enabled,
                     Height = 32,
@@ -4555,7 +4598,7 @@ public class BrowserTab : Grid
                     } else if (e.data.__aetherHlsDecrypted && window === window.top && typeof e.data.body === 'string') {
                         post({ type: 'hls_decrypted', body: e.data.body, hintUrl: e.data.hintUrl || '', pageUrl: e.data.pageUrl || '' });
                     } else if (e.data.__aetherSubDetected && window === window.top && typeof e.data.url === 'string') {
-                        post({ type: 'sub_detected', url: e.data.url, label: e.data.label || '', lang: e.data.lang || '', pageUrl: e.data.pageUrl || '' });
+                        post({ type: 'sub_detected', url: e.data.url, label: e.data.label || '', lang: e.data.lang || '', body: e.data.body || '', pageUrl: e.data.pageUrl || '' });
                     } else if (e.data.__aetherMediaDetected && window === window.top && typeof e.data.url === 'string') {
                         post({ type: 'media_detected', url: e.data.url, ct: e.data.ct || '', pageUrl: e.data.pageUrl || '' });
                     } else if (e.data.__aetherLoginCaptured && window === window.top && typeof e.data.password === 'string') {
@@ -4622,21 +4665,40 @@ public class BrowserTab : Grid
                 } catch(e) {}
 
                 const seenSubs = new Set();
-                function emitSub(subUrl, label, lang) {
+                const fetchedSubBodies = new Set();
+                const nativeFetchRef = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+                function postSubPayload(p) {
+                    if (window === window.top) post({ type: 'sub_detected', ...p });
+                    else { try { window.top.postMessage({ __aetherSubDetected: true, ...p }, '*'); } catch(e) {} }
+                }
+                function emitSub(subUrl, label, lang, bodyText) {
                     if (!subUrl || typeof subUrl !== 'string') return;
                     const trimmedSrc = subUrl.trim().replace(/\\\//g, '/');
                     if (!trimmedSrc || trimmedSrc === '#' || trimmedSrc.startsWith('data:') || trimmedSrc.startsWith('javascript:') || trimmedSrc.startsWith('about:')) return;
                     let abs = trimmedSrc;
                     try { abs = new URL(trimmedSrc, location.href).href; } catch(e) { return; }
                     if (!abs.startsWith('http://') && !abs.startsWith('https://')) return;
-                    // Never emit the current HTML page itself (e.g. from empty <track src=""> whose .src resolves to location.href)
                     if (abs === location.href || abs.split('#')[0] === location.href.split('#')[0]) return;
-                    if (seenSubs.has(abs)) return;
+                    const hasBody = typeof bodyText === 'string' && bodyText.length >= 12 && bodyText.length <= 2000000;
+                    if (seenSubs.has(abs) && (!hasBody || fetchedSubBodies.has(abs))) return;
                     if (seenSubs.size > 80) seenSubs.clear();
                     seenSubs.add(abs);
-                    const p = { url: abs, label: label || '', lang: lang || '', pageUrl: location.href };
-                    if (window === window.top) post({ type: 'sub_detected', ...p });
-                    else { try { window.top.postMessage({ __aetherSubDetected: true, ...p }, '*'); } catch(e) {} }
+                    if (hasBody) fetchedSubBodies.add(abs);
+                    postSubPayload({ url: abs, label: label || '', lang: lang || '', body: hasBody ? bodyText : '', pageUrl: location.href });
+                    // Proactively fetch subtitle body inside THIS exact frame (preserves iframe Origin, Referer, Cookies & Cloudflare TLS!)
+                    if (!hasBody && !fetchedSubBodies.has(abs) && nativeFetchRef) {
+                        fetchedSubBodies.add(abs);
+                        try {
+                            nativeFetchRef(abs, { credentials: 'include' })
+                                .then(r => (r && r.ok) ? r.text() : '')
+                                .then(txt => {
+                                    if (typeof txt === 'string' && txt.length >= 12 && txt.length <= 2000000 &&
+                                        !txt.trimStart().toLowerCase().startsWith('<!doctype') && !txt.trimStart().toLowerCase().startsWith('<html')) {
+                                        postSubPayload({ url: abs, label: label || '', lang: lang || '', body: txt, pageUrl: location.href });
+                                    }
+                                }).catch(() => {});
+                        } catch(e) {}
+                    }
                 }
 
                 // Scan JSON / JS player configs (JWPlayer, Artplayer, Plyr, Video.js, Shaka, anime/film players) for ALL subtitle & stream URLs
@@ -4715,7 +4777,7 @@ public class BrowserTab : Grid
                                             const looksHtml = headLower.startsWith('<!doctype') || headLower.startsWith('<html') || headLower.startsWith('<head') || headLower.startsWith('<body');
                                             if (!looksHtml && (head.startsWith('WEBVTT') || head.startsWith('[Script Info]') ||
                                                 /\.(vtt|srt|ass|ssa)(\?|$)/i.test(absUrl))) {
-                                                emitSub(absUrl, '', '');
+                                                emitSub(absUrl, '', '', rt);
                                             }
                                             if (head.startsWith('{') || head.startsWith('[')) {
                                                 scanTextForManifestSubs(rt);
@@ -4765,7 +4827,9 @@ public class BrowserTab : Grid
                                         const isJsonLike = ct.includes('json') || ct.includes('javascript');
                                         if (isHlsLike || isDashLike || isSubLike) {
                                             if (isDashLike) emitMedia(finalUrl, 'application/dash+xml');
-                                            if (isSubLike) emitSub(finalUrl, '', '');
+                                            if (isSubLike) {
+                                                resp.clone().text().then(txt => emitSub(finalUrl, '', '', txt)).catch(() => emitSub(finalUrl, '', ''));
+                                            }
                                             if (isHlsLike) {
                                                 emitMedia(finalUrl, 'application/vnd.apple.mpegurl');
                                                 resp.clone().text().then(txt => emitHls(txt, finalUrl)).catch(() => {});

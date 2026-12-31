@@ -325,10 +325,10 @@ public class SettingsData
     public Dictionary<string, SiteProfileRule> SiteProfiles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<WorkspaceDef> Workspaces { get; set; } =
     [
-        new() { Id = "default", Name = "Genel", Icon = "◈", Color = "#8F95F7" },
-        new() { Id = "work", Name = "İş / Okul", Icon = "⟐", Color = "#38BDF8" },
-        new() { Id = "media", Name = "Medya", Icon = "◇", Color = "#F472B6" },
-        new() { Id = "gaming", Name = "Oyun", Icon = "❖", Color = "#FA1E4E" },
+        new() { Id = "default", Name = "Genel", Icon = "\uE774", Color = "#8F95F7" },
+        new() { Id = "work", Name = "İş / Okul", Icon = "\uE821", Color = "#38BDF8" },
+        new() { Id = "media", Name = "Medya", Icon = "\uE714", Color = "#F472B6" },
+        new() { Id = "gaming", Name = "Oyun", Icon = "\uE7FC", Color = "#FA1E4E" },
     ];
     public string ActiveWorkspaceId { get; set; } = "default";
     public string ActiveBrowserModeId { get; set; } = "";
@@ -341,7 +341,7 @@ public class SettingsData
         new()
         {
             Id = "work", Name = "İş / Odak", Description = "Dikkat dağıtıcıları engeller, arka planı sadeleştirir ve diğer çalışma alanlarını uyutur.",
-            Icon = "⟐", Theme = "Obsidian Graphite",
+            Icon = "\uE821", Theme = "Obsidian Graphite",
             DisableLiveWallpaper = true, ShowBookmarksBar = false, HideSidebarRail = false,
             CompactMode = false, MuteUiSounds = true, MuteAllTabs = false, EcoMode = false, SleepOtherWorkspaces = true,
             TargetWorkspaceId = "work", FocusBlockerEnabled = true,
@@ -351,7 +351,7 @@ public class SettingsData
         new()
         {
             Id = "fun", Name = "Oyun / Performans", Description = "Eko mod + düşük RAM/GPU kullanımı ve arka plan sekmelerini otomatik uyutma.",
-            Icon = "❖", Theme = "Obsidian Indigo",
+            Icon = "\uE7FC", Theme = "Obsidian Indigo",
             DisableLiveWallpaper = true, ShowBookmarksBar = true, HideSidebarRail = false,
             CompactMode = true, MuteUiSounds = false, MuteAllTabs = false, EcoMode = true, SleepOtherWorkspaces = true,
             TargetWorkspaceId = "gaming", FocusBlockerEnabled = false, IsBuiltIn = false
@@ -359,7 +359,7 @@ public class SettingsData
         new()
         {
             Id = "night", Name = "Gece / Okuma", Description = "Tüm sitelerde karanlık modu zorlar, kenar çubuğunu gizler ve göz yormayan sade arayüz sunar.",
-            Icon = "☾", Theme = "AMOLED Pitch",
+            Icon = "\uE708", Theme = "AMOLED Pitch",
             DisableLiveWallpaper = true, ShowBookmarksBar = false, HideSidebarRail = true,
             CompactMode = true, MuteUiSounds = true, MuteAllTabs = false, EcoMode = false, ForceDarkMode = true,
             TargetWorkspaceId = "", FocusBlockerEnabled = false, IsBuiltIn = false
@@ -367,23 +367,24 @@ public class SettingsData
     ];
     public List<ContainerDef> Containers { get; set; } =
     [
-        new() { Name = "Kişisel", Icon = "◈", Color = "#38BDF8" },
-        new() { Name = "İş", Icon = "⟐", Color = "#A855F7" },
-        new() { Name = "Okul", Icon = "◇", Color = "#34D399" },
-        new() { Name = "Oyun", Icon = "❖", Color = "#F43F5E" },
-        new() { Name = "Alışveriş", Icon = "⬡", Color = "#FB923C" },
+        new() { Name = "Kişisel", Icon = "\uE77B", Color = "#38BDF8" },
+        new() { Name = "İş", Icon = "\uE821", Color = "#A855F7" },
+        new() { Name = "Okul", Icon = "\uE82D", Color = "#34D399" },
+        new() { Name = "Oyun", Icon = "\uE7FC", Color = "#F43F5E" },
+        new() { Name = "Alışveriş", Icon = "\uE7BF", Color = "#FB923C" },
     ];
     public List<WebPanelItem> WebPanels { get; set; } =
     [
-        new() { Name = "WhatsApp", Icon = "W", Url = "https://web.whatsapp.com" },
-        new() { Name = "Discord", Icon = "D", Url = "https://discord.com/app" },
-        new() { Name = "Spotify", Icon = "♪", Url = "https://open.spotify.com" },
-        new() { Name = "YouTube", Icon = "▸", Url = "https://www.youtube.com" },
-        new() { Name = "YT Music", Icon = "♫", Url = "https://music.youtube.com" },
-        new() { Name = "ChatGPT", Icon = "◈", Url = "https://chatgpt.com" },
+        new() { Name = "WhatsApp", Icon = "\uE8BD", Url = "https://web.whatsapp.com" },
+        new() { Name = "Discord", Icon = "\uE8BD", Url = "https://discord.com/app" },
+        new() { Name = "Spotify", Icon = "\uEC4F", Url = "https://open.spotify.com" },
+        new() { Name = "YouTube", Icon = "\uE714", Url = "https://www.youtube.com" },
+        new() { Name = "YT Music", Icon = "\uEC4F", Url = "https://music.youtube.com" },
+        new() { Name = "ChatGPT", Icon = "\uE99A", Url = "https://chatgpt.com" },
     ];
     public bool WebPanelsYouTubeSeeded { get; set; } = false;
     public bool GlyphsRefinedV1 { get; set; } = false;
+    public bool GlyphsRefinedV2 { get; set; } = false;
     public int WebPanelWidth { get; set; } = 410;
     public double WindowWidth { get; set; } = 1380;
     public double WindowHeight { get; set; } = 860;
@@ -863,6 +864,49 @@ public class SettingsService
             foreach (var m in Data.BrowserModes) m.Icon = RefineIcon(m.Icon, "◇");
             foreach (var p in Data.WebPanels) p.Icon = RefineIcon(p.Icon, "◈");
             Data.GlyphsRefinedV1 = true;
+            dirty = true;
+        }
+        if (!Data.GlyphsRefinedV2)
+        {
+            foreach (var w in Data.Workspaces)
+            {
+                if (w.Icon is "◈" or "🌐" or "" or null) w.Icon = w.Id == "work" ? "\uE821" : (w.Id == "media" ? "\uE714" : (w.Id == "gaming" ? "\uE7FC" : "\uE774"));
+                else if (w.Icon is "⟐" or "💼") w.Icon = "\uE821";
+                else if (w.Icon is "◇" or "🎬") w.Icon = "\uE714";
+                else if (w.Icon is "❖" or "🎮") w.Icon = "\uE7FC";
+            }
+            foreach (var c in Data.Containers)
+            {
+                var nl = (c.Name ?? "").ToLowerInvariant();
+                if (c.Icon is "◈" or "⟐" or "◇" or "❖" or "⬡" or "👤" or "💼" or "🎓" or "🎮" or "🛒" or "" or null)
+                {
+                    c.Icon = nl.Contains("iş") || nl.Contains("work") ? "\uE821"
+                        : (nl.Contains("okul") || nl.Contains("school") ? "\uE82D"
+                        : (nl.Contains("oyun") || nl.Contains("game") ? "\uE7FC"
+                        : (nl.Contains("alış") || nl.Contains("shop") ? "\uE7BF" : "\uE77B")));
+                }
+            }
+            foreach (var m in Data.BrowserModes)
+            {
+                var ml = (m.Name ?? "").ToLowerInvariant();
+                if (m.Icon is "◈" or "⟐" or "◇" or "❖" or "✧" or "☾" or "" or null)
+                {
+                    m.Icon = ml.Contains("gece") || ml.Contains("okuma") || m.Id == "night" ? "\uE708"
+                        : (ml.Contains("oyun") || m.Id == "fun" ? "\uE7FC" : "\uE821");
+                }
+            }
+            foreach (var p in Data.WebPanels)
+            {
+                var pl = (p.Name ?? "").ToLowerInvariant();
+                if (p.Icon is "◈" or "◇" or "W" or "D" or "♪" or "♫" or "▸" or "" or null)
+                {
+                    p.Icon = pl.Contains("music") || pl.Contains("spotify") ? "\uEC4F"
+                        : (pl.Contains("youtube") || pl.Contains("twitch") ? "\uE714"
+                        : (pl.Contains("gpt") || pl.Contains("ai") || pl.Contains("claude") ? "\uE99A" : "\uE8BD"));
+                }
+            }
+            Data.IconStyle = "fluent";
+            Data.GlyphsRefinedV2 = true;
             dirty = true;
         }
         if (dirty) Save();

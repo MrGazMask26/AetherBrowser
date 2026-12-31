@@ -7,7 +7,14 @@ using System.Text.RegularExpressions;
 
 namespace AetherV2.Core.Idm;
 
-public sealed record IdmSubtitleCandidate(string Url, string Label, string Language, string Referer);
+public sealed record IdmSubtitleCandidate(
+    string Url,
+    string Label,
+    string Language,
+    string Referer,
+    string Origin = "",
+    string Cookie = "",
+    byte[]? CachedBytes = null);
 
 /// <summary>Browser session handed to the download engine (IDM-style: URL + Referer + User-Agent + Cookies).</summary>
 public sealed class IdmRequestContext
@@ -23,6 +30,8 @@ public sealed class IdmRequestContext
     public Func<string, CancellationToken, Task<byte[]?>>? BrowserFetchAsync { get; set; }
     /// <summary>HLS playlists already captured directly from WebView2 responses (bypasses single-use/TLS blocks).</summary>
     public Dictionary<string, string> CachedPlaylists { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Raw subtitle bytes already captured directly from WebView2 / player iframes.</summary>
+    public Dictionary<string, byte[]> CachedSubtitles { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>External subtitle tracks (.vtt / .srt / .ass) captured from the page or player iframes.</summary>
     public List<IdmSubtitleCandidate> SubtitleCandidates { get; } = [];
     /// <summary>Preferred subtitle language codes (e.g. "tr,en").</summary>
@@ -42,6 +51,7 @@ public sealed class IdmRequestContext
         };
         foreach (var kv in ExtraHeaders) c.ExtraHeaders[kv.Key] = kv.Value;
         foreach (var kv in CachedPlaylists) c.CachedPlaylists[kv.Key] = kv.Value;
+        foreach (var kv in CachedSubtitles) c.CachedSubtitles[kv.Key] = kv.Value;
         c.SubtitleCandidates.AddRange(SubtitleCandidates);
         return c;
     }

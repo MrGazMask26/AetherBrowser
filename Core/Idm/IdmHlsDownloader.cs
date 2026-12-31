@@ -38,7 +38,7 @@ public sealed class HlsMedia
     public bool EndList { get; set; }
     public double TotalDuration => Segments.Sum(s => s.Duration);
 }
-public sealed record IdmHlsResult(string Path, string? Warning);
+public sealed record IdmHlsResult(string Path, string? Warning, int AudioCount = 0, int SubtitleCount = 0, bool SubsEmbedded = false);
 
 /// <summary>
 /// Native HLS engine (what IDM / JDownloader do internally):
@@ -773,15 +773,14 @@ public sealed class IdmHlsDownloader
                 var muxed = await IdmSubtitleHelper.EmbedSubtitlesIntoVideoAsync(ffmpeg, finalPath, subtitles, ct);
                 if (!string.IsNullOrEmpty(muxed)) { finalPath = muxed; subsEmbedded = true; }
             }
-            // Only leave separate sidecar .srt/.ass files if embedding into the video file failed (e.g. no ffmpeg)
-            if (!subsEmbedded)
-                IdmSubtitleHelper.SaveSidecarSubtitles(subtitles, finalPath);
+            // Always also save clean sidecar .srt/.ass files next to the video so EVERY player (WMP, VLC, TV, Pulse) picks them up immediately
+            IdmSubtitleHelper.SaveSidecarSubtitles(subtitles, finalPath);
         }
 
         try { Directory.Delete(tmp, true); } catch { }
         _phase = "done";
         Report(true);
-        return new IdmHlsResult(finalPath, warning);
+        return new IdmHlsResult(finalPath, warning, downloadedAudios.Count, subtitles.Count, subsEmbedded);
     }
 
     private string UniqueOut(string ext)

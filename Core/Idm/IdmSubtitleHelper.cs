@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -10,15 +11,58 @@ public sealed record DownloadedSubtitle(string FilePath, string IsoLang, string 
 
 /// <summary>
 /// Downloads HLS SUBTITLES renditions (including segmented .m3u8 WebVTT) and page/iframe external subtitles
-/// (.vtt / .srt / .ass), normalizes WebVTT to clean UTF-8 SRT, and generates ffmpeg soft-sub muxing arguments
-/// so every video downloads with Video + Audio + Subtitles combined in one file (plus sidecar .srt/.ass).
+/// (.vtt / .srt / .ass), decodes UTF-8 / UTF-16 / Turkish Windows-1254 cleanly, normalizes WebVTT to UTF-8 SRT
+/// (with zero-drop raw fallback), and embeds + saves sidecar subtitles reliably.
 /// </summary>
 public static class IdmSubtitleHelper
 {
+    static IdmSubtitleHelper()
+    {
+        try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch { }
+    }
+
     private static readonly Regex TimeLineRe = new(
-        @"^(?:(?<h1>\d{1,2}):)?(?<m1>\d{2}):(?<s1>\d{2})[\.,](?<ms1>\d{3})\s*-->\s*(?:(?<h2>\d{1,2}):)?(?<m2>\d{2}):(?<s2>\d{2})[\.,](?<ms2>\d{3})",
+        @"(?:(?<h1>\d{1,2}):)?(?<m1>\d{1,2}):(?<s1>\d{1,2})(?:[\.,](?<ms1>\d{1,3}))?\s*-->\s*(?:(?<h2>\d{1,2}):)?(?<m2>\d{1,2}):(?<s2>\d{1,2})(?:[\.,](?<ms2>\d{1,3}))?",
         RegexOptions.Compiled);
     private static readonly Regex TagRe = new(@"<[^>]+>", RegexOptions.Compiled);
+
+    public static string DecodeSubtitleBytes(byte[]? raw)
+    {
+        if (raw == null || raw.Length == 0) return "";
+        byte[] data = raw;
+        // Decompress GZip if server sent raw gzip bytes
+        if (data.Length >= 2 && data[0] == 0x1F && data[1] == 0x8B)
+        {
+            try
+            {
+                using var ms = new MemoryStream(data);
+                using var gz = new GZipStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                gz.CopyTo(outMs);
+                data = outMs.ToArray();
+            }
+            catch { }
+        }
+        // Check BOMs (UTF-8, UTF-16LE, UTF-16BE)
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+            return Encoding.UTF8.GetString(data, 3, data.Length - 3);
+        if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE)
+            return Encoding.Unicode.GetString(data, 2, data.Length - 2);
+        if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(data, 2, data.Length - 2);
+
+        // Try strict UTF-8 first; if invalid byte sequences exist (Turkish Windows-1254 / ISO-8859-9 .srt), decode as 1254!
+        try
+        {
+            var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            return strictUtf8.GetString(data);
+        }
+        catch
+        {
+            try { return Encoding.GetEncoding(1254).GetString(data); }
+            catch { return Encoding.UTF8.GetString(data); }
+        }
+    }
 
     public static async Task<List<DownloadedSubtitle>> DownloadSubtitlesAsync(
         IdmRequestContext ctx, HlsMaster? master, string tmpDir, CancellationToken ct)
@@ -26,7 +70,7 @@ public static class IdmSubtitleHelper
         var results = new List<DownloadedSubtitle>();
         if (!ctx.IncludeSubtitles) return results;
 
-        var candidates = new List<(string Url, string Label, string Lang, string Referer)>();
+        var candidates = new List<IdmSubtitleCandidate>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // 1. HLS Master SUBTITLES renditions
@@ -37,7 +81,17 @@ public static class IdmSubtitleHelper
                 if (!r.Type.Equals("SUBTITLES", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(r.Uri))
                     continue;
                 if (seen.Add(r.Uri))
-                    candidates.Add((r.Uri, string.IsNullOrWhiteSpace(r.Name) ? r.Language : r.Name, r.Language, ctx.Referer));
+                {
+                    ctx.CachedSubtitles.TryGetValue(r.Uri, out var cachedB);
+                    candidates.Add(new IdmSubtitleCandidate(
+                        r.Uri,
+                        string.IsNullOrWhiteSpace(r.Name) ? r.Language : r.Name,
+                        r.Language,
+                        ctx.Referer,
+                        ctx.ExtraHeaders.TryGetValue("Origin", out var orig) ? orig : "",
+                        ctx.Cookie,
+                        cachedB));
+                }
             }
         }
 
@@ -49,7 +103,17 @@ public static class IdmSubtitleHelper
             {
                 var inferredLang = !string.IsNullOrWhiteSpace(s.Language) ? s.Language : InferLangFromText(s.Label + " " + s.Url);
                 var label = string.IsNullOrWhiteSpace(s.Label) ? LangDisplayName(inferredLang) : s.Label;
-                candidates.Add((s.Url, label, inferredLang, string.IsNullOrWhiteSpace(s.Referer) ? ctx.Referer : s.Referer));
+                var cachedB = s.CachedBytes;
+                if ((cachedB == null || cachedB.Length == 0) && ctx.CachedSubtitles.TryGetValue(s.Url, out var cb2))
+                    cachedB = cb2;
+                candidates.Add(new IdmSubtitleCandidate(
+                    s.Url,
+                    label,
+                    inferredLang,
+                    string.IsNullOrWhiteSpace(s.Referer) ? ctx.Referer : s.Referer,
+                    s.Origin,
+                    s.Cookie,
+                    cachedB));
             }
         }
 
@@ -71,7 +135,7 @@ public static class IdmSubtitleHelper
         }
 
         var ordered = candidates
-            .OrderBy(c => Score(c.Lang, c.Label, c.Url))
+            .OrderBy(c => Score(c.Language, c.Label, c.Url))
             .Take(24)
             .ToList();
 
@@ -83,22 +147,51 @@ public static class IdmSubtitleHelper
             ct.ThrowIfCancellationRequested();
             try
             {
+                // Build exact per-subtitle request context (own CookieHost, own Cookie, own Origin, own Referer — NEVER pollute with video CDN Origin!)
                 var subCtx = ctx.Clone(cand.Url);
-                if (!string.IsNullOrWhiteSpace(cand.Referer)) subCtx.Referer = cand.Referer;
+                subCtx.CookieHost = IdmRequestContext.HostOf(cand.Url);
+                if (!string.IsNullOrWhiteSpace(cand.Cookie))
+                    subCtx.Cookie = cand.Cookie;
+                if (!string.IsNullOrWhiteSpace(cand.Referer))
+                    subCtx.Referer = cand.Referer;
+                subCtx.ExtraHeaders.Remove("Origin");
+                if (!string.IsNullOrWhiteSpace(cand.Origin))
+                    subCtx.ExtraHeaders["Origin"] = cand.Origin;
 
-                string rawText;
-                if (cand.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+                string rawText = "";
+                // 0. Instant hit from WebView2 / iframe pre-cache!
+                if (cand.CachedBytes != null && cand.CachedBytes.Length >= 12)
                 {
+                    rawText = DecodeSubtitleBytes(cand.CachedBytes);
+                }
+
+                if (string.IsNullOrWhiteSpace(rawText) || rawText.Length < 12)
+                {
+                    if (cand.Url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase))
+                    {
+                        rawText = await DownloadHlsSubtitlePlaylistAsync(subCtx, cand.Url, ct);
+                    }
+                    else
+                    {
+                        rawText = await FetchSubtitleTextAsync(subCtx, cand.Url, ct);
+                    }
+                }
+
+                // If cached or fetched body is actually an HLS subtitle playlist (#EXTM3U, e.g. sub.txt), expand all its segments!
+                if (!string.IsNullOrWhiteSpace(rawText) &&
+                    rawText.TrimStart('\uFEFF', ' ', '\t', '\r', '\n').StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
+                {
+                    subCtx.CachedPlaylists[cand.Url] = rawText;
                     rawText = await DownloadHlsSubtitlePlaylistAsync(subCtx, cand.Url, ct);
                 }
-                else
+
+                if (string.IsNullOrWhiteSpace(rawText) || rawText.Length < 12)
                 {
-                    rawText = await FetchSubtitleTextAsync(subCtx, cand.Url, ct);
+                    App.ActivityLog?.Log("SUB", "WARN", $"Altyazı boş/indirilemedi: {cand.Url}");
+                    continue;
                 }
 
-                if (string.IsNullOrWhiteSpace(rawText) || rawText.Length < 12) continue;
-
-                var shortLang = NormalizeShortLang(cand.Lang);
+                var shortLang = NormalizeShortLang(cand.Language);
                 if (string.IsNullOrEmpty(shortLang)) shortLang = InferLangFromText(cand.Label + " " + cand.Url);
                 if (string.IsNullOrEmpty(shortLang)) shortLang = "und";
 
@@ -111,27 +204,41 @@ public static class IdmSubtitleHelper
                 bool hasAssBody = trimmed.StartsWith("[Script Info]", StringComparison.OrdinalIgnoreCase) ||
                                   (trimmed.Contains("[Events]", StringComparison.OrdinalIgnoreCase) &&
                                    trimmed.Contains("Dialogue:", StringComparison.OrdinalIgnoreCase));
-                bool isAss = hasAssBody;
-
-                if (isAss)
+                if (hasAssBody)
                 {
                     var path = Path.Combine(tmpDir, $"sub_{subIdx++}_{shortLang}.ass");
                     await File.WriteAllTextAsync(path, trimmed, new UTF8Encoding(false), ct);
                     results.Add(new DownloadedSubtitle(path, isoLang, title, shortLang, true));
+                    App.ActivityLog?.Log("SUB", "SUCCESS", $"Altyazı hazır [ASS/{shortLang}]: {title}");
                 }
                 else
                 {
-                    var srt = trimmed.StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase) ||
-                              trimmed.Contains("WEBVTT", StringComparison.OrdinalIgnoreCase)
-                        ? ConvertVttToSrt(trimmed)
-                        : NormalizeSrt(trimmed);
-                    if (string.IsNullOrWhiteSpace(srt) || !HasValidTimestampCue(srt)) continue;
-                    var path = Path.Combine(tmpDir, $"sub_{subIdx++}_{shortLang}.srt");
-                    await File.WriteAllTextAsync(path, srt, new UTF8Encoding(false), ct);
-                    results.Add(new DownloadedSubtitle(path, isoLang, title, shortLang, false));
+                    bool isVtt = trimmed.StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase) ||
+                                 trimmed.Contains("WEBVTT", StringComparison.OrdinalIgnoreCase);
+                    var srt = isVtt ? ConvertVttToSrt(trimmed) : NormalizeSrt(trimmed);
+
+                    if (!string.IsNullOrWhiteSpace(srt) && HasValidTimestampCue(srt))
+                    {
+                        var path = Path.Combine(tmpDir, $"sub_{subIdx++}_{shortLang}.srt");
+                        await File.WriteAllTextAsync(path, srt, new UTF8Encoding(false), ct);
+                        results.Add(new DownloadedSubtitle(path, isoLang, title, shortLang, false));
+                        App.ActivityLog?.Log("SUB", "SUCCESS", $"Altyazı hazır [SRT/{shortLang}]: {title}");
+                    }
+                    else if (trimmed.Contains("-->", StringComparison.Ordinal))
+                    {
+                        // Zero-drop fallback: never discard a real subtitle file with '-->' cues even if timestamp format is non-standard!
+                        var ext = isVtt ? ".vtt" : ".srt";
+                        var path = Path.Combine(tmpDir, $"sub_{subIdx++}_{shortLang}{ext}");
+                        await File.WriteAllTextAsync(path, trimmed, new UTF8Encoding(false), ct);
+                        results.Add(new DownloadedSubtitle(path, isoLang, title, shortLang, false));
+                        App.ActivityLog?.Log("SUB", "SUCCESS", $"Altyazı hazır [HAM {ext.ToUpperInvariant()}/{shortLang}]: {title}");
+                    }
                 }
             }
-            catch { /* Never fail a video download because one subtitle track failed */ }
+            catch (Exception ex)
+            {
+                App.ActivityLog?.Log("SUB", "WARN", $"Altyazı işleme hatası ({cand.Url}): {ex.Message}");
+            }
         }
 
         return results;
@@ -175,31 +282,92 @@ public static class IdmSubtitleHelper
         return sb.ToString();
     }
 
+    private static async Task<byte[]?> FetchRawBytesWithDecompressAsync(IdmRequestContext ctx, string url, CancellationToken ct)
+    {
+        var (resp, _) = await IdmHttp.SendAsync(ctx, url, null, null, ct, HttpCompletionOption.ResponseContentRead);
+        using (resp)
+        {
+            if (!resp.IsSuccessStatusCode)
+                throw new HttpRequestException($"HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
+            var raw = await resp.Content.ReadAsByteArrayAsync(ct);
+            if (raw.Length == 0) return raw;
+            var enc = string.Join(",", resp.Content.Headers.ContentEncoding).ToLowerInvariant();
+            if (enc.Contains("gzip") || (raw.Length >= 2 && raw[0] == 0x1F && raw[1] == 0x8B))
+            {
+                using var ms = new MemoryStream(raw);
+                using var gz = new GZipStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                await gz.CopyToAsync(outMs, ct);
+                return outMs.ToArray();
+            }
+            if (enc.Contains("br"))
+            {
+                using var ms = new MemoryStream(raw);
+                using var br = new BrotliStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                await br.CopyToAsync(outMs, ct);
+                return outMs.ToArray();
+            }
+            if (enc.Contains("deflate"))
+            {
+                using var ms = new MemoryStream(raw);
+                using var df = new DeflateStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                await df.CopyToAsync(outMs, ct);
+                return outMs.ToArray();
+            }
+            return raw;
+        }
+    }
+
     private static async Task<string> FetchSubtitleTextAsync(IdmRequestContext ctx, string url, CancellationToken ct)
     {
+        if (ctx.CachedSubtitles.TryGetValue(url, out var cached) && cached != null && cached.Length >= 12)
+            return DecodeSubtitleBytes(cached);
+
+        // 1. Try with exact subtitle Referer + Origin + Cookie
         try
         {
-            return await IdmHlsDownloader.FetchTextAsync(ctx, url, ct);
-        }
-        catch when (!string.IsNullOrWhiteSpace(ctx.Referer))
-        {
-            try
-            {
-                var noRef = ctx.Clone(url);
-                noRef.Referer = "";
-                return await IdmHlsDownloader.FetchTextAsync(noRef, url, ct);
-            }
-            catch { }
+            var bytes = await FetchRawBytesWithDecompressAsync(ctx, url, ct);
+            if (bytes != null && bytes.Length >= 12)
+                return DecodeSubtitleBytes(bytes);
         }
         catch { }
 
+        // 2. Retry with Referer only (no Origin — some subtitle CDNs 403 on cross-origin Origin header)
+        if (!string.IsNullOrWhiteSpace(ctx.Referer))
+        {
+            try
+            {
+                var refOnly = ctx.Clone(url);
+                refOnly.ExtraHeaders.Remove("Origin");
+                var bytes = await FetchRawBytesWithDecompressAsync(refOnly, url, ct);
+                if (bytes != null && bytes.Length >= 12)
+                    return DecodeSubtitleBytes(bytes);
+            }
+            catch { }
+        }
+
+        // 3. Retry with clean headers (no Origin, no Referer)
+        try
+        {
+            var clean = ctx.Clone(url);
+            clean.Referer = "";
+            clean.ExtraHeaders.Remove("Origin");
+            var bytes = await FetchRawBytesWithDecompressAsync(clean, url, ct);
+            if (bytes != null && bytes.Length >= 12)
+                return DecodeSubtitleBytes(bytes);
+        }
+        catch { }
+
+        // 4. Fallback to Chromium live fetch
         if (ctx.BrowserFetchAsync != null)
         {
             try
             {
                 var bytes = await ctx.BrowserFetchAsync(url, ct);
-                if (bytes != null && bytes.Length > 0)
-                    return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+                if (bytes != null && bytes.Length >= 12)
+                    return DecodeSubtitleBytes(bytes);
             }
             catch { }
         }
@@ -244,7 +412,8 @@ public static class IdmSubtitleHelper
             foreach (var s in subs)
             {
                 if (!File.Exists(s.FilePath)) continue;
-                var ext = s.IsAss ? ".ass" : ".srt";
+                var ext = Path.GetExtension(s.FilePath);
+                if (string.IsNullOrWhiteSpace(ext)) ext = s.IsAss ? ".ass" : ".srt";
                 var suffix = string.IsNullOrEmpty(s.ShortLang) || s.ShortLang == "und" ? "" : "." + s.ShortLang;
                 var outPath = Path.Combine(dir, stem + suffix + ext);
                 int k = 2;
@@ -376,7 +545,13 @@ public static class IdmSubtitleHelper
 
             var h1 = m.Groups["h1"].Success ? m.Groups["h1"].Value.PadLeft(2, '0') : "00";
             var h2 = m.Groups["h2"].Success ? m.Groups["h2"].Value.PadLeft(2, '0') : "00";
-            var ts = $"{h1}:{m.Groups["m1"].Value}:{m.Groups["s1"].Value},{m.Groups["ms1"].Value} --> {h2}:{m.Groups["m2"].Value}:{m.Groups["s2"].Value},{m.Groups["ms2"].Value}";
+            var m1 = m.Groups["m1"].Value.PadLeft(2, '0');
+            var s1 = m.Groups["s1"].Value.PadLeft(2, '0');
+            var ms1 = m.Groups["ms1"].Success ? m.Groups["ms1"].Value.PadRight(3, '0') : "000";
+            var m2 = m.Groups["m2"].Value.PadLeft(2, '0');
+            var s2 = m.Groups["s2"].Value.PadLeft(2, '0');
+            var ms2 = m.Groups["ms2"].Success ? m.Groups["ms2"].Value.PadRight(3, '0') : "000";
+            var ts = $"{h1}:{m1}:{s1},{ms1} --> {h2}:{m2}:{s2},{ms2}";
 
             i++;
             var body = new List<string>();
@@ -435,7 +610,13 @@ public static class IdmSubtitleHelper
             {
                 var h1 = m.Groups["h1"].Success ? m.Groups["h1"].Value.PadLeft(2, '0') : "00";
                 var h2 = m.Groups["h2"].Success ? m.Groups["h2"].Value.PadLeft(2, '0') : "00";
-                sb.AppendLine($"{h1}:{m.Groups["m1"].Value}:{m.Groups["s1"].Value},{m.Groups["ms1"].Value} --> {h2}:{m.Groups["m2"].Value}:{m.Groups["s2"].Value},{m.Groups["ms2"].Value}");
+                var m1 = m.Groups["m1"].Value.PadLeft(2, '0');
+                var s1 = m.Groups["s1"].Value.PadLeft(2, '0');
+                var ms1 = m.Groups["ms1"].Success ? m.Groups["ms1"].Value.PadRight(3, '0') : "000";
+                var m2 = m.Groups["m2"].Value.PadLeft(2, '0');
+                var s2 = m.Groups["s2"].Value.PadLeft(2, '0');
+                var ms2 = m.Groups["ms2"].Success ? m.Groups["ms2"].Value.PadRight(3, '0') : "000";
+                sb.AppendLine($"{h1}:{m1}:{s1},{ms1} --> {h2}:{m2}:{s2},{ms2}");
             }
             else sb.AppendLine(l);
         }

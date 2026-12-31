@@ -465,7 +465,7 @@ public partial class MainWindow : Window
         BookmarksBarBorder.Visibility = App.Settings.Data.ShowBookmarksBar ? Visibility.Visible : Visibility.Collapsed;
         SidebarRail.Visibility = App.Settings.Data.ShowSidebarRail ? Visibility.Visible : Visibility.Collapsed;
         ApplyVerticalTabsMode(App.Settings.Data.VerticalTabs);
-        ShieldsBtn.Content = $"◈ {App.Settings.Data.TotalAdsBlocked}";
+        ShieldsBtn.Content = $"\uEA18 {App.Settings.Data.TotalAdsBlocked}";
         ApplyAestheticPreferences();
     }
 
@@ -1229,7 +1229,7 @@ public partial class MainWindow : Window
     private void OnTabAdBlocked(BrowserTab _, string blockedUrl)
     {
         App.Settings.Data.TotalAdsBlocked++;
-        ShieldsBtn.Content = $"◈ {App.Settings.Data.TotalAdsBlocked}";
+        ShieldsBtn.Content = $"\uEA18 {App.Settings.Data.TotalAdsBlocked}";
         if (Uri.TryCreate(blockedUrl, UriKind.Absolute, out var bu))
             App.ActivityLog.Log("SHIELD", "INFO", $"Reklam/izleyici engellendi: {bu.Host}");
     }
@@ -2897,7 +2897,14 @@ public partial class MainWindow : Window
 
         static TextBlock TabGlyph(string g, string hex = "#9AA6B8") => new()
         {
-            Text = g,
+            Text = g switch
+            {
+                "+" => "\uE710", "↻" => "\uE72C", "⧉" => "\uE8C8", "◈" => "\uE718",
+                "♪" => "\uE767", "×" => "\uE711", "◌" => "\uE74F", "◫" => "\uE745",
+                "↗" => "\uE8A7", "❖" => "\uE8F1", "⌘" => "\uE713", "↺" => "\uE7A7",
+                "☾" => "\uE708", _ => g
+            },
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets, Segoe UI"),
             FontSize = 12,
             Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -4292,7 +4299,7 @@ public partial class MainWindow : Window
     {
         var tab = ActiveTab;
         if (tab == null) return;
-        VolumeBtn.Content = tab.IsMuted ? "⊘ %0" : $"◉ %{tab.VolumePercent}";
+        VolumeBtn.Content = tab.IsMuted ? "\uE74F %0" : $"\uE767 %{tab.VolumePercent}";
     }
 
     private void VolumeBtn_Click(object sender, RoutedEventArgs e)
@@ -4485,13 +4492,13 @@ public partial class MainWindow : Window
         bool enabled = App.Settings.IsShieldsEnabledForHost(curHost);
         if (enabled)
         {
-            ShieldsBtn.Content = $"◈ {App.Settings.Data.TotalAdsBlocked}";
+            ShieldsBtn.Content = $"\uEA18 {App.Settings.Data.TotalAdsBlocked}";
             ShieldsBtn.Foreground = (Brush)Application.Current.Resources["HighlightBrush"];
             ShieldsBtn.BorderBrush = (Brush)Application.Current.Resources["AccentBrightBrush"];
         }
         else
         {
-            ShieldsBtn.Content = "◇ KAPALI";
+            ShieldsBtn.Content = "\uEA18 KAPALI";
             ShieldsBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FDA4AF"));
             ShieldsBtn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9F1239"));
         }
@@ -6157,7 +6164,8 @@ public partial class MainWindow : Window
         }
         var dlBtn = new Button
         {
-            Content = isAudio ? "Ses İndir" : (m.StreamType is "SUB" or "EBOOK" ? "Dosya İndir" : (isMaster ? (subCount > 0 ? "★ 3'ü 1 Arada İndir" : "★ Ana MP4 İndir") : "IDM MP4 İndir")),
+            Content = isAudio ? "Ses İndir" : (m.StreamType is "SUB" or "EBOOK" ? "Dosya İndir" : (isMaster ? (subCount > 0 ? "★ Tam İndir" : "★ Videoyu İndir") : "MP4 İndir")),
+            ToolTip = isMaster ? "Video, tüm ses kanalları ve tüm altyazıları tek dosyada indir" : null,
             Style = (Style)Application.Current.Resources["PillButton"],
             Padding = new Thickness(9, 3, 9, 3), FontSize = 11, Margin = new Thickness(0, 0, 5, 0)
         };
@@ -6184,10 +6192,24 @@ public partial class MainWindow : Window
             {
                 foreach (var kv in tab.GetCachedHlsPlaylistsSnapshot())
                     ctx.CachedPlaylists[kv.Key] = kv.Value;
+                var cachedSubs = tab.GetCachedSubtitlesSnapshot();
+                foreach (var kv in cachedSubs)
+                    ctx.CachedSubtitles[kv.Key] = kv.Value;
                 foreach (var sub in tab.CapturedVideos.Where(v => v.StreamType == "SUB"))
                 {
                     if (!string.IsNullOrWhiteSpace(sub.Url) && !ctx.SubtitleCandidates.Any(x => x.Url.Equals(sub.Url, StringComparison.OrdinalIgnoreCase)))
-                        ctx.SubtitleCandidates.Add(new AetherV2.Core.Idm.IdmSubtitleCandidate(sub.Url, sub.Title, "", string.IsNullOrWhiteSpace(sub.Referer) ? ctx.Referer : sub.Referer));
+                    {
+                        var subCookie = await tab.GetCookieHeaderAsync(sub.Url);
+                        cachedSubs.TryGetValue(sub.Url, out var rawSubBytes);
+                        ctx.SubtitleCandidates.Add(new AetherV2.Core.Idm.IdmSubtitleCandidate(
+                            Url: sub.Url,
+                            Label: sub.Title,
+                            Language: "",
+                            Referer: string.IsNullOrWhiteSpace(sub.Referer) ? ctx.Referer : sub.Referer,
+                            Origin: sub.Origin ?? "",
+                            Cookie: subCookie,
+                            CachedBytes: rawSubBytes));
+                    }
                 }
             }
             if (m.StreamType is "EBOOK" or "SUB" or "MP4" or "WEBM" or "MEDIA" && !isAudio)
@@ -6198,7 +6220,7 @@ public partial class MainWindow : Window
                 _downloads.StartIdmDirectDownload(ctx, m.Title, "AUDIO");
             else
                 _downloads.StartVideoDownload(m.Url, m.Title, ctx.Referer, audioOnly: isAudio || m.StreamType == "AUDIO",
-                    quality: targetH > 0 ? targetH.ToString() : "best", extraCookie: cookies, extraUserAgent: ua);
+                    quality: targetH > 0 ? targetH.ToString() : "best", extraCookie: cookies, extraUserAgent: ua, capturedSubCtx: ctx);
             MediaTabs.SelectedIndex = 4;
         };
         row2.Children.Add(dlBtn);
@@ -6560,8 +6582,8 @@ public partial class MainWindow : Window
         bool hasPlatformVideo = IsKnownVideoPlatformUrl(tab.CurrentUrl);
         int totalNonAudio = directVideos.Count + hlsStreams.Count + subs.Count + ebooks.Count + (hasPlatformVideo ? 1 : 0);
         MediaPanelBtn.Content = $"{LocalizationService.T("btn.media")} ({tab.CapturedVideos.Count + (hasPlatformVideo ? 1 : 0)})";
-        TabStreamsItem.Header = totalNonAudio > 0 ? $"◈ Akış ({totalNonAudio})" : "◈ Akış";
-        TabMusicItem.Header = audios.Count > 0 ? $"♪ Müzik ({audios.Count})" : "♪ Müzik";
+        TabStreamsItem.Header = totalNonAudio > 0 ? $"\uE95A Akış ({totalNonAudio})" : "\uE95A Akış";
+        TabMusicItem.Header = audios.Count > 0 ? $"\uEC4F Müzik ({audios.Count})" : "\uEC4F Müzik";
 
         if (hasPlatformVideo && _activeStreamFilter is "ALL" or "VIDEO")
             CapturedStreamsPanel.Children.Add(BuildActivePageVideoCard(tab));

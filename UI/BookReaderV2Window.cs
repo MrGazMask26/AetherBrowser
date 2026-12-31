@@ -1332,7 +1332,7 @@ public class BookReaderV2Window : Window
             ("all", "Tümü"), ("fav", "★ Favoriler"), ("reading", "Okunuyor"), ("done", "Tamamlanan")
         };
         foreach (var shelfName in _store.CustomShelves.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase))
-            items.Add(($"shelf:{shelfName}", $"▤ {shelfName}"));
+            items.Add(($"shelf:{shelfName}", $"\uE82D  {shelfName}"));
 
         foreach (var (key, lbl) in items)
         {
@@ -1514,7 +1514,7 @@ public class BookReaderV2Window : Window
             });
             if (_store.CustomShelves.Count > 0)
             {
-                var shelfSub = new MenuItem { Header = "▤  Rafa Ekle / Çıkar" };
+                var shelfSub = new MenuItem { Header = "\uE82D  Rafa Ekle / Çıkar" };
                 foreach (var sName in _store.CustomShelves.Keys.OrderBy(k => k, StringComparer.CurrentCultureIgnoreCase))
                 {
                     var sn = sName;
@@ -1534,7 +1534,7 @@ public class BookReaderV2Window : Window
                 cm.Items.Add(shelfSub);
             }
             cm.Items.Add(new Separator());
-            AddCm("▤  Klasörde Göster", () =>
+            AddCm("\uE838  Klasörde Göster", () =>
             {
                 try { Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); } catch { }
             });
@@ -2709,7 +2709,7 @@ public class BookReaderV2Window : Window
         var nextPath = _siblings[nextIdx];
         if (_preloadedNextPath != null && _preloadedNextPath.Equals(nextPath, StringComparison.OrdinalIgnoreCase))
         {
-            _preloadLbl.Text = "◈ Sonraki bölüm hazır";
+            _preloadLbl.Text = "✓ Sonraki bölüm hazır";
             return;
         }
 
@@ -2739,7 +2739,7 @@ public class BookReaderV2Window : Window
                     _preloadedNext?.Dispose();
                     _preloadedNext = pre;
                     _preloadedNextPath = nextPath;
-                    _preloadLbl.Text = "◈ Sonraki bölüm hazır";
+                    _preloadLbl.Text = "✓ Sonraki bölüm hazır";
                 });
             }
             catch { }

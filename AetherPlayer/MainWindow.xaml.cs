@@ -101,6 +101,7 @@ public partial class MainWindow : Window
     private SkippableChapter? _activeSkipChapter;
     private LibVLCSharp.Shared.Structures.ChapterDescription[]? _cachedChapters;
     private bool _chaptersFetchedForCurrentMedia;
+    private bool _introDismissedForCurrentMedia;
     private long _lastAutoSkippedChapterStartMs = -1;
     private bool _isMuted;
     private long _lastMouseMoveTick;
@@ -788,7 +789,8 @@ public partial class MainWindow : Window
         _appliedFolderPrefs = false;
         _activeSkipChapter = null;
         _cachedChapters = null;
-        SkipChapterBtn.Visibility = Visibility.Collapsed;
+        _introDismissedForCurrentMedia = false;
+        SkipChapterPanel.Visibility = Visibility.Collapsed;
         MusicLyricCurrent.Visibility = Visibility.Collapsed;
         MusicLyricNext.Visibility = Visibility.Collapsed;
 
@@ -957,9 +959,10 @@ public partial class MainWindow : Window
         _lyrics.Clear();
         _cachedChapters = null;
         _chaptersFetchedForCurrentMedia = false;
+        _introDismissedForCurrentMedia = false;
         _lastAutoSkippedChapterStartMs = -1;
         _activeSkipChapter = null;
-        SkipChapterBtn.Visibility = Visibility.Collapsed;
+        SkipChapterPanel.Visibility = Visibility.Collapsed;
 
         _currentFilePath = "";
         _currentMediaSource = rawUrl.Trim();
@@ -1222,16 +1225,19 @@ public partial class MainWindow : Window
 
     private void SetPlayIcons(string glyph)
     {
-        PlayPauseBtn.Content = glyph;
-        if (ShadeHPlayBtn != null) ShadeHPlayBtn.Content = glyph;
-        if (ShadeVPlayBtn != null) ShadeVPlayBtn.Content = glyph;
+        var vec = glyph == "‖" ? "\uE769" : (glyph == "▸" ? "\uE768" : glyph);
+        PlayPauseBtn.Content = vec;
+        if (ShadeHPlayBtn != null) ShadeHPlayBtn.Content = vec;
+        if (ShadeVPlayBtn != null) ShadeVPlayBtn.Content = vec;
+        RefreshIntroSkipToggleUi();
     }
 
     private void SetMuteIcons(string glyph)
     {
-        MuteBtn.Content = glyph;
-        if (ShadeHMuteBtn != null) ShadeHMuteBtn.Content = glyph;
-        if (ShadeVMuteBtn != null) ShadeVMuteBtn.Content = glyph;
+        var vec = glyph == "×" ? "\uE74F" : (glyph == "♫" ? "\uE767" : glyph);
+        MuteBtn.Content = vec;
+        if (ShadeHMuteBtn != null) ShadeHMuteBtn.Content = vec;
+        if (ShadeVMuteBtn != null) ShadeVMuteBtn.Content = vec;
     }
 
     private void SyncShadeVolumeSliders(double val, bool isBoost)
@@ -1843,7 +1849,17 @@ public partial class MainWindow : Window
                 catch { }
             }
 
-            var skip = ChapterSkipService.FindActiveSkippable(_cachedChapters, cur, len);
+            var skip = App.Settings.Data.ShowSkipIntroButton
+                ? ChapterSkipService.FindActiveSkippable(_cachedChapters, cur, len)
+                : null;
+            if (skip != null && skip.IsHeuristic && _introDismissedForCurrentMedia)
+                skip = null;
+            // Heuristic +85s pill auto-hides with HUD controls after the first 10s so it NEVER stays stuck on top of the video!
+            if (skip != null && skip.IsHeuristic && cur > 10_000 &&
+                (BottomBar.Visibility != Visibility.Visible || BottomBar.Opacity < 0.25))
+            {
+                skip = null;
+            }
             _activeSkipChapter = skip;
             if (skip != null)
             {
@@ -1851,19 +1867,19 @@ public partial class MainWindow : Window
                 {
                     _lastAutoSkippedChapterStartMs = skip.StartMs;
                     _mp.Time = skip.EndMs;
-                    ShowOsd($"⇥ Otomatik atlandı: {skip.Label}");
-                    SkipChapterBtn.Visibility = Visibility.Collapsed;
+                    ShowOsd($"Atlandı: {skip.Label}");
+                    SkipChapterPanel.Visibility = Visibility.Collapsed;
                 }
                 else
                 {
-                    var label = skip.IsIntro ? $"⇥ Intro'yu Atla ({skip.Label})" : $"⇥ Outro'yu Atla ({skip.Label})";
+                    var label = skip.IsIntro ? $"\uE893  Intro'yu Atla ({skip.Label})" : $"\uE893  Outro'yu Atla ({skip.Label})";
                     if (!Equals(SkipChapterBtn.Content, label)) SkipChapterBtn.Content = label;
-                    if (SkipChapterBtn.Visibility != Visibility.Visible) SkipChapterBtn.Visibility = Visibility.Visible;
+                    if (SkipChapterPanel.Visibility != Visibility.Visible) SkipChapterPanel.Visibility = Visibility.Visible;
                 }
             }
-            else if (SkipChapterBtn.Visibility != Visibility.Collapsed)
+            else if (SkipChapterPanel.Visibility != Visibility.Collapsed)
             {
-                SkipChapterBtn.Visibility = Visibility.Collapsed;
+                SkipChapterPanel.Visibility = Visibility.Collapsed;
             }
         }
 
@@ -3304,8 +3320,21 @@ public partial class MainWindow : Window
             AddTo(mSpeed, (curSp ? "✓  " : "     ") + (sVal == 1.0 ? "1.0x (Normal)" : $"{sVal:0.##}x"), () => SetSpeed(sVal), bold: curSp);
         }
         mPlayback.Items.Add(mSpeed);
-        AddTo(mPlayback, "↻  A-B Döngü İşaretle (L)", () => AbLoopBtn_Click(this, new RoutedEventArgs()), enabled: _hasLoadedMedia);
-        AddTo(mPlayback, "⇥  Kare Kare İleri (.)", () => { try { _mp?.NextFrame(); ShowCenterOsd("⇥", "+1 Kare"); } catch { } }, enabled: _hasLoadedMedia && !_isAudioMode);
+        AddTo(mPlayback, "\uE8EE  A-B Döngü İşaretle (L)", () => AbLoopBtn_Click(this, new RoutedEventArgs()), enabled: _hasLoadedMedia);
+        AddTo(mPlayback,
+            App.Settings.Data.ShowSkipIntroButton ? "✓  İntro Atlama Butonu (+85 sn): Açık" : "     İntro Atlama Butonu (+85 sn): Kapalı",
+            () => IntroSkipToggleBtn_Click(this, new RoutedEventArgs()),
+            bold: App.Settings.Data.ShowSkipIntroButton);
+        AddTo(mPlayback, "\uE893  Şimdi +85 sn İntro Atla", () =>
+        {
+            if (_mp != null && _mp.Length > 0)
+            {
+                _mp.Time = Math.Min(_mp.Length - 2000, _mp.Time + 85_000);
+                ShowOsd("İntro atlandı (+85 sn)");
+                BroadcastSyncIfActive("seek");
+            }
+        }, enabled: _hasLoadedMedia && !_isAudioMode);
+        AddTo(mPlayback, "\uE893  Kare Kare İleri (.)", () => { try { _mp?.NextFrame(); ShowCenterOsd("\uE893", "+1 Kare"); } catch { } }, enabled: _hasLoadedMedia && !_isAudioMode);
         if (_cachedChapters is { Length: > 1 })
         {
             mPlayback.Items.Add(new Separator());
@@ -4216,9 +4245,10 @@ public partial class MainWindow : Window
         _thumbService.ClearCache();
         _cachedChapters = null;
         _chaptersFetchedForCurrentMedia = false;
+        _introDismissedForCurrentMedia = false;
         _lastAutoSkippedChapterStartMs = -1;
         _activeSkipChapter = null;
-        SkipChapterBtn.Visibility = Visibility.Collapsed;
+        SkipChapterPanel.Visibility = Visibility.Collapsed;
         DualSubtitleBorder.Visibility = Visibility.Collapsed;
         MusicModeOverlay.Visibility = Visibility.Collapsed;
         MusicMiniCard.Visibility = Visibility.Collapsed;
@@ -5720,10 +5750,41 @@ public partial class MainWindow : Window
     private void SkipChapterBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_mp == null || _activeSkipChapter == null) return;
+        bool wasHeuristic = _activeSkipChapter.IsHeuristic;
         _mp.Time = _activeSkipChapter.EndMs;
-        ShowOsd($"⇥ Atlandı: {_activeSkipChapter.Label}");
-        SkipChapterBtn.Visibility = Visibility.Collapsed;
+        if (wasHeuristic) _introDismissedForCurrentMedia = true;
+        ShowOsd($"Atlandı: {_activeSkipChapter.Label}");
+        SkipChapterPanel.Visibility = Visibility.Collapsed;
         BroadcastSyncIfActive("seek");
+    }
+
+    private void DismissSkipIntroBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _introDismissedForCurrentMedia = true;
+        SkipChapterPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void IntroSkipToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        App.Settings.Data.ShowSkipIntroButton = !App.Settings.Data.ShowSkipIntroButton;
+        App.Settings.Save();
+        if (!App.Settings.Data.ShowSkipIntroButton)
+            SkipChapterPanel.Visibility = Visibility.Collapsed;
+        else
+            _introDismissedForCurrentMedia = false;
+        RefreshIntroSkipToggleUi();
+        ShowOsd(App.Settings.Data.ShowSkipIntroButton
+            ? "İntro Atlama Butonu (+85 sn): Açık"
+            : "İntro Atlama Butonu (+85 sn): Kapalı");
+    }
+
+    private void RefreshIntroSkipToggleUi()
+    {
+        if (IntroSkipToggleBtn == null) return;
+        bool on = App.Settings.Data.ShowSkipIntroButton;
+        IntroSkipToggleBtn.Foreground = new SolidColorBrush(on ? Color.FromRgb(216, 180, 254) : Color.FromRgb(100, 116, 139));
+        IntroSkipToggleBtn.BorderBrush = new SolidColorBrush(on ? Color.FromArgb(140, 192, 132, 252) : Color.FromArgb(36, 255, 255, 255));
+        IntroSkipToggleBtn.Background = new SolidColorBrush(on ? Color.FromArgb(44, 139, 92, 246) : Color.FromArgb(18, 255, 255, 255));
     }
 
     private void AdjustAudioDelay(int deltaMs)
