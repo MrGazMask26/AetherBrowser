@@ -6955,9 +6955,13 @@ public partial class MainWindow : Window
             int minH = int.TryParse(ManhwaMinHBox.Text, out var h) ? Math.Clamp(h, 50, 2000) : 280;
             AppendMediaLog("INFO", $"Sayfadaki Manhwa/Manga görselleri taranıyor (min {minW}×{minH})...");
             var imgs = await tab.ScanManhwaImagesAsync(minW, minH);
-            if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.", "Tarama"); return; }
+            if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.\n\nİpucu: Sayfayı biraz aşağı kaydırıp tekrar deneyebilir veya Min Görsel değerini düşürebilirsiniz.", "Tarama"); return; }
+            var cookie = await tab.GetCookieHeaderAsync(tabUrl);
+            var ua = tab.SafeCore?.Settings?.UserAgent;
             _downloads.StartManhwaCbzDownload(tabTitle, imgs, tabUrl,
-                packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true);
+                packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true,
+                cookieHeader: cookie, userAgent: ua,
+                browserFetchFallback: (u, ct) => tab.FetchBytesInPageAsync(u, ct));
             MediaTabs.SelectedIndex = 4;
             AppendMediaLog("SUCCESS", $"{imgs.Count} görsel bulundu — indiriliyor.");
         }
@@ -6966,6 +6970,11 @@ public partial class MainWindow : Window
             App.LogError("ScanManhwaCbz_Click", ex);
             AppendMediaLog("WARN", $"Görsel tarama hatası: {ex.Message}");
         }
+    }
+
+    private void SelectAllChapters_Click(object sender, RoutedEventArgs e)
+    {
+        SeriesChaptersList.SelectAll();
     }
 
     private string _lastScannedSeriesTitle = "Seri";
@@ -7003,21 +7012,40 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DownloadSelectedChapters_Click(object sender, RoutedEventArgs e)
+    private async void DownloadSelectedChapters_Click(object sender, RoutedEventArgs e)
     {
-        var selected = SeriesChaptersList.SelectedItems.OfType<ListBoxItem>()
-            .Select(li => li.Tag is ValueTuple<string, string> pair ? pair : default)
-            .Where(p => !string.IsNullOrWhiteSpace(p.Item2))
-            .ToList();
-        if (selected.Count == 0)
+        try
         {
-            MessageBox.Show("İndirmek için listeden en az bir bölüm seçin (tümünü seçmek için Ctrl+A).", "Seri İndirici");
-            return;
+            var selected = SeriesChaptersList.SelectedItems.OfType<ListBoxItem>()
+                .Select(li => li.Tag is ValueTuple<string, string> pair ? pair : default)
+                .Where(p => !string.IsNullOrWhiteSpace(p.Item2))
+                .ToList();
+            if (selected.Count == 0)
+            {
+                MessageBox.Show("İndirmek için listeden en az bir bölüm seçin (tümünü seçmek için 'Tümü' butonuna veya Ctrl+A'ya basın).", "Seri İndirici");
+                return;
+            }
+            var tab = ActiveTab;
+            string? cookie = null;
+            string? ua = null;
+            if (tab != null)
+            {
+                cookie = await tab.GetCookieHeaderAsync(selected[0].Item2);
+                ua = tab.SafeCore?.Settings?.UserAgent;
+            }
+            _downloads.StartSeriesBatchDownload(_lastScannedSeriesTitle, selected,
+                packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true,
+                cookieHeader: cookie, userAgent: ua,
+                browserHtmlFallback: tab != null ? (u, ct) => tab.FetchTextInPageAsync(u, ct) : null,
+                browserFetchFallback: tab != null ? (u, ct) => tab.FetchBytesInPageAsync(u, ct) : null);
+            MediaTabs.SelectedIndex = 4;
+            AppendMediaLog("SUCCESS", $"{selected.Count} bölüm toplu indirmeye alındı.");
         }
-        _downloads.StartSeriesBatchDownload(_lastScannedSeriesTitle, selected,
-            packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true);
-        MediaTabs.SelectedIndex = 4;
-        AppendMediaLog("SUCCESS", $"{selected.Count} bölüm toplu indirmeye alındı.");
+        catch (Exception ex)
+        {
+            App.LogError("DownloadSelectedChapters_Click", ex);
+            AppendMediaLog("WARN", $"Seri indirme hatası: {ex.Message}");
+        }
     }
 
     private sealed class ScheduledDownloadJob

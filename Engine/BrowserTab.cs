@@ -1476,7 +1476,9 @@ public class BrowserTab : Grid
             kind = "AUDIO";
         else if (ct.Contains("text/vtt") || ct.Contains("subrip") || ct.Contains("x-subrip"))
             kind = "SUB";
-        else if (ct.Contains("application/pdf") || ct.Contains("application/epub"))
+        else if (ct.Contains("application/pdf") || ct.Contains("application/epub") ||
+                 ct.Contains("application/x-mobipocket-ebook") || ct.Contains("application/vnd.amazon.ebook") ||
+                 ct.Contains("application/vnd.comicbook+zip") || ct.Contains("application/x-cbz") || ct.Contains("application/x-cbr"))
             kind = "EBOOK";
 
         // 2. Fallback to comprehensive v1 URL extension & stream path patterns
@@ -1495,7 +1497,8 @@ public class BrowserTab : Grid
                 kind = "AUDIO";
             else if (low.Contains(".vtt") || low.Contains(".srt") || low.Contains(".ass") || low.Contains(".ssa"))
                 kind = "SUB";
-            else if (low.Contains(".pdf") || low.Contains(".epub") || low.Contains(".cbz") || low.Contains(".cbr"))
+            else if (low.Contains(".pdf") || low.Contains(".epub") || low.Contains(".cbz") || low.Contains(".cbr") ||
+                     low.Contains(".mobi") || low.Contains(".azw3") || low.Contains(".fb2") || low.Contains(".djvu"))
                 kind = "EBOOK";
             else if (ctx == CoreWebView2WebResourceContext.Media)
                 kind = "MEDIA";
@@ -3427,16 +3430,80 @@ public class BrowserTab : Grid
         var js = $$"""
             (function(){
                 const seen = new Set();
-                const out = [];
-                document.querySelectorAll('img').forEach(i => {
-                    const src = i.currentSrc || i.src || i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.getAttribute('data-original') || '';
-                    if (!src.startsWith('http') || seen.has(src)) return;
+                const items = [];
+                const badRe = /(logo|avatar|gravatar|favicon|emoji|smiley|badge|banner|advert|ads\/|sponsor|discord|patreon|ko-fi|paypal|loading\.gif|loader\.gif|spinner|blank\.gif|pixel\.gif|placeholder)/i;
+                const readerSel = '.reading-content, #readerarea, .chapter-content, .container-chapter-reader, .page-break, .viewer_img, #_imageList, .chapter-images, [class*="reader-area"], [class*="chapter-reader"], [id*="readerarea"]';
+                const readerRoot = document.querySelector(readerSel);
+
+                function absUrl(raw) {
+                    if (!raw) return '';
+                    raw = String(raw).trim();
+                    if (!raw || raw.startsWith('data:image/svg') || raw.startsWith('data:image/gif;base64,R0lGOD')) return '';
+                    if (raw.startsWith('data:image/')) return raw;
+                    try { return new URL(raw, location.href).href; } catch { return ''; }
+                }
+
+                function bestSrc(img) {
+                    const attrs = ['data-src', 'data-lazy-src', 'data-original', 'data-url', 'data-cfsrc', 'data-full-url', 'data-img'];
+                    for (const a of attrs) {
+                        const v = absUrl(img.getAttribute(a));
+                        if (v && !badRe.test(v)) return v;
+                    }
+                    const ss = img.getAttribute('data-srcset') || img.getAttribute('srcset') || '';
+                    if (ss) {
+                        const parts = ss.split(',').map(p => p.trim().split(/\s+/)[0]).filter(Boolean);
+                        if (parts.length) {
+                            const v = absUrl(parts[parts.length - 1]);
+                            if (v && !badRe.test(v)) return v;
+                        }
+                    }
+                    const c = absUrl(img.currentSrc || img.getAttribute('src') || img.src || '');
+                    return c;
+                }
+
+                const imgNodes = readerRoot ? readerRoot.querySelectorAll('img') : document.querySelectorAll('img');
+                let order = 0;
+                imgNodes.forEach(i => {
+                    const src = bestSrc(i);
+                    if (!src || seen.has(src)) return;
+                    if (!src.startsWith('http') && !src.startsWith('data:image/')) return;
+                    if (badRe.test(src)) return;
+                    if (i.closest('header, footer, nav, aside, .comments, #comments, .comment-list, .related, .sidebar')) return;
+
                     const rect = i.getBoundingClientRect();
                     const w = Math.max(i.naturalWidth || 0, i.width || 0, rect.width || 0);
                     const h = Math.max(i.naturalHeight || 0, i.height || 0, rect.height || 0);
-                    if (w >= {{minWidth}} && h >= {{minHeight}}) { seen.add(src); out.push(src); }
+                    const hasLazyAttr = !!(i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || i.getAttribute('data-original') || i.getAttribute('data-url'));
+                    const inReader = !!readerRoot || !!i.closest(readerSel);
+
+                    // Accept if dimensions pass OR it is an unscrolled lazy-loaded page inside the reader container
+                    if ((w >= {{minWidth}} && h >= {{minHeight}}) || (inReader && hasLazyAttr && (w === 0 || w >= 180))) {
+                        seen.add(src);
+                        items.push({ url: src, top: (rect.top || 0) + window.scrollY, ord: order++ });
+                    }
                 });
-                return out;
+
+                // Fallback: <canvas> manga readers (when site draws chapter pages onto canvases)
+                if (items.length === 0) {
+                    document.querySelectorAll('canvas').forEach(cv => {
+                        const w = Math.max(cv.width || 0, cv.clientWidth || 0);
+                        const h = Math.max(cv.height || 0, cv.clientHeight || 0);
+                        if (w >= {{minWidth}} && h >= {{minHeight}}) {
+                            try {
+                                const dataUrl = cv.toDataURL('image/png');
+                                if (dataUrl && dataUrl.length > 2000 && !seen.has(dataUrl)) {
+                                    seen.add(dataUrl);
+                                    const rect = cv.getBoundingClientRect();
+                                    items.push({ url: dataUrl, top: (rect.top || 0) + window.scrollY, ord: order++ });
+                                }
+                            } catch {}
+                        }
+                    });
+                }
+
+                // Preserve vertical reading order when layout positions are available
+                items.sort((a, b) => (Math.abs(a.top - b.top) > 12 ? a.top - b.top : a.ord - b.ord));
+                return items.map(x => x.url);
             })();
             """;
         try
@@ -3445,6 +3512,87 @@ public class BrowserTab : Grid
             return JsonSerializer.Deserialize<List<string>>(raw) ?? [];
         }
         catch { return []; }
+    }
+
+    /// <summary>
+    /// Fetches raw binary bytes of an image/file URL inside the live WebView2 page context
+    /// (inherits Cloudflare cf_clearance, session cookies, and exact Referer/Origin).
+    /// </summary>
+    public async Task<byte[]?> FetchBytesInPageAsync(string url, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            int comma = url.IndexOf(',');
+            if (comma > 0)
+            {
+                try { return Convert.FromBase64String(url[(comma + 1)..]); }
+                catch { return null; }
+            }
+            return null;
+        }
+        try
+        {
+            string? b64 = null;
+            await Dispatcher.InvokeAsync(async () =>
+            {
+                var core = SafeCore;
+                if (core == null) return;
+                var js = $$"""
+                    (async function(){
+                        try {
+                            const r = await fetch({{JsonSerializer.Serialize(url)}}, { credentials: 'include', mode: 'cors' });
+                            if (!r.ok) return '';
+                            const buf = await r.arrayBuffer();
+                            const bytes = new Uint8Array(buf);
+                            let bin = '';
+                            const chunk = 0x8000;
+                            for (let i = 0; i < bytes.length; i += chunk) {
+                                bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+                            }
+                            return btoa(bin);
+                        } catch { return ''; }
+                    })();
+                    """;
+                var raw = await core.ExecuteScriptAsync(js);
+                b64 = JsonSerializer.Deserialize<string>(raw);
+            }).Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(22), ct);
+
+            if (!string.IsNullOrWhiteSpace(b64))
+                return Convert.FromBase64String(b64);
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>
+    /// Fetches HTML of a same-origin chapter URL inside the live WebView2 session (bypasses Cloudflare 403).
+    /// </summary>
+    public async Task<string?> FetchTextInPageAsync(string url, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        try
+        {
+            string? html = null;
+            await Dispatcher.InvokeAsync(async () =>
+            {
+                var core = SafeCore;
+                if (core == null) return;
+                var js = $$"""
+                    (async function(){
+                        try {
+                            const r = await fetch({{JsonSerializer.Serialize(url)}}, { credentials: 'include' });
+                            if (!r.ok) return '';
+                            return await r.text();
+                        } catch { return ''; }
+                    })();
+                    """;
+                var raw = await core.ExecuteScriptAsync(js);
+                html = JsonSerializer.Deserialize<string>(raw);
+            }).Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(20), ct);
+            return string.IsNullOrWhiteSpace(html) ? null : html;
+        }
+        catch { return null; }
     }
 
     public async Task<string?> ExtractSpotifyTrackAsync()
@@ -3622,16 +3770,35 @@ public class BrowserTab : Grid
             (function(){
                 const seen = new Set();
                 const out = [];
-                const re = /(chapter|bolum|bölüm|episode|ep[\s._-]?\d|ch[\s._-]?\d|\/c\d+|\/read\/)/i;
-                document.querySelectorAll('a[href]').forEach(a => {
-                    const href = a.href || '';
-                    if (!href.startsWith('http') || seen.has(href)) return;
+                const re = /(chapter|bolum|bölüm|episode|ep[\s._-]?\d|ch[\s._-]?\d|\/c\d+|\/read\/|\/oku\/|\/manga\/[^/]+\/[^/]+|viewer\?)/i;
+                const skipRe = /(#|javascript:|mailto:|\/login|\/register|\/comment|\/genre|\/tag\/|\/author\/)/i;
+
+                function addLink(a) {
+                    const href = (a.href || '').split('#')[0].trim();
+                    if (!href.startsWith('http') || skipRe.test(href) || seen.has(href)) return;
                     const txt = (a.innerText || a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
-                    if ((re.test(href) || re.test(txt)) && txt.length >= 2 && txt.length <= 120) {
+                    if (txt.length >= 1 && txt.length <= 140) {
                         seen.add(href);
                         out.push({ title: txt, url: href });
                     }
-                });
+                }
+
+                // 1) Prefer structured chapter containers (Madara, MangaReader, Webtoons, Asura, Turkish fansubs)
+                const containers = document.querySelectorAll('.wp-manga-chapter a[href], #chapterlist a[href], .eplister a[href], #_listUl a[href], .chapter-list a[href], .chapters a[href], [class*="chapter-item"] a[href]');
+                containers.forEach(addLink);
+
+                // 2) Fallback: scan all page links matching chapter patterns
+                if (out.length === 0) {
+                    document.querySelectorAll('a[href]').forEach(a => {
+                        const href = (a.href || '').split('#')[0].trim();
+                        if (!href.startsWith('http') || skipRe.test(href) || seen.has(href)) return;
+                        const txt = (a.innerText || a.textContent || a.title || '').replace(/\s+/g, ' ').trim();
+                        if ((re.test(href) || re.test(txt)) && txt.length >= 2 && txt.length <= 120) {
+                            seen.add(href);
+                            out.push({ title: txt, url: href });
+                        }
+                    });
+                }
                 return out;
             })();
             """;

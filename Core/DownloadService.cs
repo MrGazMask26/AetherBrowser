@@ -1486,9 +1486,171 @@ public class DownloadService
     // ------------------------------------------------------------------
     // 5. Manhwa / Manga Single Chapter & Batch Series CBZ Downloader
     // ------------------------------------------------------------------
+    private static string? DetectImageExtension(byte[]? bytes)
+    {
+        if (bytes == null || bytes.Length < 12) return null;
+        // JPEG: FF D8 FF
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return ".jpg";
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return ".png";
+        // WEBP: RIFF....WEBP
+        if (bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F' &&
+            bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') return ".webp";
+        // GIF: GIF87a / GIF89a
+        if (bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8') return ".gif";
+        // BMP
+        if (bytes[0] == 'B' && bytes[1] == 'M') return ".bmp";
+        // AVIF / HEIF: ....ftypavif / ftypmif1
+        if (bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p') return ".avif";
+        return null;
+    }
+
+    private static async Task<(byte[]? Bytes, string? Ext)> DownloadImageBytesSafeAsync(
+        string url,
+        string referer,
+        string? cookieHeader,
+        string? userAgent,
+        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return (null, null);
+
+        // Handle data:image/...;base64,... (from <canvas> readers)
+        if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            int comma = url.IndexOf(',');
+            if (comma > 0)
+            {
+                try
+                {
+                    var raw = Convert.FromBase64String(url[(comma + 1)..]);
+                    var ext = DetectImageExtension(raw);
+                    if (ext != null) return (raw, ext);
+                }
+                catch { }
+            }
+            return (null, null);
+        }
+
+        async Task<(byte[]? Bytes, string? Ext)> TryHttp(bool sendReferer)
+        {
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(25));
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+                if (!string.IsNullOrWhiteSpace(userAgent))
+                {
+                    req.Headers.Remove("User-Agent");
+                    req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+                }
+                if (!string.IsNullOrWhiteSpace(cookieHeader))
+                    req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+                if (sendReferer && !string.IsNullOrWhiteSpace(referer))
+                {
+                    req.Headers.TryAddWithoutValidation("Referer", referer);
+                    if (Uri.TryCreate(referer, UriKind.Absolute, out var ru))
+                        req.Headers.TryAddWithoutValidation("Origin", $"{ru.Scheme}://{ru.Authority}");
+                }
+                using var resp = await SharedHttp.SendAsync(req, cts.Token);
+                if (!resp.IsSuccessStatusCode) return (null, null);
+                var bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
+                var ext = DetectImageExtension(bytes);
+                if (ext == null) return (null, null); // Reject Cloudflare HTML / error pages!
+                return (bytes, ext);
+            }
+            catch { return (null, null); }
+        }
+
+        // 1) Primary HTTP with Referer + Cookie
+        var r1 = await TryHttp(sendReferer: true);
+        if (r1.Bytes != null) return r1;
+
+        // 2) Retry without Referer (some CDNs reject hotlink Referer)
+        if (!string.IsNullOrWhiteSpace(referer))
+        {
+            var r2 = await TryHttp(sendReferer: false);
+            if (r2.Bytes != null) return r2;
+        }
+
+        // 3) Live WebView2 in-page fetch fallback (inherits exact Cloudflare cf_clearance & browser session)
+        if (browserFetchFallback != null && !ct.IsCancellationRequested)
+        {
+            try
+            {
+                var b = await browserFetchFallback(url, ct);
+                var ext = DetectImageExtension(b);
+                if (b != null && ext != null) return (b, ext);
+            }
+            catch { }
+        }
+
+        return (null, null);
+    }
+
+    private static List<string> ExtractChapterImagesFromHtml(string html, string chapterUrl)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Uri.TryCreate(chapterUrl, UriKind.Absolute, out var baseUri);
+
+        static bool IsBadImg(string u) =>
+            u.Contains("logo", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("avatar", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("gravatar", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("favicon", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("banner", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("loading.gif", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("spinner", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("discord", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("patreon", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("icon", StringComparison.OrdinalIgnoreCase);
+
+        void TryAdd(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var s = System.Net.WebUtility.HtmlDecode(raw).Replace("\\/", "/").Trim();
+            if (string.IsNullOrWhiteSpace(s) || s.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return;
+            if (s.StartsWith("//")) s = (baseUri?.Scheme ?? "https") + ":" + s;
+            else if (!s.StartsWith("http", StringComparison.OrdinalIgnoreCase) && baseUri != null && Uri.TryCreate(baseUri, s, out var abs))
+                s = abs.AbsoluteUri;
+            if (!s.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+            if (IsBadImg(s)) return;
+            if (seen.Add(s)) list.Add(s);
+        }
+
+        // 1) MangaReader / WordPress ts_reader.run({"sources":[{"images":[...]}]}) or chapter_preloaded_images JSON
+        foreach (Match jm in Regex.Matches(html, @"""images""\s*:\s*\[([^\]]+)\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        {
+            foreach (Match um in Regex.Matches(jm.Groups[1].Value, @"""(https?:\\?/\\?/[^""]+)"""))
+                TryAdd(um.Groups[1].Value);
+        }
+        if (list.Count == 0)
+        {
+            foreach (Match jm in Regex.Matches(html, @"chapter_preloaded_images\s*=\s*\[([^\]]+)\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+            {
+                foreach (Match um in Regex.Matches(jm.Groups[1].Value, @"[""'](https?:\\?/\\?/[^""']+)[""']"))
+                    TryAdd(um.Groups[1].Value);
+            }
+        }
+
+        // 2) Standard <img> attributes (prefer lazy data-* attributes over placeholder src)
+        if (list.Count == 0)
+        {
+            var attrRe = new Regex(@"<img[^>]+?(?:data-src|data-lazy-src|data-original|data-url|data-cfsrc|src)\s*=\s*[""']\s*([^""']+?)\s*[""']", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            foreach (Match m in attrRe.Matches(html))
+                TryAdd(m.Groups[1].Value);
+        }
+
+        return list;
+    }
+
     public DownloadItem StartManhwaCbzDownload(
         string chapterTitle, List<string> imageUrls, string referer,
-        bool? packCbz = null, bool? deleteRaw = null, string? customSubfolder = null)
+        bool? packCbz = null, bool? deleteRaw = null, string? customSubfolder = null,
+        string? cookieHeader = null, string? userAgent = null,
+        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback = null)
     {
         var title = SanitizeName(chapterTitle, "Bolum");
         var destDir = string.IsNullOrWhiteSpace(customSubfolder)
@@ -1499,59 +1661,72 @@ public class DownloadService
         bool doCbz = packCbz ?? App.Settings.Data.ManhwaPackCbz;
         bool doDelRaw = deleteRaw ?? App.Settings.Data.ManhwaDeleteRaw;
 
-        var item = new DownloadItem { Title = title, Kind = doCbz ? "CBZ" : "Manhwa" };
+        var item = new DownloadItem { Title = title, Kind = doCbz ? "CBZ" : "Manhwa", Status = $"Hazırlanıyor (0/{imageUrls.Count})..." };
         UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
-            var rawDir = Path.Combine(destDir, title);
+            var rawDir = Path.Combine(destDir, title + "_tmp_" + Guid.NewGuid().ToString("N")[..4]);
+            if (!doCbz) rawDir = Path.Combine(destDir, title);
             Directory.CreateDirectory(rawDir);
 
             int done = 0;
+            int failed = 0;
             int total = imageUrls.Count;
-            using var sem = new SemaphoreSlim(6);
+            using var sem = new SemaphoreSlim(5);
             var tasks = imageUrls.Select(async (u, idx) =>
             {
                 await sem.WaitAsync(item.Cts.Token);
                 try
                 {
-                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(item.Cts.Token);
-                    cts.CancelAfter(TimeSpan.FromSeconds(25));
-                    using var req = new HttpRequestMessage(HttpMethod.Get, u);
-                    if (!string.IsNullOrEmpty(referer)) req.Headers.TryAddWithoutValidation("Referer", referer);
-                    using var resp = await SharedHttp.SendAsync(req, cts.Token);
-                    resp.EnsureSuccessStatusCode();
-                    var bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
-                    var ext = u.Contains(".webp", StringComparison.OrdinalIgnoreCase) ? ".webp"
-                            : u.Contains(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+                    var (bytes, ext) = await DownloadImageBytesSafeAsync(u, referer, cookieHeader, userAgent, browserFetchFallback, item.Cts.Token);
+                    if (bytes == null || ext == null || bytes.Length < 1024)
+                    {
+                        Interlocked.Increment(ref failed);
+                        return;
+                    }
                     var fp = Path.Combine(rawDir, $"{idx + 1:D4}{ext}");
                     await File.WriteAllBytesAsync(fp, bytes, item.Cts.Token);
                     int cur = Interlocked.Increment(ref done);
                     item.Percent = Math.Min(95, (int)((double)cur / Math.Max(1, total) * 95));
-                    item.Status = $"Görsel {cur}/{total}";
+                    item.Status = $"Görsel {cur}/{total}" + (failed > 0 ? $" ({failed} atlandı)" : "");
                 }
-                catch { }
+                catch { Interlocked.Increment(ref failed); }
                 finally { sem.Release(); }
             }).ToArray();
 
             await Task.WhenAll(tasks);
-            if (item.Cts.IsCancellationRequested) { item.IsError = true; item.Status = "İptal edildi."; return; }
+            if (item.Cts.IsCancellationRequested)
+            {
+                try { if (doCbz) Directory.Delete(rawDir, true); } catch { }
+                item.IsError = true;
+                item.Status = "İptal edildi.";
+                return;
+            }
+
+            if (done == 0)
+            {
+                try { Directory.Delete(rawDir, true); } catch { }
+                item.IsError = true;
+                item.Status = "Hata: Görseller indirilemedi (site koruma/403).";
+                Log("WARN", $"Manhwa indirme başarısız (0/{total} görsel): {title}");
+                return;
+            }
 
             if (doCbz)
             {
-                var cbzPath = Path.Combine(destDir, $"{title}.cbz");
-                if (File.Exists(cbzPath)) File.Delete(cbzPath);
+                var cbzPath = IdmFileName.UniquePath(destDir, title, ".cbz");
                 item.Status = "CBZ paketleniyor...";
                 ZipFile.CreateFromDirectory(rawDir, cbzPath, CompressionLevel.NoCompression, false);
                 if (doDelRaw) try { Directory.Delete(rawDir, true); } catch { }
                 item.OutputPath = cbzPath;
-                item.Status = $"✓ CBZ hazır ({done} sayfa)";
-                Log("SUCCESS", $"Manhwa CBZ kaydedildi: {cbzPath}");
+                item.Status = failed > 0 ? $"✓ CBZ hazır ({done}/{total} sayfa)" : $"✓ CBZ hazır ({done} sayfa)";
+                Log("SUCCESS", $"Manhwa CBZ kaydedildi: {cbzPath} ({done}/{total} sayfa)");
             }
             else
             {
                 item.OutputPath = rawDir;
-                item.Status = $"✓ Klasör hazır ({done} sayfa)";
+                item.Status = $"✓ Klasör hazır ({done}/{total} sayfa)";
             }
             item.Percent = 100;
             item.IsDone = true;
@@ -1588,7 +1763,11 @@ public class DownloadService
         return result;
     }
 
-    public DownloadItem StartSeriesBatchDownload(string seriesTitle, List<(string Title, string Url)> chapters, bool packCbz, bool deleteRaw)
+    public DownloadItem StartSeriesBatchDownload(
+        string seriesTitle, List<(string Title, string Url)> chapters, bool packCbz, bool deleteRaw,
+        string? cookieHeader = null, string? userAgent = null,
+        Func<string, CancellationToken, Task<string?>>? browserHtmlFallback = null,
+        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback = null)
     {
         var cleanSeries = SanitizeName(seriesTitle, "Seri");
         var seriesDir = Path.Combine(App.Settings.Data.DirManhwa, cleanSeries);
@@ -1611,42 +1790,55 @@ public class DownloadService
 
                 try
                 {
-                    using var chCts = CancellationTokenSource.CreateLinkedTokenSource(item.Cts.Token);
-                    chCts.CancelAfter(TimeSpan.FromSeconds(25));
-                    using var req = new HttpRequestMessage(HttpMethod.Get, chUrl);
-                    req.Headers.TryAddWithoutValidation("Referer", chUrl);
-                    using var chResp = await SharedHttp.SendAsync(req, chCts.Token);
-                    chResp.EnsureSuccessStatusCode();
-                    var html = await chResp.Content.ReadAsStringAsync(chCts.Token);
-                    var imgs = ImgTagRe.Matches(html)
-                        .Select(m => System.Net.WebUtility.HtmlDecode(m.Groups[1].Value))
-                        .Where(u => !u.Contains("logo", StringComparison.OrdinalIgnoreCase) && !u.Contains("avatar", StringComparison.OrdinalIgnoreCase) && !u.Contains("icon", StringComparison.OrdinalIgnoreCase))
-                        .Distinct()
-                        .ToList();
+                    string? html = null;
+                    try
+                    {
+                        using var chCts = CancellationTokenSource.CreateLinkedTokenSource(item.Cts.Token);
+                        chCts.CancelAfter(TimeSpan.FromSeconds(25));
+                        using var req = new HttpRequestMessage(HttpMethod.Get, chUrl);
+                        req.Headers.TryAddWithoutValidation("Referer", chUrl);
+                        if (!string.IsNullOrWhiteSpace(cookieHeader))
+                            req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+                        if (!string.IsNullOrWhiteSpace(userAgent))
+                        {
+                            req.Headers.Remove("User-Agent");
+                            req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+                        }
+                        using var chResp = await SharedHttp.SendAsync(req, chCts.Token);
+                        if (chResp.IsSuccessStatusCode)
+                            html = await chResp.Content.ReadAsStringAsync(chCts.Token);
+                    }
+                    catch { }
 
+                    if (string.IsNullOrWhiteSpace(html) && browserHtmlFallback != null)
+                        html = await browserHtmlFallback(chUrl, item.Cts.Token);
+
+                    if (string.IsNullOrWhiteSpace(html)) continue;
+
+                    var imgs = ExtractChapterImagesFromHtml(html, chUrl);
+                    if (imgs.Count == 0 && browserHtmlFallback != null)
+                    {
+                        // Retry HTML via live browser session in case HttpClient received a Cloudflare challenge page
+                        var liveHtml = await browserHtmlFallback(chUrl, item.Cts.Token);
+                        if (!string.IsNullOrWhiteSpace(liveHtml))
+                            imgs = ExtractChapterImagesFromHtml(liveHtml, chUrl);
+                    }
                     if (imgs.Count == 0) continue;
 
-                    var rawDir = Path.Combine(seriesDir, safeCh);
+                    var rawDir = Path.Combine(seriesDir, safeCh + (packCbz ? "_tmp" : ""));
                     Directory.CreateDirectory(rawDir);
                     int pageIdx = 0;
-                    using var sem = new SemaphoreSlim(6);
+                    using var sem = new SemaphoreSlim(5);
                     var tasks = imgs.Select(async (imgUrl, idx) =>
                     {
                         await sem.WaitAsync(item.Cts.Token);
                         try
                         {
-                            using var imgCts = CancellationTokenSource.CreateLinkedTokenSource(item.Cts.Token);
-                            imgCts.CancelAfter(TimeSpan.FromSeconds(25));
-                            using var ireq = new HttpRequestMessage(HttpMethod.Get, imgUrl);
-                            ireq.Headers.TryAddWithoutValidation("Referer", chUrl);
-                            using var iresp = await SharedHttp.SendAsync(ireq, imgCts.Token);
-                            iresp.EnsureSuccessStatusCode();
-                            var bytes = await iresp.Content.ReadAsByteArrayAsync(imgCts.Token);
-                            if (bytes.Length < 12000) return; // skip tiny icons/banners
-                            var ext = imgUrl.Contains(".webp", StringComparison.OrdinalIgnoreCase) ? ".webp"
-                                    : imgUrl.Contains(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+                            var (bytes, ext) = await DownloadImageBytesSafeAsync(imgUrl, chUrl, cookieHeader, userAgent, browserFetchFallback, item.Cts.Token);
+                            if (bytes == null || ext == null || bytes.Length < 8000) return; // skip tiny icons/banners & non-images
                             await File.WriteAllBytesAsync(Path.Combine(rawDir, $"{idx + 1:D4}{ext}"), bytes, item.Cts.Token);
-                            Interlocked.Increment(ref pageIdx);
+                            int curP = Interlocked.Increment(ref pageIdx);
+                            item.Status = $"Bölüm {i + 1}/{chapters.Count}: {safeCh} ({curP}/{imgs.Count} sayfa)";
                         }
                         catch { }
                         finally { sem.Release(); }
@@ -1657,22 +1849,32 @@ public class DownloadService
                     {
                         if (packCbz)
                         {
-                            var cbz = Path.Combine(seriesDir, $"{safeCh}.cbz");
-                            if (File.Exists(cbz)) File.Delete(cbz);
+                            var cbz = IdmFileName.UniquePath(seriesDir, safeCh, ".cbz");
                             ZipFile.CreateFromDirectory(rawDir, cbz, CompressionLevel.NoCompression, false);
                             if (deleteRaw) try { Directory.Delete(rawDir, true); } catch { }
                         }
                         okCh++;
+                    }
+                    else
+                    {
+                        try { Directory.Delete(rawDir, true); } catch { }
                     }
                 }
                 catch { }
             }
 
             if (item.Cts.IsCancellationRequested) { item.IsError = true; item.Status = "İptal edildi."; return; }
+            if (okCh == 0)
+            {
+                item.IsError = true;
+                item.Status = $"Hata: Hiçbir bölüm indirilemedi (0/{chapters.Count} — Cloudflare/JS koruması).";
+                Log("WARN", $"Seri indirme başarısız (0/{chapters.Count}): {cleanSeries}");
+                return;
+            }
             item.Percent = 100;
             item.IsDone = true;
             item.Status = $"✓ Seri tamamlandı ({okCh}/{chapters.Count} bölüm)";
-            Log("SUCCESS", $"Seri indirildi: {seriesDir}");
+            Log("SUCCESS", $"Seri indirildi ({okCh}/{chapters.Count}): {seriesDir}");
         });
 
         return item;

@@ -712,7 +712,7 @@
                                             <Button Content="Seri Bölümlerini Tara" Style="{StaticResource PillButton}" Margin="4,0,0,0" Click="ScanSeriesChapters_Click"/>
                                         </UniformGrid>
                                         <UniformGrid Columns="2">
-                                            <Button Content="Book Reader V2" Style="{StaticResource PillButton}" Margin="0,0,4,0" Click="OpenCbzReader_Click"/>
+                                            <Button Content="Aether Folio" Style="{StaticResource PillButton}" Margin="0,0,4,0" Click="OpenCbzReader_Click"/>
                                             <Button Content="Manhwa Klasörü" Style="{StaticResource PillButton}" Margin="4,0,0,0" Click="OpenManhwaFolder_Click"/>
                                         </UniformGrid>
                                     </StackPanel>
@@ -721,6 +721,7 @@
                                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                                     <TextBlock x:Name="SeriesStatusLbl" Text="Taranan Bölümler (0)" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <Button Content="↓ Seçilenleri İndir" Style="{StaticResource PillButton}" Padding="8,2" FontSize="11" DockPanel.Dock="Right" Click="DownloadSelectedChapters_Click"/>
+                                    <Button Content="Tümü" ToolTip="Tüm bölümleri seç" Style="{StaticResource PillButton}" Padding="7,2" FontSize="10.5" Margin="0,0,4,0" DockPanel.Dock="Right" Click="SelectAllChapters_Click"/>
                                 </DockPanel>
                                 <ListBox x:Name="SeriesChaptersList" SelectionMode="Extended"
                                          Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" Foreground="#E2E8F0"/>
