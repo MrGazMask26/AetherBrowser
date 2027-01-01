@@ -25,27 +25,27 @@ public static class TranslatorService
     private static readonly ConcurrentDictionary<string, string> Cache = new();
     private static readonly SemaphoreSlim NetThrottle = new(2, 2);
     private const int MaxCacheEntries = 6000;
-    private const string BatchSep = "\n[[[AETHER_SEP]]]\n";
+    private const string BatchSep = "\n⟨7741⟩\n";
 
     public static readonly List<TranslateLanguage> Languages =
     [
-        new("tr", "Türkçe", "🇹🇷"),
-        new("en", "İngilizce", "🇬🇧"),
-        new("de", "Almanca", "🇩🇪"),
-        new("fr", "Fransızca", "🇫🇷"),
-        new("es", "İspanyolca", "🇪🇸"),
-        new("it", "İtalyanca", "🇮🇹"),
-        new("pt", "Portekizce", "🇵🇹"),
-        new("ru", "Rusça", "🇷🇺"),
-        new("ja", "Japonca", "🇯🇵"),
-        new("ko", "Korece", "🇰🇷"),
-        new("zh-CN", "Çince", "🇨🇳"),
-        new("ar", "Arapça", "🇸🇦"),
-        new("nl", "Felemenkçe", "🇳🇱"),
-        new("pl", "Lehçe", "🇵🇱"),
-        new("uk", "Ukraynaca", "🇺🇦"),
-        new("sv", "İsveççe", "🇸🇪"),
-        new("el", "Yunanca", "🇬🇷"),
+        new("tr", "Türkçe", "TR"),
+        new("en", "İngilizce", "EN"),
+        new("de", "Almanca", "DE"),
+        new("fr", "Fransızca", "FR"),
+        new("es", "İspanyolca", "ES"),
+        new("it", "İtalyanca", "IT"),
+        new("pt", "Portekizce", "PT"),
+        new("ru", "Rusça", "RU"),
+        new("ja", "Japonca", "JA"),
+        new("ko", "Korece", "KO"),
+        new("zh-CN", "Çince", "ZH"),
+        new("ar", "Arapça", "AR"),
+        new("nl", "Felemenkçe", "NL"),
+        new("pl", "Lehçe", "PL"),
+        new("uk", "Ukraynaca", "UK"),
+        new("sv", "İsveççe", "SV"),
+        new("el", "Yunanca", "EL"),
     ];
 
     static TranslatorService()
@@ -78,46 +78,97 @@ public static class TranslatorService
         await NetThrottle.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            // Use POST form body so long batches NEVER hit HTTP 414 URI Too Long!
-            var url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={Uri.EscapeDataString(sourceLang)}&tl={Uri.EscapeDataString(targetLang)}&dt=t";
-            using var content = new FormUrlEncodedContent([new KeyValuePair<string, string>("q", text)]);
-            using var resp = await Http.PostAsync(url, content, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
+            // 1) Primary: Google Translate gtx endpoint (GET for short/medium queries, POST for long batches)
+            try
             {
-                // Fallback endpoint (dict-chrome-ex) if gtx rate-limits
+                HttpResponseMessage resp;
+                var baseUrl = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={Uri.EscapeDataString(sourceLang)}&tl={Uri.EscapeDataString(targetLang)}&dt=t";
+                if (text.Length <= 1400)
+                {
+                    resp = await Http.GetAsync($"{baseUrl}&q={Uri.EscapeDataString(text)}", ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    using var content = new FormUrlEncodedContent([new KeyValuePair<string, string>("q", text)]);
+                    resp = await Http.PostAsync(baseUrl, content, ct).ConfigureAwait(false);
+                }
+
+                using (resp)
+                {
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                        using var doc = JsonDocument.Parse(json);
+                        var root = doc.RootElement;
+                        var sb = new StringBuilder();
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0 && root[0].ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var seg in root[0].EnumerateArray())
+                            {
+                                if (seg.ValueKind == JsonValueKind.Array && seg.GetArrayLength() > 0 && seg[0].ValueKind == JsonValueKind.String)
+                                    sb.Append(seg[0].GetString());
+                            }
+                        }
+                        string detected = "";
+                        if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 2 && root[2].ValueKind == JsonValueKind.String)
+                            detected = root[2].GetString() ?? "";
+
+                        var translated = sb.ToString();
+                        if (!string.IsNullOrEmpty(translated))
+                        {
+                            if (Cache.Count > MaxCacheEntries) Cache.Clear();
+                            Cache[cacheKey] = translated;
+                            return new TranslationResult(translated, detected);
+                        }
+                    }
+                }
+            }
+            catch when (!ct.IsCancellationRequested) { }
+
+            // 2) Fallback: clients5.google.com dict-chrome-ex endpoint
+            try
+            {
                 var fbUrl = $"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl={Uri.EscapeDataString(sourceLang)}&tl={Uri.EscapeDataString(targetLang)}";
                 using var fbContent = new FormUrlEncodedContent([new KeyValuePair<string, string>("q", text)]);
                 using var fbResp = await Http.PostAsync(fbUrl, fbContent, ct).ConfigureAwait(false);
-                fbResp.EnsureSuccessStatusCode();
-                var fbJson = await fbResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                var (fbText, fbDet) = ParseFallbackResponse(fbJson, text);
-                if (Cache.Count > MaxCacheEntries) Cache.Clear();
-                Cache[cacheKey] = fbText;
-                return new TranslationResult(fbText, fbDet);
-            }
-
-            var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var sb = new StringBuilder();
-            if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0 && root[0].ValueKind == JsonValueKind.Array)
-            {
-                foreach (var seg in root[0].EnumerateArray())
+                if (fbResp.IsSuccessStatusCode)
                 {
-                    if (seg.ValueKind == JsonValueKind.Array && seg.GetArrayLength() > 0 && seg[0].ValueKind == JsonValueKind.String)
-                        sb.Append(seg[0].GetString());
+                    var fbJson = await fbResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    var (fbText, fbDet) = ParseFallbackResponse(fbJson, text);
+                    if (!string.IsNullOrEmpty(fbText))
+                    {
+                        if (Cache.Count > MaxCacheEntries) Cache.Clear();
+                        Cache[cacheKey] = fbText;
+                        return new TranslationResult(fbText, fbDet);
+                    }
                 }
             }
-            string detected = "";
-            if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 2 && root[2].ValueKind == JsonValueKind.String)
-                detected = root[2].GetString() ?? "";
+            catch when (!ct.IsCancellationRequested) { }
 
-            var translated = sb.ToString();
-            if (string.IsNullOrEmpty(translated)) translated = text;
+            // 3) Independent fallback: MyMemory public translation API (for <= 480 chars)
+            if (text.Length <= 480)
+            {
+                var srcPair = sourceLang == "auto" ? (targetLang.Equals("en", StringComparison.OrdinalIgnoreCase) ? "tr" : "en") : sourceLang;
+                var mmUrl = $"https://api.mymemory.translated.net/get?q={Uri.EscapeDataString(text)}&langpair={Uri.EscapeDataString(srcPair)}|{Uri.EscapeDataString(targetLang)}";
+                using var mmResp = await Http.GetAsync(mmUrl, ct).ConfigureAwait(false);
+                mmResp.EnsureSuccessStatusCode();
+                var mmJson = await mmResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                using var mmDoc = JsonDocument.Parse(mmJson);
+                if (mmDoc.RootElement.TryGetProperty("responseData", out var rd) &&
+                    rd.TryGetProperty("translatedText", out var tt) &&
+                    tt.ValueKind == JsonValueKind.String)
+                {
+                    var mmText = System.Net.WebUtility.HtmlDecode(tt.GetString() ?? text);
+                    if (!string.IsNullOrWhiteSpace(mmText))
+                    {
+                        if (Cache.Count > MaxCacheEntries) Cache.Clear();
+                        Cache[cacheKey] = mmText;
+                        return new TranslationResult(mmText, srcPair);
+                    }
+                }
+            }
 
-            if (Cache.Count > MaxCacheEntries) Cache.Clear();
-            Cache[cacheKey] = translated;
-            return new TranslationResult(translated, detected);
+            throw new HttpRequestException("Çeviri sunucularına ulaşılamadı.");
         }
         finally
         {
@@ -211,10 +262,10 @@ public static class TranslatorService
                 if (string.IsNullOrEmpty(detectedLang) && !string.IsNullOrEmpty(res.DetectedLang))
                     detectedLang = res.DetectedLang;
 
-                // Split tolerantly in case Google Translate adds spaces around [[[AETHER_SEP]]]
+                // Split tolerantly in case Google Translate adds spaces around ⟨7741⟩
                 var parts = System.Text.RegularExpressions.Regex.Split(
                     res.TranslatedText,
-                    @"\s*\[\[\[\s*AETHER_SEP\s*\]\]\]\s*",
+                    @"\s*[⟨<]\s*7741\s*[⟩>]\s*",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
                 if (parts.Length == chunk.Count)

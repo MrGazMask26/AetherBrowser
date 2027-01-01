@@ -164,12 +164,13 @@ public partial class MainWindow : Window
                 _ = Dispatcher.BeginInvoke(RefreshOpenNewTabs);
         });
 
-        // Auto Game Mode Detector (only on first non-private window to avoid duplicate polling)
+        // Auto Game Mode Detector & Mode Automation Engine (only on first non-private window to avoid duplicate polling)
         if (!IsPrivate && App.OpenWindows.Count <= 1)
         {
             _gameDetector = new GameDetectorService();
             _gameDetector.GameStateChanged += OnDetectedGameChanged;
             _gameDetector.Start();
+            StartModeAutomationEngine();
         }
 
         // Close Omnibox dropdown cleanly on window move, resize, or Alt+Tab deactivation
@@ -5715,9 +5716,62 @@ public partial class MainWindow : Window
         {
             TranslateStatusLbl.Text = tab.TranslatedNodeCount > 0
                 ? $"✓ {srcName} → {dstName}"
-                : $"⏳ Çevriliyor (→ {dstName})...";
+                : $"Çevriliyor (→ {dstName})...";
             RevertTranslateBtn.IsEnabled = true;
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetFocus")]
+    private static extern IntPtr NativeSetFocus(IntPtr hWnd);
+
+    private void FocusTranslatePopupInput()
+    {
+        try
+        {
+            var mainHwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            if (mainHwnd != IntPtr.Zero) NativeSetFocus(mainHwnd);
+            if (TranslatePopup.Child != null &&
+                PresentationSource.FromVisual(TranslatePopup.Child) is System.Windows.Interop.HwndSource hs &&
+                hs.Handle != IntPtr.Zero)
+            {
+                NativeSetFocus(hs.Handle);
+            }
+        }
+        catch { }
+
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (!TranslatePopup.IsOpen) return;
+            QuickTranslateInput.Focus();
+            Keyboard.Focus(QuickTranslateInput);
+            QuickTranslateInput.CaretIndex = QuickTranslateInput.Text.Length;
+        });
+    }
+
+    private void TranslatePopup_Opened(object sender, EventArgs e) => FocusTranslatePopupInput();
+
+    private void CloseTranslatePopup_Click(object sender, RoutedEventArgs e) => TranslatePopup.IsOpen = false;
+
+    private void QuickTranslateInput_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // Pull Win32 keyboard focus out of WebView2 Chromium child HWND into the Popup TextBox
+        if (!QuickTranslateInput.IsKeyboardFocusWithin)
+            FocusTranslatePopupInput();
+    }
+
+    private bool SelectTranslateLanguageByCode(string code)
+    {
+        EnsureTranslateComboInitialized();
+        for (int i = 0; i < TranslateLangCombo.Items.Count; i++)
+        {
+            if (TranslateLangCombo.Items[i] is TranslateLanguage tl &&
+                string.Equals(tl.Code, code, StringComparison.OrdinalIgnoreCase))
+            {
+                TranslateLangCombo.SelectedIndex = i;
+                return true;
+            }
+        }
+        return false;
     }
 
     private void EnsureTranslateComboInitialized()
@@ -5765,8 +5819,10 @@ public partial class MainWindow : Window
                 ? $"✓ {TranslatorService.GetLanguageDisplay(ActiveTab.DetectedSourceLang)} → {TranslatorService.GetLanguageDisplay(ActiveTab.TranslatedTargetLang)}"
                 : "Hazır";
 
+            TranslatePopup.PlacementTarget = TranslateBtn.IsVisible ? (UIElement)TranslateBtn : OmniboxBorder;
             TranslatePopup.IsOpen = !TranslatePopup.IsOpen;
             if (!TranslatePopup.IsOpen) return;
+            FocusTranslatePopupInput();
 
             // If user highlighted text on the page, auto-fill and translate it immediately!
             var sel = await ActiveTab.GetSelectedTextAsync();
@@ -5790,11 +5846,18 @@ public partial class MainWindow : Window
     private void TranslatePageNow_Click(object sender, RoutedEventArgs e)
     {
         if (ActiveTab == null) return;
+        if (string.IsNullOrWhiteSpace(ActiveTab.CurrentUrl) ||
+            ActiveTab.CurrentUrl.StartsWith("aether://", StringComparison.OrdinalIgnoreCase) ||
+            ActiveTab.CurrentUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+        {
+            TranslateStatusLbl.Text = "Dahili sayfalar çevrilemez";
+            return;
+        }
         var code = GetSelectedTranslateLangCode();
         App.Settings.Data.TranslateTargetLang = code;
         App.Settings.Save();
         ActiveTab.TranslateFullPage(code);
-        TranslateStatusLbl.Text = $"⏳ Çevriliyor (→ {TranslatorService.GetLanguageDisplay(code)})...";
+        TranslateStatusLbl.Text = $"Çevriliyor (→ {TranslatorService.GetLanguageDisplay(code)})...";
         RevertTranslateBtn.IsEnabled = true;
         UpdateTranslateButton();
     }
@@ -5832,24 +5895,23 @@ public partial class MainWindow : Window
     private void TranslateQuickLang_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button b || b.Tag is not string code) return;
-        EnsureTranslateComboInitialized();
-        for (int i = 0; i < TranslateLangCombo.Items.Count; i++)
-        {
-            if (TranslateLangCombo.Items[i] is ComboBoxItem ci &&
-                string.Equals(ci.Tag?.ToString(), code, StringComparison.OrdinalIgnoreCase))
-            {
-                TranslateLangCombo.SelectedIndex = i;
-                break;
-            }
-        }
+        SelectTranslateLanguageByCode(code);
         App.Settings.Data.TranslateTargetLang = code;
         App.Settings.Save();
         if (!string.IsNullOrWhiteSpace(QuickTranslateInput.Text))
             _ = RunQuickTranslateAsync();
+        else if (ActiveTab != null && ActiveTab.IsTranslated)
+            TranslatePageNow_Click(sender, e);
     }
 
     private void QuickTranslateInput_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            TranslatePopup.IsOpen = false;
+            return;
+        }
         if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             e.Handled = true;
@@ -5860,20 +5922,14 @@ public partial class MainWindow : Window
     private void SwapQuickTranslate_Click(object sender, RoutedEventArgs e)
     {
         var outTxt = QuickTranslateOutput.Text?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(outTxt) || outTxt.StartsWith("⏳")) return;
+        if (string.IsNullOrWhiteSpace(outTxt) || outTxt.StartsWith("Çevriliyor")) return;
         QuickTranslateInput.Text = outTxt;
         QuickTranslateOutput.Clear();
         var cur = GetSelectedTranslateLangCode();
         var next = cur == "tr" ? "en" : "tr";
-        for (int i = 0; i < TranslateLangCombo.Items.Count; i++)
-        {
-            if (TranslateLangCombo.Items[i] is ComboBoxItem ci &&
-                string.Equals(ci.Tag?.ToString(), next, StringComparison.OrdinalIgnoreCase))
-            {
-                TranslateLangCombo.SelectedIndex = i;
-                break;
-            }
-        }
+        SelectTranslateLanguageByCode(next);
+        App.Settings.Data.TranslateTargetLang = next;
+        App.Settings.Save();
         _ = RunQuickTranslateAsync();
     }
 
@@ -5882,17 +5938,21 @@ public partial class MainWindow : Window
         var input = QuickTranslateInput.Text?.Trim();
         if (string.IsNullOrWhiteSpace(input)) return;
         var target = GetSelectedTranslateLangCode();
-        QuickTranslateOutput.Text = "⏳ Çevriliyor...";
+        QuickTranslateOutput.Text = "Çevriliyor...";
+        TranslateStatusLbl.Text = "Çevriliyor...";
         try
         {
             var res = await TranslatorService.TranslateTextAsync(input[..Math.Min(2500, input.Length)], target);
             QuickTranslateOutput.Text = res.TranslatedText;
-            if (!string.IsNullOrWhiteSpace(res.DetectedLang))
-                TranslateStatusLbl.Text = $"✓ {TranslatorService.GetLanguageDisplay(res.DetectedLang)} → {TranslatorService.GetLanguageDisplay(target)}";
+            var srcLabel = !string.IsNullOrWhiteSpace(res.DetectedLang)
+                ? TranslatorService.GetLanguageDisplay(res.DetectedLang)
+                : "Otomatik";
+            TranslateStatusLbl.Text = $"✓ {srcLabel} → {TranslatorService.GetLanguageDisplay(target)}";
         }
         catch (Exception ex)
         {
             QuickTranslateOutput.Text = $"Çeviri başarısız: {ex.Message}";
+            TranslateStatusLbl.Text = "Çeviri hatası";
         }
     }
 
@@ -10317,6 +10377,7 @@ public partial class MainWindow : Window
         _fsUpdateToastTimer?.Stop();
         _quickToastTimer?.Stop();
         _lockCooldownTimer?.Stop();
+        StopModeAutomationEngine();
         if (_gameDetector != null)
         {
             _gameDetector.GameStateChanged -= OnDetectedGameChanged;

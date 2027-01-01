@@ -24,11 +24,19 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.38.17";
+    public const string CurrentReleaseId = "2.38.18";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.38.17", "2026-12-31", "Aether Ekosistem v2.38.17 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        new("2.38.18", "2027-01-01", "Aether Ekosistem v2.38.18 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi).",
+            "Aether Pulse Desktop v1.4.17 iyileştirmeleri (5 dosya güncellendi).",
+            "Aether Pulse Mobile v1.2.1 Android APK güncellemesi."
+        ]),
+        new("2.38.17", "2026-12-31", "Aether Ekosistem v2.38.17 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
         [
             "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
             "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
@@ -723,6 +731,7 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.38.18", "2027-01-01 20:31", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi). • Aether Pulse Des..."),
         new("2.38.17", "2026-12-31 20:26", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi). • Aether Pulse Des..."),
         new("2.38.16", "2026-12-31 00:50", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi). • Aether Pulse Des..."),
         new("2.38.15", "2026-12-31 00:21", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi)."),

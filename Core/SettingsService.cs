@@ -42,32 +42,61 @@ public class BrowserModeDef
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string Name { get; set; } = "Özel Mod";
     public string Description { get; set; } = "";
-    public string Icon { get; set; } = "✧";
+    public string Icon { get; set; } = "\uE74C";
     public string Theme { get; set; } = ""; // empty = keep user's default theme
+    public string CustomAccentHex { get; set; } = ""; // empty = keep theme accent
+    public string UiDensity { get; set; } = ""; // "" | "compact" | "normal" | "comfy"
+    public string VerticalTabsMode { get; set; } = ""; // "" | "on" | "off"
+    public int DefaultZoomPercent { get; set; } = 0; // 0 = keep current
+    public bool AutoHideTopChrome { get; set; } = false;
     public bool DisableLiveWallpaper { get; set; } = false;
     public bool ShowBookmarksBar { get; set; } = true;
     public bool HideSidebarRail { get; set; } = false;
     public bool CompactMode { get; set; } = false;
     public bool MuteUiSounds { get; set; } = false;
+    public string SoundPackOverride { get; set; } = ""; // "" | "off" | "gx" | "mech" | "glass"
     public bool MuteAllTabs { get; set; } = false;
+    public bool BlockAutoplay { get; set; } = false;
     public bool EcoMode { get; set; } = false;
+    public bool SuspendBackgroundTabsOnEnter { get; set; } = false;
     public bool SleepOtherWorkspaces { get; set; } = false;
+    public int AutoSleepMinutesOverride { get; set; } = -1; // -1 = keep current, 0 = off, >0 = minutes
+    public bool StrictPrivacyBoost { get; set; } = false;
     public bool ForceDarkMode { get; set; } = false;
     public string TargetWorkspaceId { get; set; } = ""; // empty = don't switch workspace
     public bool FocusBlockerEnabled { get; set; } = false;
+    public bool CloseBlockedTabsOnEnter { get; set; } = false;
     public List<string> FocusBlockDomains { get; set; } = [];
     public List<string> AutoOpenUrls { get; set; } = [];
+
+    // Per-mode Automation Triggers
+    public bool AutoTriggerOnGame { get; set; } = false;
+    public List<string> AutoTriggerProcesses { get; set; } = [];
+    public List<string> AutoTriggerDomains { get; set; } = [];
+    public bool ScheduleEnabled { get; set; } = false;
+    public string ScheduleStart { get; set; } = "22:00";
+    public string ScheduleEnd { get; set; } = "07:00";
+    public bool AutoRestoreWhenTriggerEnds { get; set; } = true;
+    public int AutoTriggerPriority { get; set; } = 50;
+
     public bool IsBuiltIn { get; set; } = false;
 }
 
 public class NormalModeSnapshot
 {
     public string Theme { get; set; } = "Obsidian Graphite";
+    public string CustomAccent { get; set; } = "";
+    public string UiDensity { get; set; } = "normal";
+    public bool VerticalTabs { get; set; } = false;
+    public int DefaultPageZoom { get; set; } = 100;
+    public bool AutoHideTopChrome { get; set; } = false;
     public bool ShowBookmarksBar { get; set; } = true;
     public bool ShowSidebarRail { get; set; } = true;
     public bool CompactMode { get; set; } = false;
     public string SoundPack { get; set; } = "off";
     public bool EcoMode { get; set; } = false;
+    public int AutoSleepMinutes { get; set; } = 15;
+    public bool BlockAutoplay { get; set; } = false;
     public bool ForceDarkModeGlobal { get; set; } = false;
     public bool NewTabShowFreeGames { get; set; } = false;
     public string WorkspaceId { get; set; } = "default";
@@ -353,7 +382,9 @@ public class SettingsData
             Id = "fun", Name = "Oyun / Performans", Description = "Eko mod + düşük RAM/GPU kullanımı ve arka plan sekmelerini otomatik uyutma.",
             Icon = "\uE7FC", Theme = "Obsidian Indigo",
             DisableLiveWallpaper = true, ShowBookmarksBar = true, HideSidebarRail = false,
-            CompactMode = true, MuteUiSounds = false, MuteAllTabs = false, EcoMode = true, SleepOtherWorkspaces = true,
+            CompactMode = true, MuteUiSounds = false, MuteAllTabs = false, EcoMode = true,
+            SuspendBackgroundTabsOnEnter = true, SleepOtherWorkspaces = true,
+            AutoTriggerOnGame = true, AutoRestoreWhenTriggerEnds = true, AutoTriggerPriority = 80,
             TargetWorkspaceId = "gaming", FocusBlockerEnabled = false, IsBuiltIn = false
         },
         new()
@@ -362,6 +393,7 @@ public class SettingsData
             Icon = "\uE708", Theme = "AMOLED Pitch",
             DisableLiveWallpaper = true, ShowBookmarksBar = false, HideSidebarRail = true,
             CompactMode = true, MuteUiSounds = true, MuteAllTabs = false, EcoMode = false, ForceDarkMode = true,
+            ScheduleEnabled = false, ScheduleStart = "22:00", ScheduleEnd = "07:00", AutoRestoreWhenTriggerEnds = true, AutoTriggerPriority = 40,
             TargetWorkspaceId = "", FocusBlockerEnabled = false, IsBuiltIn = false
         },
     ];
@@ -421,6 +453,12 @@ public class SettingsData
     public bool EcoMode { get; set; } = false;
     public bool AutoGameModeEnabled { get; set; } = true;
     public List<string> CustomGameProcesses { get; set; } = [];
+    // Mode Automation Master Controls
+    public bool ModeAutomationMasterEnabled { get; set; } = true;
+    public bool ModeAutoNotifyToast { get; set; } = true;
+    public bool ModeAutoScheduleEnabled { get; set; } = true;
+    public bool ModeAutoProcessEnabled { get; set; } = true;
+    public bool ModeAutoDomainEnabled { get; set; } = true;
     public bool SponsorBlockEnabled { get; set; } = true;
     public bool AutoSuspendBackgroundTabs { get; set; } = true;
     public bool SuspendOnMinimize { get; set; } = true;

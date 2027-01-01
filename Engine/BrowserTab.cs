@@ -2683,6 +2683,11 @@ public class BrowserTab : Grid
             if (core == null) return;
             var raw = await core.ExecuteScriptAsync(TranslatorService.BuildPageTranslateJs(targetLang));
             App.ActivityLog.Log("NAV", "INFO", $"Çeviri tarama sonucu: {raw}");
+            if (!string.IsNullOrWhiteSpace(raw) && raw.Contains("\"nodes\":0"))
+            {
+                IsTranslated = false;
+                TranslationStateChanged?.Invoke(this);
+            }
         }
         catch (Exception ex)
         {
