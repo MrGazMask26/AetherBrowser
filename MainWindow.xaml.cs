@@ -6943,6 +6943,9 @@ public partial class MainWindow : Window
         AppendMediaLog("INFO", "Yakalanan akış listesi temizlendi.");
     }
 
+    private string GetSelectedBookFormat() =>
+        (ManhwaFormatCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "cbz";
+
     private async void ScanManhwaCbz_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -6953,17 +6956,20 @@ public partial class MainWindow : Window
             var tabUrl = tab.CurrentUrl;
             int minW = int.TryParse(ManhwaMinWBox.Text, out var w) ? Math.Clamp(w, 50, 2000) : 280;
             int minH = int.TryParse(ManhwaMinHBox.Text, out var h) ? Math.Clamp(h, 50, 2000) : 280;
-            AppendMediaLog("INFO", $"Sayfadaki Manhwa/Manga görselleri taranıyor (min {minW}×{minH})...");
-            var imgs = await tab.ScanManhwaImagesAsync(minW, minH);
-            if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.\n\nİpucu: Sayfayı biraz aşağı kaydırıp tekrar deneyebilir veya Min Görsel değerini düşürebilirsiniz.", "Tarama"); return; }
+            bool autoScroll = ManhwaAutoScrollCheck.IsChecked == true;
+            var fmt = GetSelectedBookFormat();
+            AppendMediaLog("INFO", $"Sayfa taranıyor (min {minW}×{minH}, derin kaydırma: {(autoScroll ? "açık" : "kapalı")})...");
+            var imgs = await tab.ScanManhwaImagesAsync(minW, minH, autoScroll);
+            if (imgs.Count == 0) { AppendMediaLog("WARN", "Uygun görsel bulunamadı."); MessageBox.Show("Sayfada uygun Manhwa/Manga görseli bulunamadı.\n\nİpucu: 'Derin Kaydır' açıkken tekrar deneyebilir veya Min değerini düşürebilirsiniz.", "Tarama"); return; }
             var cookie = await tab.GetCookieHeaderAsync(tabUrl);
             var ua = tab.SafeCore?.Settings?.UserAgent;
             _downloads.StartManhwaCbzDownload(tabTitle, imgs, tabUrl,
-                packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true,
+                packCbz: fmt == "cbz", deleteRaw: ManhwaDelRawCheck.IsChecked == true,
                 cookieHeader: cookie, userAgent: ua,
-                browserFetchFallback: (u, ct) => tab.FetchBytesInPageAsync(u, ct));
+                browserFetchFallback: (u, ct) => tab.FetchBytesInPageAsync(u, ct),
+                outputFormat: fmt);
             MediaTabs.SelectedIndex = 4;
-            AppendMediaLog("SUCCESS", $"{imgs.Count} görsel bulundu — indiriliyor.");
+            AppendMediaLog("SUCCESS", $"{imgs.Count} görsel bulundu — {fmt.ToUpperInvariant()} olarak indiriliyor.");
         }
         catch (Exception ex)
         {
@@ -6972,12 +6978,79 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SelectAllChapters_Click(object sender, RoutedEventArgs e)
+    private string _lastScannedSeriesTitle = "Seri";
+    private List<(string Title, string Url, bool IsEbook)> _scannedBookItems = [];
+
+    private void RenderScannedBookList()
     {
-        SeriesChaptersList.SelectAll();
+        SeriesChaptersList.Items.Clear();
+        var q = (SeriesFilterBox.Text ?? "").Trim();
+        var isRange = System.Text.RegularExpressions.Regex.IsMatch(q, @"^\d+\s*-\s*\d+$");
+        foreach (var it in _scannedBookItems)
+        {
+            if (!string.IsNullOrEmpty(q) && !isRange &&
+                !it.Title.Contains(q, StringComparison.OrdinalIgnoreCase))
+                continue;
+            SeriesChaptersList.Items.Add(new ListBoxItem { Content = it.Title, Tag = it });
+        }
+        SeriesStatusLbl.Text = $"Liste ({SeriesChaptersList.Items.Count}/{_scannedBookItems.Count})";
     }
 
-    private string _lastScannedSeriesTitle = "Seri";
+    private void SeriesFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RenderScannedBookList();
+
+    private void SeriesFilterBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        var q = (SeriesFilterBox.Text ?? "").Trim();
+        var m = System.Text.RegularExpressions.Regex.Match(q, @"^(\d+)\s*-\s*(\d+)$");
+        if (!m.Success) return;
+        int a = Math.Max(1, int.Parse(m.Groups[1].Value));
+        int b = Math.Max(a, int.Parse(m.Groups[2].Value));
+        SeriesChaptersList.SelectedItems.Clear();
+        for (int i = a - 1; i < Math.Min(b, SeriesChaptersList.Items.Count); i++)
+            SeriesChaptersList.SelectedItems.Add(SeriesChaptersList.Items[i]);
+        SeriesStatusLbl.Text = $"Seçildi: {a}–{Math.Min(b, SeriesChaptersList.Items.Count)} ({SeriesChaptersList.SelectedItems.Count} öğe)";
+        e.Handled = true;
+    }
+
+    private void SelectAllChapters_Click(object sender, RoutedEventArgs e) => SeriesChaptersList.SelectAll();
+
+    private void ReverseChapters_Click(object sender, RoutedEventArgs e)
+    {
+        _scannedBookItems.Reverse();
+        RenderScannedBookList();
+    }
+
+    private async void ScanPageEbooks_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var tab = ActiveTab;
+            if (tab == null || !tab.CurrentUrl.StartsWith("http")) return;
+            _scannedBookItems.Clear();
+            SeriesFilterBox.Text = "";
+            AppendMediaLog("INFO", "Sayfadaki E-Kitap (PDF/EPUB/MOBI/CBZ) bağlantıları taranıyor...");
+            var links = await tab.ScanPageEbooksAsync();
+            foreach (var lk in links)
+                _scannedBookItems.Add(($"[{lk.Ext}] {lk.Title}", lk.Url, true));
+            // Also include any sniffed EBOOK responses from WebResourceResponseReceived
+            foreach (var cap in tab.CapturedVideos.Where(v => v.StreamType == "EBOOK"))
+            {
+                if (!_scannedBookItems.Any(x => x.Url.Equals(cap.Url, StringComparison.OrdinalIgnoreCase)))
+                    _scannedBookItems.Add(($"[EBOOK] {cap.Title}", cap.Url, true));
+            }
+            RenderScannedBookList();
+            SeriesStatusLbl.Text = $"E-Kitaplar ({_scannedBookItems.Count})";
+            AppendMediaLog(_scannedBookItems.Count > 0 ? "SUCCESS" : "WARN",
+                _scannedBookItems.Count > 0 ? $"{_scannedBookItems.Count} e-kitap bağlantısı bulundu." : "Sayfada doğrudan e-kitap bağlantısı bulunamadı.");
+        }
+        catch (Exception ex)
+        {
+            App.LogError("ScanPageEbooks_Click", ex);
+            AppendMediaLog("WARN", $"E-Kitap tarama hatası: {ex.Message}");
+        }
+    }
+
     private async void ScanSeriesChapters_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -6985,12 +7058,17 @@ public partial class MainWindow : Window
             var tab = ActiveTab;
             if (tab == null || !tab.CurrentUrl.StartsWith("http")) return;
             var tabUrl = tab.CurrentUrl;
-            SeriesChaptersList.Items.Clear();
+            _scannedBookItems.Clear();
+            SeriesFilterBox.Text = "";
             _lastScannedSeriesTitle = tab.CurrentTitle;
             AppendMediaLog("INFO", "Seri bölümleri taranıyor...");
 
             List<(string Title, string Url)> chapters;
-            if (tabUrl.Contains("webtoons.com", StringComparison.OrdinalIgnoreCase) && tabUrl.Contains("/list", StringComparison.OrdinalIgnoreCase))
+            if (tabUrl.Contains("mangadex.org/title/", StringComparison.OrdinalIgnoreCase))
+            {
+                chapters = await _downloads.FetchMangaDexChaptersAsync(tabUrl);
+            }
+            else if (tabUrl.Contains("webtoons.com", StringComparison.OrdinalIgnoreCase) && tabUrl.Contains("/list", StringComparison.OrdinalIgnoreCase))
             {
                 chapters = await _downloads.FetchWebtoonsEpisodesAsync(tabUrl);
             }
@@ -7001,8 +7079,9 @@ public partial class MainWindow : Window
             }
 
             foreach (var ch in chapters)
-                SeriesChaptersList.Items.Add(new ListBoxItem { Content = ch.Title, Tag = ch });
-            SeriesStatusLbl.Text = $"Taranan Bölümler ({chapters.Count}) — Ctrl+A ile tümünü seç";
+                _scannedBookItems.Add((ch.Title, ch.Url, false));
+            RenderScannedBookList();
+            SeriesStatusLbl.Text = $"Bölümler ({chapters.Count}) — '1-20' yazıp Enter ile aralık seç";
             AppendMediaLog(chapters.Count > 0 ? "SUCCESS" : "WARN", chapters.Count > 0 ? $"{chapters.Count} bölüm bulundu." : "Bölüm linki bulunamadı.");
         }
         catch (Exception ex)
@@ -7012,17 +7091,84 @@ public partial class MainWindow : Window
         }
     }
 
+    private BrowserTab? _headlessBookTab;
+    private readonly SemaphoreSlim _headlessBookLock = new(1, 1);
+
+    private void DisposeHeadlessBookTab()
+    {
+        try
+        {
+            if (_headlessBookTab != null)
+            {
+                HeadlessScannerHost.Children.Remove(_headlessBookTab);
+                _headlessBookTab.CloseEngine();
+                _headlessBookTab = null;
+            }
+        }
+        catch { }
+    }
+
+    private async Task<List<string>> RenderChapterImagesHeadlessAsync(string chapterUrl, CancellationToken ct)
+    {
+        await _headlessBookLock.WaitAsync(ct);
+        try
+        {
+            BrowserTab? hTab = null;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_headlessBookTab == null)
+                {
+                    var container = ActiveTab?.ContainerName ?? "";
+                    // Pass chapterUrl directly as initial URL so InitWebViewAsync NEVER overwrites it with about:blank!
+                    _headlessBookTab = new BrowserTab(_profileDir, chapterUrl, _activeWorkspaceId, container, startSleeping: false, suppressAutoplayOnce: true);
+                    HeadlessScannerHost.Children.Add(_headlessBookTab);
+                }
+                hTab = _headlessBookTab;
+            });
+
+            if (hTab == null) return [];
+            await hTab.NavigateAndWaitForChapterAsync(chapterUrl, TimeSpan.FromSeconds(16), ct);
+            if (ct.IsCancellationRequested) return [];
+            await Task.Delay(220, ct);
+
+            // Poll until initial DOM/JSON hydration stabilizes (never exit prematurely on just the first 3 visible strips!)
+            List<string> bestFast = [];
+            int stableHits = 0;
+            for (int attempt = 0; attempt < 8 && !ct.IsCancellationRequested; attempt++)
+            {
+                var fastImgs = await hTab.ScanManhwaImagesAsync(200, 200, autoScroll: false);
+                if (fastImgs.Count > bestFast.Count)
+                {
+                    bestFast = fastImgs;
+                    stableHits = 0;
+                }
+                else if (bestFast.Count >= 3)
+                {
+                    stableHits++;
+                    if (stableHits >= 2) break;
+                }
+                await Task.Delay(250, ct);
+            }
+
+            // Always run a fast full-height Turbo Scroll pass too so lazy/virtualized pages below the fold are 100% captured!
+            var scrolledImgs = await hTab.ScanManhwaImagesAsync(200, 200, autoScroll: true, scrollDelayMs: 45);
+            return scrolledImgs.Count >= bestFast.Count ? scrolledImgs : bestFast;
+        }
+        catch { return []; }
+        finally { _headlessBookLock.Release(); }
+    }
+
     private async void DownloadSelectedChapters_Click(object sender, RoutedEventArgs e)
     {
         try
         {
             var selected = SeriesChaptersList.SelectedItems.OfType<ListBoxItem>()
-                .Select(li => li.Tag is ValueTuple<string, string> pair ? pair : default)
+                .Select(li => li.Tag is ValueTuple<string, string, bool> tri ? tri : default)
                 .Where(p => !string.IsNullOrWhiteSpace(p.Item2))
                 .ToList();
             if (selected.Count == 0)
             {
-                MessageBox.Show("İndirmek için listeden en az bir bölüm seçin (tümünü seçmek için 'Tümü' butonuna veya Ctrl+A'ya basın).", "Seri İndirici");
+                MessageBox.Show("İndirmek için listeden en az bir öğe seçin (tümü için 'Tümü' butonuna veya aralık için '1-20' yazıp Enter'a basın).", "Kitap İndirici");
                 return;
             }
             var tab = ActiveTab;
@@ -7033,18 +7179,72 @@ public partial class MainWindow : Window
                 cookie = await tab.GetCookieHeaderAsync(selected[0].Item2);
                 ua = tab.SafeCore?.Settings?.UserAgent;
             }
-            _downloads.StartSeriesBatchDownload(_lastScannedSeriesTitle, selected,
-                packCbz: ManhwaCbzCheck.IsChecked == true, deleteRaw: ManhwaDelRawCheck.IsChecked == true,
-                cookieHeader: cookie, userAgent: ua,
-                browserHtmlFallback: tab != null ? (u, ct) => tab.FetchTextInPageAsync(u, ct) : null,
-                browserFetchFallback: tab != null ? (u, ct) => tab.FetchBytesInPageAsync(u, ct) : null);
-            MediaTabs.SelectedIndex = 4;
-            AppendMediaLog("SUCCESS", $"{selected.Count} bölüm toplu indirmeye alındı.");
+
+            // Direct E-Book downloads (PDF / EPUB / MOBI / CBZ / CBR)
+            var ebooks = selected.Where(x => x.Item3).ToList();
+            if (ebooks.Count > 0)
+            {
+                foreach (var eb in ebooks)
+                {
+                    var ebCookie = tab != null ? await tab.GetCookieHeaderAsync(eb.Item2) : cookie;
+                    var ctx = new AetherV2.Core.Idm.IdmRequestContext
+                    {
+                        Url = eb.Item2,
+                        Referer = tab?.CurrentUrl ?? eb.Item2,
+                        Cookie = ebCookie ?? "",
+                        CookieHost = AetherV2.Core.Idm.IdmRequestContext.HostOf(eb.Item2),
+                        UserAgent = ua ?? "",
+                        BrowserFetchAsync = tab != null ? (u, ct) => tab.FetchBytesInPageAsync(u, ct) : null
+                    };
+                    var cleanName = System.Text.RegularExpressions.Regex.Replace(eb.Item1, @"^\[[A-Z0-9]+\]\s*", "");
+                    _downloads.StartIdmDirectDownload(ctx, cleanName, "EBOOK");
+                }
+                MediaTabs.SelectedIndex = 4;
+                AppendMediaLog("SUCCESS", $"{ebooks.Count} e-kitap indirmeye alındı.");
+            }
+
+            // Chapter batch downloads
+            var chapters = selected.Where(x => !x.Item3).Select(x => (x.Item1, x.Item2)).ToList();
+            if (chapters.Count > 0)
+            {
+                var fmt = GetSelectedBookFormat();
+                bool mergeVol = ManhwaMergeVolCheck.IsChecked == true;
+                async Task<string?> FetchHtmlAnyTabAsync(string u, CancellationToken tok)
+                {
+                    if (tab != null)
+                    {
+                        var h1 = await tab.FetchTextInPageAsync(u, tok);
+                        if (!string.IsNullOrWhiteSpace(h1)) return h1;
+                    }
+                    var ht = _headlessBookTab;
+                    return ht != null ? await ht.FetchTextInPageAsync(u, tok) : null;
+                }
+                async Task<byte[]?> FetchBytesAnyTabAsync(string u, CancellationToken tok)
+                {
+                    var ht = _headlessBookTab;
+                    if (ht != null)
+                    {
+                        var b1 = await ht.FetchBytesInPageAsync(u, tok);
+                        if (b1 is { Length: > 200 }) return b1;
+                    }
+                    return tab != null ? await tab.FetchBytesInPageAsync(u, tok) : null;
+                }
+                _downloads.StartSeriesBatchDownload(_lastScannedSeriesTitle, chapters,
+                    packCbz: fmt == "cbz", deleteRaw: ManhwaDelRawCheck.IsChecked == true,
+                    cookieHeader: cookie, userAgent: ua,
+                    browserHtmlFallback: FetchHtmlAnyTabAsync,
+                    browserFetchFallback: FetchBytesAnyTabAsync,
+                    outputFormat: fmt, mergeSingleVolume: mergeVol,
+                    browserRenderChapterFallback: (u, ct) => RenderChapterImagesHeadlessAsync(u, ct),
+                    onBatchFinished: () => Dispatcher.BeginInvoke(DisposeHeadlessBookTab));
+                MediaTabs.SelectedIndex = 4;
+                AppendMediaLog("SUCCESS", $"{chapters.Count} bölüm ({fmt.ToUpperInvariant()}{(mergeVol ? " • Tek Cilt" : "")}) indirmeye alındı.");
+            }
         }
         catch (Exception ex)
         {
             App.LogError("DownloadSelectedChapters_Click", ex);
-            AppendMediaLog("WARN", $"Seri indirme hatası: {ex.Message}");
+            AppendMediaLog("WARN", $"Kitap indirme hatası: {ex.Message}");
         }
     }
 

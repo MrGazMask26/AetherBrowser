@@ -24,11 +24,68 @@ public sealed record PatchNoteEntry(
 public static class WhatsNewPageGenerator
 {
     // Bump this ID on every feature update so existing users automatically see the 3D What's New tab once!
-    public const string CurrentReleaseId = "2.38.20";
+    public const string CurrentReleaseId = "2.38.30";
 
     public static readonly List<ReleaseNoteEntry> ReleaseHistory =
     [
-        new("2.38.20", "2027-01-02", "Aether Ekosistem v2.38.20 — Güncel İyileştirmeler & Düzeltmeler", "Güncel",
+        new("2.38.30", "2027-01-02", "Aether Ekosistem v2.38.30 — Çok Sayfalı Seri & Tam Bölüm Kitap Motoru", "Güncel",
+        [
+            "Çok Sayfalı Seri Tarayıcısı: URL sayfalaması (?page=2..N, /page/2..N/), SPA buton sayfalaması, çoklu 'Daha Fazla Göster' ve iç kaydırmalı listeler otomatik taranıyor.",
+            "Aynı-Kitap Akıllı Filtresi: Yan panel ve öneri serileri elenerek yalnızca açık olan kitabın tüm bölümleri doğal sayısal sırayla listeleniyor.",
+            "Tam Bölüm Görsel Çıkarıcı: Astro, Next.js RSC, Laravel MediaLibrary, MangaThemesia, Madara ve 900.000px dinamik kaydırmalı lazy-load sayfalar eksiksiz indiriliyor.",
+            "Yerel Chromium CDP Köprüsü & Modern Medya Merkezi: WebView2 Runtime.evaluate Promise motoru, yenilenmiş Medya Merkezi arayüzü ve Tarayıcı Modları Otomasyon Stüdyosu."
+        ]),
+        new("2.38.29", "2027-01-02", "Aether Ekosistem v2.38.29 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."
+        ]),
+        new("2.38.28", "2027-01-02", "Aether Ekosistem v2.38.28 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."
+        ]),
+        new("2.38.27", "2027-01-02", "Aether Ekosistem v2.38.27 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."
+        ]),
+        new("2.38.26", "2027-01-02", "Aether Ekosistem v2.38.26 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."
+        ]),
+        new("2.38.25", "2027-01-02", "Aether Ekosistem v2.38.25 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi.",
+            "Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."
+        ]),
+        new("2.38.24", "2027-01-02", "Aether Ekosistem v2.38.24 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
+        ]),
+        new("2.38.23", "2027-01-02", "Aether Ekosistem v2.38.23 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
+        ]),
+        new("2.38.22", "2027-01-02", "Aether Ekosistem v2.38.22 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
+        ]),
+        new("2.38.21", "2027-01-02", "Aether Ekosistem v2.38.21 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
+        [
+            "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
+            "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
+        ]),
+        new("2.38.20", "2027-01-02", "Aether Ekosistem v2.38.20 — Güncel İyileştirmeler & Düzeltmeler", "Önceki",
         [
             "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg).",
             "Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."
@@ -741,6 +798,16 @@ public static class WhatsNewPageGenerator
 
     public static readonly List<PatchNoteEntry> PatchHistory =
     [
+        new("2.38.30", "2027-01-02 12:28", "Kitap & Medya Motoru", "Çok sayfalı seri bölüm tarayıcısı (?page=2..N, SPA butonları, kaydırmalı listeler), aynı-kitap filtresi, WebView2 CDP Runtime.evaluate motoru ve 900.000px dinamik tam bölüm görsel indirici eklendi."),
+        new("2.38.29", "2027-01-02 12:12", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."),
+        new("2.38.28", "2027-01-02 04:11", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."),
+        new("2.38.27", "2027-01-02 04:00", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."),
+        new("2.38.26", "2027-01-02 03:49", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."),
+        new("2.38.25", "2027-01-02 03:42", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Ayarlar, native sayfa tema/gradient stüdyosu ve güncelleme bileşen merkezi yenilendi."),
+        new("2.38.24", "2027-01-02 03:28", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
+        new("2.38.23", "2027-01-02 03:23", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
+        new("2.38.22", "2027-01-02 03:19", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
+        new("2.38.21", "2027-01-02 03:10", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
         new("2.38.20", "2027-01-02 03:01", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
         new("2.38.19", "2027-01-02 02:40", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi."),
         new("2.38.18", "2027-01-01 20:31", "Güncelleme", "Medya Merkezi & İndirme Motoru güncellendi (Spotify/MP3, formatlar, yt-dlp & FFmpeg). • Tarayıcı motoru, sekme yönetimi, ekran görüntüsü ve sağ tık menüsü geliştirildi. • Aether Pulse Desktop v1.4.17 iyileştirmeleri (1 dosya güncellendi). • Aether Pulse Des..."),

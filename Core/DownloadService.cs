@@ -168,12 +168,13 @@ public class DownloadService
         var client = new HttpClient(new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            MaxConnectionsPerServer = 12
+            MaxConnectionsPerServer = 12,
+            AutomaticDecompression = System.Net.DecompressionMethods.All
         })
         {
             Timeout = TimeSpan.FromMinutes(10)
         };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
         return client;
     }
 
@@ -1532,27 +1533,38 @@ public class DownloadService
             return (null, null);
         }
 
-        async Task<(byte[]? Bytes, string? Ext)> TryHttp(bool sendReferer)
+        static bool IsSameSite(string urlA, string urlB)
+        {
+            if (!Uri.TryCreate(urlA, UriKind.Absolute, out var a) || !Uri.TryCreate(urlB, UriKind.Absolute, out var b)) return false;
+            var ha = a.Host.ToLowerInvariant();
+            var hb = b.Host.ToLowerInvariant();
+            if (ha == hb) return true;
+            var pa = ha.Split('.');
+            var pb = hb.Split('.');
+            return pa.Length >= 2 && pb.Length >= 2 && pa[^1] == pb[^1] && pa[^2] == pb[^2];
+        }
+
+        async Task<(byte[]? Bytes, string? Ext)> TryHttp(string? customReferer, bool sendCookie)
         {
             try
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(25));
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
+                req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+                req.Headers.TryAddWithoutValidation("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7");
+                req.Headers.TryAddWithoutValidation("Sec-Fetch-Dest", "image");
+                req.Headers.TryAddWithoutValidation("Sec-Fetch-Mode", "no-cors");
+                req.Headers.TryAddWithoutValidation("Sec-Fetch-Site", IsSameSite(url, customReferer ?? referer) ? "same-site" : "cross-site");
                 if (!string.IsNullOrWhiteSpace(userAgent))
                 {
                     req.Headers.Remove("User-Agent");
                     req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
                 }
-                if (!string.IsNullOrWhiteSpace(cookieHeader))
+                if (sendCookie && !string.IsNullOrWhiteSpace(cookieHeader) && IsSameSite(url, customReferer ?? referer))
                     req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
-                if (sendReferer && !string.IsNullOrWhiteSpace(referer))
-                {
-                    req.Headers.TryAddWithoutValidation("Referer", referer);
-                    if (Uri.TryCreate(referer, UriKind.Absolute, out var ru))
-                        req.Headers.TryAddWithoutValidation("Origin", $"{ru.Scheme}://{ru.Authority}");
-                }
+                if (!string.IsNullOrWhiteSpace(customReferer))
+                    req.Headers.TryAddWithoutValidation("Referer", customReferer);
                 using var resp = await SharedHttp.SendAsync(req, cts.Token);
                 if (!resp.IsSuccessStatusCode) return (null, null);
                 var bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
@@ -1563,18 +1575,29 @@ public class DownloadService
             catch { return (null, null); }
         }
 
-        // 1) Primary HTTP with Referer + Cookie
-        var r1 = await TryHttp(sendReferer: true);
+        // 1) Primary HTTP with exact chapter Referer + same-site Cookie
+        var r1 = await TryHttp(referer, sendCookie: true);
         if (r1.Bytes != null) return r1;
 
-        // 2) Retry without Referer (some CDNs reject hotlink Referer)
+        // 2) Retry with site root Origin Referer (e.g. https://asuracomic.net/) & no foreign cookie
+        if (Uri.TryCreate(referer, UriKind.Absolute, out var refUri))
+        {
+            var rootRef = $"{refUri.Scheme}://{refUri.Host}/";
+            if (!string.Equals(rootRef, referer, StringComparison.OrdinalIgnoreCase))
+            {
+                var rOrigin = await TryHttp(rootRef, sendCookie: false);
+                if (rOrigin.Bytes != null) return rOrigin;
+            }
+        }
+
+        // 3) Retry without Referer & without Cookie (for CDNs that block hotlink Referers)
         if (!string.IsNullOrWhiteSpace(referer))
         {
-            var r2 = await TryHttp(sendReferer: false);
+            var r2 = await TryHttp(null, sendCookie: false);
             if (r2.Bytes != null) return r2;
         }
 
-        // 3) Live WebView2 in-page fetch fallback (inherits exact Cloudflare cf_clearance & browser session)
+        // 4) Live WebView2 in-page fetch fallback (inherits exact Cloudflare cf_clearance & browser session)
         if (browserFetchFallback != null && !ct.IsCancellationRequested)
         {
             try
@@ -1587,6 +1610,275 @@ public class DownloadService
         }
 
         return (null, null);
+    }
+
+    private static async Task<(byte[]? Bytes, string? Ext)> DownloadImageWithRetryAsync(
+        string url, string referer, string? cookieHeader, string? userAgent,
+        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback, CancellationToken ct)
+    {
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            var res = await DownloadImageBytesSafeAsync(url, referer, cookieHeader, userAgent, browserFetchFallback, ct);
+            if (res.Bytes != null) return res;
+            if (attempt < 3 && !ct.IsCancellationRequested)
+                try { await Task.Delay(350 * attempt, ct); } catch { break; }
+        }
+        return (null, null);
+    }
+
+    private static void WriteComicInfoXml(string dir, string series, string title, int pageCount, string? webUrl)
+    {
+        try
+        {
+            string Esc(string? s) => System.Security.SecurityElement.Escape(s ?? "") ?? "";
+            var xml =
+                $"""
+                <?xml version="1.0" encoding="utf-8"?>
+                <ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+                  <Series>{Esc(series)}</Series>
+                  <Title>{Esc(title)}</Title>
+                  <PageCount>{pageCount}</PageCount>
+                  <Web>{Esc(webUrl)}</Web>
+                  <Notes>Aether Browser Kitap İndirici tarafından oluşturuldu</Notes>
+                </ComicInfo>
+                """;
+            File.WriteAllText(Path.Combine(dir, "ComicInfo.xml"), xml, new UTF8Encoding(false));
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Pure-C# zero-dependency multi-page PDF compiler: embeds every image page at its exact aspect ratio.
+    /// </summary>
+    private static void BuildPdfFromImageDir(string imageDir, string pdfPath)
+    {
+        var files = Directory.GetFiles(imageDir)
+            .Where(f => !f.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (files.Count == 0) throw new InvalidOperationException("PDF için görsel bulunamadı.");
+
+        var pages = new List<(byte[] Jpeg, int W, int H)>();
+        foreach (var f in files)
+        {
+            try
+            {
+                var raw = File.ReadAllBytes(f);
+                using var ms = new MemoryStream(raw);
+                var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                    ms,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.IgnoreColorProfile,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                if (dec.Frames.Count == 0) continue;
+                var frame = dec.Frames[0];
+                int w = frame.PixelWidth;
+                int h = frame.PixelHeight;
+                if (w <= 0 || h <= 0) continue;
+
+                byte[] jpgBytes;
+                if (DetectImageExtension(raw) == ".jpg")
+                {
+                    jpgBytes = raw;
+                }
+                else
+                {
+                    var enc = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 88 };
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(frame));
+                    using var outMs = new MemoryStream();
+                    enc.Save(outMs);
+                    jpgBytes = outMs.ToArray();
+                }
+                pages.Add((jpgBytes, w, h));
+            }
+            catch { }
+        }
+        if (pages.Count == 0) throw new InvalidOperationException("Geçerli görsel sayfası dönüştürülemedi.");
+
+        // Minimal, spec-compliant PDF 1.4 writer with DCTDecode image XObjects
+        using var fs = new FileStream(pdfPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        var offsets = new List<long> { 0 }; // obj 0 (free)
+        void WriteAscii(string s)
+        {
+            var b = Encoding.ASCII.GetBytes(s);
+            fs.Write(b, 0, b.Length);
+        }
+
+        WriteAscii("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+        // Obj 1: Catalog, Obj 2: Pages, then for each page i:
+        // imgObj = 3 + i*3, contentObj = 4 + i*3, pageObj = 5 + i*3
+        var pageObjIds = Enumerable.Range(0, pages.Count).Select(i => 5 + i * 3).ToList();
+
+        // Obj 1: Catalog
+        offsets.Add(fs.Position);
+        WriteAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        // Obj 2: Pages
+        offsets.Add(fs.Position);
+        WriteAscii($"2 0 obj\n<< /Type /Pages /Count {pages.Count} /Kids [{string.Join(" ", pageObjIds.Select(id => $"{id} 0 R"))}] >>\nendobj\n");
+
+        for (int i = 0; i < pages.Count; i++)
+        {
+            var (jpg, pw, ph) = pages[i];
+            int imgId = 3 + i * 3;
+            int cntId = 4 + i * 3;
+            int pgId  = 5 + i * 3;
+
+            // Normalize page width to 595 pt (A4 width) preserving exact image aspect ratio
+            double ptW = 595.0;
+            double ptH = Math.Max(100.0, ptW * ph / Math.Max(1, pw));
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string sW = ptW.ToString("0.##", inv);
+            string sH = ptH.ToString("0.##", inv);
+
+            // Image XObject
+            offsets.Add(fs.Position);
+            WriteAscii($"{imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width {pw} /Height {ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {jpg.Length} >>\nstream\n");
+            fs.Write(jpg, 0, jpg.Length);
+            WriteAscii("\nendstream\nendobj\n");
+
+            // Page Content Stream
+            var contentStr = $"q\n{sW} 0 0 {sH} 0 0 cm\n/Im0 Do\nQ\n";
+            var contentBytes = Encoding.ASCII.GetBytes(contentStr);
+            offsets.Add(fs.Position);
+            WriteAscii($"{cntId} 0 obj\n<< /Length {contentBytes.Length} >>\nstream\n");
+            fs.Write(contentBytes, 0, contentBytes.Length);
+            WriteAscii("endstream\nendobj\n");
+
+            // Page Object
+            offsets.Add(fs.Position);
+            WriteAscii($"{pgId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {sW} {sH}] /Resources << /XObject << /Im0 {imgId} 0 R >> >> /Contents {cntId} 0 R >>\nendobj\n");
+        }
+
+        long xrefPos = fs.Position;
+        WriteAscii($"xref\n0 {offsets.Count}\n");
+        WriteAscii("0000000000 65535 f \n");
+        for (int i = 1; i < offsets.Count; i++)
+            WriteAscii($"{offsets[i]:D10} 00000 n \n");
+
+        WriteAscii($"trailer\n<< /Size {offsets.Count} /Root 1 0 R >>\nstartxref\n{xrefPos}\n%%EOF\n");
+    }
+
+    public async Task<List<(string Title, string Url)>> FetchMangaDexChaptersAsync(string titleUrl)
+    {
+        var result = new List<(string Title, string Url)>();
+        var m = Regex.Match(titleUrl ?? "", @"mangadex\.org/title/([0-9a-f\-]{36})", RegexOptions.IgnoreCase);
+        if (!m.Success) return result;
+        var mangaId = m.Groups[1].Value;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int offset = 0; offset < 5000; offset += 100)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var api = $"https://api.mangadex.org/manga/{mangaId}/feed?limit=100&offset={offset}&translatedLanguage[]=tr&translatedLanguage[]=en&order[chapter]=asc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica";
+                var json = await SharedHttp.GetStringAsync(api, cts.Token);
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("data", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array || arr.GetArrayLength() == 0)
+                    break;
+
+                int added = 0;
+                foreach (var ch in arr.EnumerateArray())
+                {
+                    var id = ch.TryGetProperty("id", out var idp) ? (idp.GetString() ?? "") : "";
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    var attr = ch.GetProperty("attributes");
+                    var num = attr.TryGetProperty("chapter", out var np) && np.ValueKind == System.Text.Json.JsonValueKind.String ? (np.GetString() ?? "") : "";
+                    var tit = attr.TryGetProperty("title", out var tp) && tp.ValueKind == System.Text.Json.JsonValueKind.String ? (tp.GetString() ?? "") : "";
+                    var lang = attr.TryGetProperty("translatedLanguage", out var lp) && lp.ValueKind == System.Text.Json.JsonValueKind.String ? (lp.GetString() ?? "") : "";
+                    var key = $"{lang}:{num}:{id}";
+                    if (!seen.Add(key)) continue;
+                    var label = $"[{lang.ToUpperInvariant()}] Bölüm {(string.IsNullOrWhiteSpace(num) ? "?" : num)}" + (string.IsNullOrWhiteSpace(tit) ? "" : $" — {tit}");
+                    result.Add((label, $"https://mangadex.org/chapter/{id}"));
+                    added++;
+                }
+                if (added == 0 || arr.GetArrayLength() < 100) break;
+            }
+            catch { break; }
+        }
+        return result;
+    }
+
+    private static async Task<List<string>> FetchMangaDexChapterImagesAsync(string chapterUrl, CancellationToken ct)
+    {
+        var m = Regex.Match(chapterUrl ?? "", @"mangadex\.org/chapter/([0-9a-f\-]{36})", RegexOptions.IgnoreCase);
+        if (!m.Success) return [];
+        try
+        {
+            var id = m.Groups[1].Value;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(20));
+            var json = await SharedHttp.GetStringAsync($"https://api.mangadex.org/at-home/server/{id}", cts.Token);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var baseUrl = doc.RootElement.GetProperty("baseUrl").GetString() ?? "";
+            var ch = doc.RootElement.GetProperty("chapter");
+            var hash = ch.GetProperty("hash").GetString() ?? "";
+            var list = new List<string>();
+            if (ch.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var f in dataArr.EnumerateArray())
+                    if (f.GetString() is string fn && !string.IsNullOrWhiteSpace(fn))
+                        list.Add($"{baseUrl}/data/{hash}/{fn}");
+            }
+            return list;
+        }
+        catch { return []; }
+    }
+
+    private static string ExtractNextJsRscPayload(string html)
+    {
+        // Fast O(N) non-backtracking scanner for Next.js App Router self.__next_f.push([1, "..."]) chunks
+        var sb = new StringBuilder();
+        const string marker = "__next_f.push(";
+        int pos = 0;
+        while (pos < html.Length)
+        {
+            int idx = html.IndexOf(marker, pos, StringComparison.Ordinal);
+            if (idx < 0) break;
+            int p = idx + marker.Length;
+            int limit = Math.Min(html.Length, p + 40);
+            int quoteStart = -1;
+            while (p < limit)
+            {
+                if (html[p] == '"') { quoteStart = p + 1; break; }
+                p++;
+            }
+            if (quoteStart < 0) { pos = idx + marker.Length; continue; }
+
+            int i = quoteStart;
+            while (i < html.Length)
+            {
+                char c = html[i];
+                if (c == '\\' && i + 1 < html.Length)
+                {
+                    char nx = html[i + 1];
+                    switch (nx)
+                    {
+                        case '"': sb.Append('"'); break;
+                        case '/': sb.Append('/'); break;
+                        case '\\': sb.Append('\\'); break;
+                        case 'n': sb.Append('\n'); break;
+                        case 'r': break;
+                        case 't': sb.Append('\t'); break;
+                        default: sb.Append('\\').Append(nx); break;
+                    }
+                    i += 2;
+                }
+                else if (c == '"')
+                {
+                    i++;
+                    break;
+                }
+                else
+                {
+                    sb.Append(c);
+                    i++;
+                }
+            }
+            pos = i;
+        }
+        return sb.ToString();
     }
 
     private static List<string> ExtractChapterImagesFromHtml(string html, string chapterUrl)
@@ -1602,47 +1894,209 @@ public class DownloadService
             u.Contains("favicon", StringComparison.OrdinalIgnoreCase) ||
             u.Contains("banner", StringComparison.OrdinalIgnoreCase) ||
             u.Contains("loading.gif", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("loader.gif", StringComparison.OrdinalIgnoreCase) ||
             u.Contains("spinner", StringComparison.OrdinalIgnoreCase) ||
             u.Contains("discord", StringComparison.OrdinalIgnoreCase) ||
             u.Contains("patreon", StringComparison.OrdinalIgnoreCase) ||
-            u.Contains("icon", StringComparison.OrdinalIgnoreCase);
+            u.Contains("ko-fi", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("paypal", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("/ads/", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("/icon", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("icon.", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("-icon", StringComparison.OrdinalIgnoreCase) ||
+            u.Contains("_icon", StringComparison.OrdinalIgnoreCase);
 
-        void TryAdd(string raw)
+        void TryAddTo(List<string> target, HashSet<string> targetSeen, string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return;
-            var s = System.Net.WebUtility.HtmlDecode(raw).Replace("\\/", "/").Trim();
+            var s = System.Net.WebUtility.HtmlDecode(raw)
+                .Replace("\\u002F", "/", StringComparison.OrdinalIgnoreCase)
+                .Replace("\\u0026", "&", StringComparison.OrdinalIgnoreCase)
+                .Replace("\\/", "/")
+                .Trim();
             if (string.IsNullOrWhiteSpace(s) || s.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return;
             if (s.StartsWith("//")) s = (baseUri?.Scheme ?? "https") + ":" + s;
             else if (!s.StartsWith("http", StringComparison.OrdinalIgnoreCase) && baseUri != null && Uri.TryCreate(baseUri, s, out var abs))
                 s = abs.AbsoluteUri;
             if (!s.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
             if (IsBadImg(s)) return;
-            if (seen.Add(s)) list.Add(s);
+            if (targetSeen.Add(s)) target.Add(s);
         }
 
-        // 1) MangaReader / WordPress ts_reader.run({"sources":[{"images":[...]}]}) or chapter_preloaded_images JSON
-        foreach (Match jm in Regex.Matches(html, @"""images""\s*:\s*\[([^\]]+)\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        void TryAdd(string raw) => TryAddTo(list, seen, raw);
+
+        // Reassemble Next.js App Router streamed RSC chunks via O(N) non-backtracking scanner
+        string combinedSource = html;
+        if (html.Contains("__next_f", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (Match um in Regex.Matches(jm.Groups[1].Value, @"""(https?:\\?/\\?/[^""]+)"""))
-                TryAdd(um.Groups[1].Value);
+            var rsc = ExtractNextJsRscPayload(html);
+            if (rsc.Length > 0)
+                combinedSource = rsc + "\n" + html;
         }
-        if (list.Count == 0)
+
+        // CRITICAL: HtmlDecode FIRST so Astro <astro-island props="{&quot;pages&quot;:[...]}">
+        // and Inertia <div data-page="{&quot;props&quot;:...}"> turn into real JSON quotes!
+        var decodedHtml = System.Net.WebUtility.HtmlDecode(combinedSource);
+
+        // Normalize single/double/triple-escaped JS & Next.js RSC strings (\" / \\\" -> ", \/ / \\\/ -> /)
+        var normHtml = Regex.Replace(decodedHtml, @"\\+u002F", "/", RegexOptions.IgnoreCase);
+        normHtml = Regex.Replace(normHtml, @"\\+u0026", "&", RegexOptions.IgnoreCase);
+        normHtml = Regex.Replace(normHtml, @"\\+/", "/");
+        normHtml = Regex.Replace(normHtml, @"\\+""", "\"");
+
+        // Balanced-bracket JSON array slicer (never truncates early on nested [...] inside page objects!)
+        static IEnumerable<string> SliceBalancedArrays(string text, string keyRegex)
         {
-            foreach (Match jm in Regex.Matches(html, @"chapter_preloaded_images\s*=\s*\[([^\]]+)\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+            foreach (Match km in Regex.Matches(text, keyRegex, RegexOptions.IgnoreCase))
             {
-                foreach (Match um in Regex.Matches(jm.Groups[1].Value, @"[""'](https?:\\?/\\?/[^""']+)[""']"))
-                    TryAdd(um.Groups[1].Value);
+                int openIdx = km.Index + km.Length - 1;
+                if (openIdx < 0 || openIdx >= text.Length || text[openIdx] != '[') continue;
+                int depth = 0;
+                bool inStr = false;
+                bool esc = false;
+                int limit = Math.Min(text.Length, openIdx + 450_000);
+                for (int i = openIdx; i < limit; i++)
+                {
+                    char c = text[i];
+                    if (inStr)
+                    {
+                        if (esc) esc = false;
+                        else if (c == '\\') esc = true;
+                        else if (c == '"') inStr = false;
+                    }
+                    else
+                    {
+                        if (c == '"') inStr = true;
+                        else if (c == '[') depth++;
+                        else if (c == ']')
+                        {
+                            depth--;
+                            if (depth == 0)
+                            {
+                                yield return text[(openIdx + 1)..i];
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // 2) Standard <img> attributes (prefer lazy data-* attributes over placeholder src)
-        if (list.Count == 0)
+        static string GetPatternDirKey(string u)
         {
-            var attrRe = new Regex(@"<img[^>]+?(?:data-src|data-lazy-src|data-original|data-url|data-cfsrc|src)\s*=\s*[""']\s*([^""']+?)\s*[""']", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-            foreach (Match m in attrRe.Matches(html))
-                TryAdd(m.Groups[1].Value);
+            if (Uri.TryCreate(u, UriKind.Absolute, out var pu))
+            {
+                var hostNorm = Regex.Replace(pu.Host.ToLowerInvariant(), @"^[a-z]{0,4}\d+\.", "*.");
+                var segs = pu.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (segs.Length > 0) segs = segs[..^1]; // strip filename
+                var normPath = string.Join('/', segs.Select(s => s.All(char.IsAsciiDigit) ? "#" : s.ToLowerInvariant()));
+                return $"{hostNorm}/{normPath}";
+            }
+            int q = u.IndexOf('?');
+            var clean = q > 0 ? u[..q] : u;
+            int sl = clean.LastIndexOf('/');
+            return sl > 8 ? Regex.Replace(clean[..sl].ToLowerInvariant(), @"/\d+(?=/|$)", "/#") : clean.ToLowerInvariant();
         }
 
+        // 1) Structured JSON arrays: "pages":[{"order":1,"url":"..."}], "images":["..."], ts_reader.run, chapter_preloaded_images
+        //    Pick the LARGEST valid array across all keys so a small carousel array never truncates the real 50-page chapter!
+        List<string> bestJsonArray = [];
+        foreach (var keyPat in new[]
+        {
+            @"""pages""\s*:\s*\[",
+            @"""images""\s*:\s*\[",
+            @"""chapter_images""\s*:\s*\[",
+            @"""page_list""\s*:\s*\[",
+            @"chapter_preloaded_images\s*=\s*\["
+        })
+        {
+            foreach (var body in SliceBalancedArrays(normHtml, keyPat))
+            {
+                var batch = new List<string>();
+                var batchSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (Match um in Regex.Matches(body, @"""((?:https?://|//|/[^/""\r\n<>])[^""\r\n<>]{3,450}?\.(?:jpe?g|png|webp|avif|gif)(?:\?[^""\r\n<>]*)?)""", RegexOptions.IgnoreCase))
+                {
+                    var val = um.Groups[1].Value;
+                    if (!val.Contains("thumb", StringComparison.OrdinalIgnoreCase))
+                        TryAddTo(batch, batchSeen, val);
+                }
+
+                if (batch.Count > bestJsonArray.Count)
+                    bestJsonArray = batch;
+            }
+        }
+
+        // 2) Universal Framework State Clusterer (Astro <astro-island>, Next.js, Laravel MediaLibrary /storage/media/<id>/conversions, sharded CDNs)
+        List<string> bestClusterArray = [];
+        {
+            var candidates = new List<string>();
+            var candSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match um in Regex.Matches(normHtml, @"https?://[^""'\s<>\\,\)\]]+?\.(?:jpe?g|png|webp|avif)(?:\?[^""'\s<>\\,\)\]]*)?", RegexOptions.IgnoreCase))
+            {
+                var u = um.Value;
+                if (u.Contains("thumb", StringComparison.OrdinalIgnoreCase)) continue;
+                TryAddTo(candidates, candSeen, u);
+            }
+
+            var byDir = candidates
+                .GroupBy(GetPatternDirKey)
+                .OrderByDescending(g => g.Count())
+                .FirstOrDefault();
+
+            if (byDir != null && byDir.Count() >= 5)
+                bestClusterArray = byDir.ToList();
+        }
+
+        // 3) Per-<img> tag priority extraction: ALWAYS check data-src / data-lazy-src / data-original BEFORE src
+        var priorityAttrs = new[] { "data-src", "data-lazy-src", "data-original", "data-url", "data-cfsrc", "data-echo", "src" };
+        var imgCandidates = new List<string>();
+        var imgSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match tagM in Regex.Matches(html, @"<img\b[^>]+>", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+        {
+            var tag = tagM.Value;
+            if (tag.Contains("avatar", StringComparison.OrdinalIgnoreCase) || tag.Contains("logo", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string? picked = null;
+            foreach (var attr in priorityAttrs)
+            {
+                var am = Regex.Match(tag, $@"\b{attr}\s*=\s*[""']\s*([^""']+?)\s*[""']", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (am.Success)
+                {
+                    var val = am.Groups[1].Value.Trim();
+                    if (!string.IsNullOrEmpty(val) && !val.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && !IsBadImg(val))
+                    {
+                        picked = val;
+                        break;
+                    }
+                }
+            }
+            if (picked != null) TryAddTo(imgCandidates, imgSeen, picked);
+        }
+
+        List<string> bestImgTagArray = [];
+        if (imgCandidates.Count >= 4)
+        {
+            var dominantDir = imgCandidates
+                .GroupBy(GetPatternDirKey)
+                .Where(g => !string.IsNullOrEmpty(g.Key))
+                .OrderByDescending(g => g.Count())
+                .FirstOrDefault();
+
+            // Require >= 4 clustered chapter images so 2-3 stray static cover/header <img> tags in SPA SSR HTML
+            // NEVER masquerade as a complete chapter and skip headless WebView2 hydration!
+            if (dominantDir != null && dominantDir.Count() >= 4)
+                bestImgTagArray = dominantDir.ToList();
+        }
+
+        // Choose the most complete valid chapter image sequence across all 3 extractors!
+        var winner = bestJsonArray;
+        if (bestClusterArray.Count > winner.Count) winner = bestClusterArray;
+        if (bestImgTagArray.Count > winner.Count) winner = bestImgTagArray;
+
+        if (winner.Count >= 3)
+        {
+            foreach (var u in winner) TryAdd(u);
+        }
         return list;
     }
 
@@ -1650,7 +2104,8 @@ public class DownloadService
         string chapterTitle, List<string> imageUrls, string referer,
         bool? packCbz = null, bool? deleteRaw = null, string? customSubfolder = null,
         string? cookieHeader = null, string? userAgent = null,
-        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback = null)
+        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback = null,
+        string? outputFormat = null)
     {
         var title = SanitizeName(chapterTitle, "Bolum");
         var destDir = string.IsNullOrWhiteSpace(customSubfolder)
@@ -1658,29 +2113,38 @@ public class DownloadService
             : Path.Combine(App.Settings.Data.DirManhwa, SanitizeName(customSubfolder, "Seri"));
         Directory.CreateDirectory(destDir);
 
-        bool doCbz = packCbz ?? App.Settings.Data.ManhwaPackCbz;
+        string fmt = (outputFormat ?? ((packCbz ?? App.Settings.Data.ManhwaPackCbz) ? "cbz" : "folder")).ToLowerInvariant();
+        bool doCbz = fmt == "cbz";
+        bool doPdf = fmt == "pdf";
         bool doDelRaw = deleteRaw ?? App.Settings.Data.ManhwaDeleteRaw;
 
-        var item = new DownloadItem { Title = title, Kind = doCbz ? "CBZ" : "Manhwa", Status = $"Hazırlanıyor (0/{imageUrls.Count})..." };
+        var item = new DownloadItem { Title = title, Kind = doPdf ? "EBOOK" : (doCbz ? "CBZ" : "Manhwa"), Status = $"Hazırlanıyor (0/{imageUrls.Count})..." };
         UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
-            var rawDir = Path.Combine(destDir, title + "_tmp_" + Guid.NewGuid().ToString("N")[..4]);
-            if (!doCbz) rawDir = Path.Combine(destDir, title);
+            var rawDir = (doCbz || doPdf)
+                ? Path.Combine(destDir, title + "_tmp_" + Guid.NewGuid().ToString("N")[..4])
+                : Path.Combine(destDir, title);
             Directory.CreateDirectory(rawDir);
 
             int done = 0;
             int failed = 0;
-            int total = imageUrls.Count;
-            using var sem = new SemaphoreSlim(5);
-            var tasks = imageUrls.Select(async (u, idx) =>
+            var uniqueUrls = new List<string>();
+            var seenUrlSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var u in imageUrls)
+                if (!string.IsNullOrWhiteSpace(u) && seenUrlSet.Add(u.Trim()))
+                    uniqueUrls.Add(u.Trim());
+
+            int total = uniqueUrls.Count;
+            using var sem = new SemaphoreSlim(6);
+            var tasks = uniqueUrls.Select(async (u, idx) =>
             {
                 await sem.WaitAsync(item.Cts.Token);
                 try
                 {
-                    var (bytes, ext) = await DownloadImageBytesSafeAsync(u, referer, cookieHeader, userAgent, browserFetchFallback, item.Cts.Token);
-                    if (bytes == null || ext == null || bytes.Length < 1024)
+                    var (bytes, ext) = await DownloadImageWithRetryAsync(u, referer, cookieHeader, userAgent, browserFetchFallback, item.Cts.Token);
+                    if (bytes == null || ext == null || bytes.Length < 700)
                     {
                         Interlocked.Increment(ref failed);
                         return;
@@ -1688,7 +2152,7 @@ public class DownloadService
                     var fp = Path.Combine(rawDir, $"{idx + 1:D4}{ext}");
                     await File.WriteAllBytesAsync(fp, bytes, item.Cts.Token);
                     int cur = Interlocked.Increment(ref done);
-                    item.Percent = Math.Min(95, (int)((double)cur / Math.Max(1, total) * 95));
+                    item.Percent = Math.Min(94, (int)((double)cur / Math.Max(1, total) * 94));
                     item.Status = $"Görsel {cur}/{total}" + (failed > 0 ? $" ({failed} atlandı)" : "");
                 }
                 catch { Interlocked.Increment(ref failed); }
@@ -1698,7 +2162,7 @@ public class DownloadService
             await Task.WhenAll(tasks);
             if (item.Cts.IsCancellationRequested)
             {
-                try { if (doCbz) Directory.Delete(rawDir, true); } catch { }
+                try { if (doCbz || doPdf) Directory.Delete(rawDir, true); } catch { }
                 item.IsError = true;
                 item.Status = "İptal edildi.";
                 return;
@@ -1713,8 +2177,19 @@ public class DownloadService
                 return;
             }
 
-            if (doCbz)
+            if (doPdf)
             {
+                var pdfPath = IdmFileName.UniquePath(destDir, title, ".pdf");
+                item.Status = "PDF kitabı derleniyor...";
+                BuildPdfFromImageDir(rawDir, pdfPath);
+                if (doDelRaw) try { Directory.Delete(rawDir, true); } catch { }
+                item.OutputPath = pdfPath;
+                item.Status = $"✓ PDF hazır ({done} sayfa)";
+                Log("SUCCESS", $"Kitap PDF kaydedildi: {pdfPath} ({done} sayfa)");
+            }
+            else if (doCbz)
+            {
+                WriteComicInfoXml(rawDir, customSubfolder ?? title, title, done, referer);
                 var cbzPath = IdmFileName.UniquePath(destDir, title, ".cbz");
                 item.Status = "CBZ paketleniyor...";
                 ZipFile.CreateFromDirectory(rawDir, cbzPath, CompressionLevel.NoCompression, false);
@@ -1742,7 +2217,7 @@ public class DownloadService
         var sep = baseUrl.Contains('?') ? "&" : "?";
         var linkRe = new Regex(@"<a[^>]+href=""(https?://www\.webtoons\.com/[^""]+viewer[^""]+)""[^>]*>.*?<span class=""subj""><span>([^<]+)</span>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
 
-        for (int page = 1; page <= 25; page++)
+        for (int page = 1; page <= 120; page++)
         {
             try
             {
@@ -1767,78 +2242,133 @@ public class DownloadService
         string seriesTitle, List<(string Title, string Url)> chapters, bool packCbz, bool deleteRaw,
         string? cookieHeader = null, string? userAgent = null,
         Func<string, CancellationToken, Task<string?>>? browserHtmlFallback = null,
-        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback = null)
+        Func<string, CancellationToken, Task<byte[]?>>? browserFetchFallback = null,
+        string? outputFormat = null, bool mergeSingleVolume = false,
+        Func<string, CancellationToken, Task<List<string>>>? browserRenderChapterFallback = null,
+        Action? onBatchFinished = null)
     {
         var cleanSeries = SanitizeName(seriesTitle, "Seri");
         var seriesDir = Path.Combine(App.Settings.Data.DirManhwa, cleanSeries);
         Directory.CreateDirectory(seriesDir);
 
-        var item = new DownloadItem { Title = $"[Seri • {chapters.Count} Bölüm] {cleanSeries}", Kind = "CBZ", OutputPath = seriesDir };
+        string fmt = (outputFormat ?? (packCbz ? "cbz" : "folder")).ToLowerInvariant();
+        bool doCbz = fmt == "cbz";
+        bool doPdf = fmt == "pdf";
+
+        var item = new DownloadItem
+        {
+            Title = $"[{(mergeSingleVolume ? "Tek Cilt" : "Seri")} • {chapters.Count} Bölüm] {cleanSeries}",
+            Kind = doPdf ? "EBOOK" : "CBZ",
+            OutputPath = seriesDir
+        };
         UiPost(() => Items.Insert(0, item));
 
         _ = Task.Run(async () =>
         {
             int okCh = 0;
+            int finishedCh = 0;
+            string? mergedDir = mergeSingleVolume ? Path.Combine(seriesDir, $"_vol_{Guid.NewGuid():N}"[..12]) : null;
+            if (mergedDir != null) Directory.CreateDirectory(mergedDir);
+            int mergedPageCounter = 0;
+            var seenGlobalHashes = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>();
 
-            for (int i = 0; i < chapters.Count; i++)
+            // Process up to 3 chapters concurrently for 3x faster batch throughput!
+            using var chSem = new SemaphoreSlim(3);
+            var chapterTasks = Enumerable.Range(0, chapters.Count).Select(async i =>
             {
-                if (item.Cts.IsCancellationRequested) break;
-                var (chTitle, chUrl) = chapters[i];
-                var safeCh = SanitizeName(chTitle, $"Bolum_{i + 1:D3}");
-                item.Status = $"Bölüm {i + 1}/{chapters.Count}: {safeCh} taranıyor...";
-                item.Percent = (int)((double)i / Math.Max(1, chapters.Count) * 100);
-
+                await chSem.WaitAsync(item.Cts.Token);
                 try
                 {
-                    string? html = null;
-                    try
+                    if (item.Cts.IsCancellationRequested) return;
+                    var (chTitle, chUrl) = chapters[i];
+                    var safeCh = SanitizeName(chTitle, $"Bolum_{i + 1:D3}");
+                    item.Status = $"Bölüm {finishedCh + 1}/{chapters.Count}: {safeCh} indiriliyor...";
+
+                    List<string> imgs;
+                    if (chUrl.Contains("mangadex.org/chapter/", StringComparison.OrdinalIgnoreCase))
                     {
-                        using var chCts = CancellationTokenSource.CreateLinkedTokenSource(item.Cts.Token);
-                        chCts.CancelAfter(TimeSpan.FromSeconds(25));
-                        using var req = new HttpRequestMessage(HttpMethod.Get, chUrl);
-                        req.Headers.TryAddWithoutValidation("Referer", chUrl);
-                        if (!string.IsNullOrWhiteSpace(cookieHeader))
-                            req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
-                        if (!string.IsNullOrWhiteSpace(userAgent))
+                        imgs = await FetchMangaDexChapterImagesAsync(chUrl, item.Cts.Token);
+                    }
+                    else
+                    {
+                        string? html = null;
+                        try
                         {
-                            req.Headers.Remove("User-Agent");
-                            req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+                            using var chCts = CancellationTokenSource.CreateLinkedTokenSource(item.Cts.Token);
+                            chCts.CancelAfter(TimeSpan.FromSeconds(20));
+                            using var req = new HttpRequestMessage(HttpMethod.Get, chUrl);
+                            req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+                            req.Headers.TryAddWithoutValidation("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7");
+                            req.Headers.TryAddWithoutValidation("Referer", chUrl);
+                            if (!string.IsNullOrWhiteSpace(cookieHeader))
+                                req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
+                            if (!string.IsNullOrWhiteSpace(userAgent))
+                            {
+                                req.Headers.Remove("User-Agent");
+                                req.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+                            }
+                            using var chResp = await SharedHttp.SendAsync(req, chCts.Token);
+                            if (chResp.IsSuccessStatusCode)
+                                html = await chResp.Content.ReadAsStringAsync(chCts.Token);
                         }
-                        using var chResp = await SharedHttp.SendAsync(req, chCts.Token);
-                        if (chResp.IsSuccessStatusCode)
-                            html = await chResp.Content.ReadAsStringAsync(chCts.Token);
+                        catch { }
+
+                        imgs = !string.IsNullOrWhiteSpace(html) ? ExtractChapterImagesFromHtml(html, chUrl) : [];
+
+                        if (imgs.Count < 6 && browserHtmlFallback != null)
+                        {
+                            var liveHtml = await browserHtmlFallback(chUrl, item.Cts.Token);
+                            if (!string.IsNullOrWhiteSpace(liveHtml))
+                            {
+                                var liveImgs = ExtractChapterImagesFromHtml(liveHtml, chUrl);
+                                if (liveImgs.Count > imgs.Count) imgs = liveImgs;
+                            }
+                        }
+
+                        // Ultimate Fallback: Render + Turbo-Scroll the chapter inside the off-screen WebView2 tab
+                        // whenever static HTML found fewer than 6 pages (catches SPA / lazy / virtualized chapters completely!)
+                        if (imgs.Count < 6 && browserRenderChapterFallback != null && !item.Cts.IsCancellationRequested)
+                        {
+                            item.Status = $"Bölüm {i + 1}/{chapters.Count}: {safeCh} tam sayfa taranıyor...";
+                            var rendered = await browserRenderChapterFallback(chUrl, item.Cts.Token);
+                            if (rendered != null && rendered.Count > imgs.Count)
+                                imgs = rendered;
+                        }
                     }
-                    catch { }
 
-                    if (string.IsNullOrWhiteSpace(html) && browserHtmlFallback != null)
-                        html = await browserHtmlFallback(chUrl, item.Cts.Token);
+                    // Deduplicate by URL only (preserve exact reading order & legitimate repeated black/white transition panels!)
+                    var cleanImgs = new List<string>();
+                    var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var u in imgs)
+                        if (!string.IsNullOrWhiteSpace(u) && seenUrls.Add(u.Trim()))
+                            cleanImgs.Add(u.Trim());
+                    imgs = cleanImgs;
 
-                    if (string.IsNullOrWhiteSpace(html)) continue;
-
-                    var imgs = ExtractChapterImagesFromHtml(html, chUrl);
-                    if (imgs.Count == 0 && browserHtmlFallback != null)
+                    if (imgs.Count == 0)
                     {
-                        // Retry HTML via live browser session in case HttpClient received a Cloudflare challenge page
-                        var liveHtml = await browserHtmlFallback(chUrl, item.Cts.Token);
-                        if (!string.IsNullOrWhiteSpace(liveHtml))
-                            imgs = ExtractChapterImagesFromHtml(liveHtml, chUrl);
+                        Log("WARN", $"Bölümde görsel bulunamadı ({i + 1}/{chapters.Count}): {chUrl}");
+                        return;
                     }
-                    if (imgs.Count == 0) continue;
 
-                    var rawDir = Path.Combine(seriesDir, safeCh + (packCbz ? "_tmp" : ""));
+                    var rawDir = mergedDir ?? Path.Combine(seriesDir, safeCh + ((doCbz || doPdf) ? "_tmp" : ""));
                     Directory.CreateDirectory(rawDir);
                     int pageIdx = 0;
-                    using var sem = new SemaphoreSlim(5);
+                    using var sem = new SemaphoreSlim(8);
                     var tasks = imgs.Select(async (imgUrl, idx) =>
                     {
                         await sem.WaitAsync(item.Cts.Token);
                         try
                         {
-                            var (bytes, ext) = await DownloadImageBytesSafeAsync(imgUrl, chUrl, cookieHeader, userAgent, browserFetchFallback, item.Cts.Token);
-                            if (bytes == null || ext == null || bytes.Length < 8000) return; // skip tiny icons/banners & non-images
-                            await File.WriteAllBytesAsync(Path.Combine(rawDir, $"{idx + 1:D4}{ext}"), bytes, item.Cts.Token);
+                            var (bytes, ext) = await DownloadImageWithRetryAsync(imgUrl, chUrl, cookieHeader, userAgent, browserFetchFallback, item.Cts.Token);
+                            if (bytes == null || ext == null || bytes.Length < 700) return;
+
+                            string fileName = mergeSingleVolume
+                                ? $"{i + 1:D4}_{idx + 1:D4}{ext}"
+                                : $"{idx + 1:D4}{ext}";
+                            await File.WriteAllBytesAsync(Path.Combine(rawDir, fileName), bytes, item.Cts.Token);
                             int curP = Interlocked.Increment(ref pageIdx);
-                            item.Status = $"Bölüm {i + 1}/{chapters.Count}: {safeCh} ({curP}/{imgs.Count} sayfa)";
+                            if (mergeSingleVolume) Interlocked.Increment(ref mergedPageCounter);
+                            item.Status = $"Bölüm {finishedCh + 1}/{chapters.Count}: {safeCh} ({curP}/{imgs.Count} sayfa)";
                         }
                         catch { }
                         finally { sem.Release(); }
@@ -1847,34 +2377,92 @@ public class DownloadService
 
                     if (pageIdx > 0)
                     {
-                        if (packCbz)
+                        if (!mergeSingleVolume)
                         {
-                            var cbz = IdmFileName.UniquePath(seriesDir, safeCh, ".cbz");
-                            ZipFile.CreateFromDirectory(rawDir, cbz, CompressionLevel.NoCompression, false);
-                            if (deleteRaw) try { Directory.Delete(rawDir, true); } catch { }
+                            if (doPdf)
+                            {
+                                var pdf = IdmFileName.UniquePath(seriesDir, safeCh, ".pdf");
+                                BuildPdfFromImageDir(rawDir, pdf);
+                                if (deleteRaw) try { Directory.Delete(rawDir, true); } catch { }
+                            }
+                            else if (doCbz)
+                            {
+                                WriteComicInfoXml(rawDir, cleanSeries, safeCh, pageIdx, chUrl);
+                                var cbz = IdmFileName.UniquePath(seriesDir, safeCh, ".cbz");
+                                ZipFile.CreateFromDirectory(rawDir, cbz, CompressionLevel.NoCompression, false);
+                                if (deleteRaw) try { Directory.Delete(rawDir, true); } catch { }
+                            }
                         }
-                        okCh++;
+                        Interlocked.Increment(ref okCh);
                     }
                     else
                     {
-                        try { Directory.Delete(rawDir, true); } catch { }
+                        Log("WARN", $"Bölüm görselleri indirilemedi (0/{imgs.Count} sayfa): {chUrl}");
+                        if (!mergeSingleVolume)
+                            try { Directory.Delete(rawDir, true); } catch { }
                     }
                 }
                 catch { }
-            }
+                finally
+                {
+                    int doneNow = Interlocked.Increment(ref finishedCh);
+                    item.Percent = (int)((double)doneNow / Math.Max(1, chapters.Count) * 94);
+                    chSem.Release();
+                }
+            }).ToArray();
 
-            if (item.Cts.IsCancellationRequested) { item.IsError = true; item.Status = "İptal edildi."; return; }
+            try { await Task.WhenAll(chapterTasks); } catch { }
+
+            if (item.Cts.IsCancellationRequested)
+            {
+                if (mergedDir != null) try { Directory.Delete(mergedDir, true); } catch { }
+                try { onBatchFinished?.Invoke(); } catch { }
+                item.IsError = true;
+                item.Status = "İptal edildi.";
+                return;
+            }
             if (okCh == 0)
             {
+                if (mergedDir != null) try { Directory.Delete(mergedDir, true); } catch { }
+                try { onBatchFinished?.Invoke(); } catch { }
                 item.IsError = true;
                 item.Status = $"Hata: Hiçbir bölüm indirilemedi (0/{chapters.Count} — Cloudflare/JS koruması).";
                 Log("WARN", $"Seri indirme başarısız (0/{chapters.Count}): {cleanSeries}");
                 return;
             }
+
+            if (mergeSingleVolume && mergedDir != null)
+            {
+                var volName = $"{cleanSeries}_Cilt_{chapters.Count}_Bolum";
+                if (doPdf)
+                {
+                    item.Status = $"Tek cilt PDF derleniyor ({mergedPageCounter} sayfa)...";
+                    var volPdf = IdmFileName.UniquePath(seriesDir, volName, ".pdf");
+                    BuildPdfFromImageDir(mergedDir, volPdf);
+                    if (deleteRaw) try { Directory.Delete(mergedDir, true); } catch { }
+                    item.OutputPath = volPdf;
+                    item.Status = $"✓ Tek Cilt PDF hazır ({okCh} bölüm • {mergedPageCounter} sayfa)";
+                }
+                else
+                {
+                    item.Status = $"Tek cilt CBZ paketleniyor ({mergedPageCounter} sayfa)...";
+                    WriteComicInfoXml(mergedDir, cleanSeries, volName, mergedPageCounter, chapters[0].Url);
+                    var volCbz = IdmFileName.UniquePath(seriesDir, volName, ".cbz");
+                    ZipFile.CreateFromDirectory(mergedDir, volCbz, CompressionLevel.NoCompression, false);
+                    if (deleteRaw) try { Directory.Delete(mergedDir, true); } catch { }
+                    item.OutputPath = volCbz;
+                    item.Status = $"✓ Tek Cilt CBZ hazır ({okCh} bölüm • {mergedPageCounter} sayfa)";
+                }
+            }
+            else
+            {
+                item.Status = $"✓ Seri tamamlandı ({okCh}/{chapters.Count} bölüm)";
+            }
+
             item.Percent = 100;
             item.IsDone = true;
-            item.Status = $"✓ Seri tamamlandı ({okCh}/{chapters.Count} bölüm)";
-            Log("SUCCESS", $"Seri indirildi ({okCh}/{chapters.Count}): {seriesDir}");
+            Log("SUCCESS", $"Seri indirildi ({okCh}/{chapters.Count}): {item.OutputPath}");
+            try { onBatchFinished?.Invoke(); } catch { }
         });
 
         return item;
