@@ -545,19 +545,36 @@ public class BrowserTab : Grid
             string profileKey = string.IsNullOrWhiteSpace(ContainerName)
                 ? (isPrivateProfile ? _profileDir : "Default")
                 : $"{(isPrivateProfile ? _profileDir : "Main")}|AetherContainer_{SanitizeProfileId(ContainerName)}";
-            if (!string.IsNullOrWhiteSpace(ContainerName) || isPrivateProfile)
+            async Task EnsureCoreAsync(CoreWebView2Environment targetEnv)
             {
-                // #4 True Chromium Multi-Account Container Isolation + True In-Memory InPrivate Mode!
-                var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
-                ctrlOpts.ProfileName = string.IsNullOrWhiteSpace(ContainerName)
-                    ? "AetherPrivate"
-                    : $"AetherContainer_{SanitizeProfileId(ContainerName)}";
-                ctrlOpts.IsInPrivateModeEnabled = isPrivateProfile;
-                await WebView.EnsureCoreWebView2Async(env, ctrlOpts);
+                if (!string.IsNullOrWhiteSpace(ContainerName) || isPrivateProfile)
+                {
+                    // #4 True Chromium Multi-Account Container Isolation + True In-Memory InPrivate Mode!
+                    var ctrlOpts = targetEnv.CreateCoreWebView2ControllerOptions();
+                    ctrlOpts.ProfileName = string.IsNullOrWhiteSpace(ContainerName)
+                        ? "AetherPrivate"
+                        : $"AetherContainer_{SanitizeProfileId(ContainerName)}";
+                    ctrlOpts.IsInPrivateModeEnabled = isPrivateProfile;
+                    await WebView.EnsureCoreWebView2Async(targetEnv, ctrlOpts);
+                }
+                else
+                {
+                    await WebView.EnsureCoreWebView2Async(targetEnv);
+                }
             }
-            else
+
+            try
             {
-                await WebView.EnsureCoreWebView2Async(env);
+                await EnsureCoreAsync(env);
+            }
+            catch (System.Runtime.InteropServices.COMException comEx) when ((uint)comEx.HResult == 0x8007139F)
+            {
+                // Auto-recover from ERROR_INVALID_STATE (0x8007139F) caused by mismatched/stale WebView2 environment options
+                InvalidateEnvironmentCache(_profileDir);
+                App.ActivityLog.Log("SYS", "WARN", "WebView2 profil çakışması (0x8007139F) algılandı — varsayılan ortamla kurtarılıyor...");
+                var fallbackEnv = await CoreWebView2Environment.CreateAsync(null, _profileDir, null);
+                EnvTasks[Path.GetFullPath(_profileDir)] = Task.FromResult(fallbackEnv);
+                await EnsureCoreAsync(fallbackEnv);
             }
             var core = WebView.CoreWebView2;
             try { _defaultDesktopUserAgent = core.Settings.UserAgent ?? ""; } catch { }
